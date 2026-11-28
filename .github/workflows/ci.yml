@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Crates that are complete and must stay green. Extended as the others land.
+  CHECKED: -p oldaw-core -p oldaw-bwf -p oldaw-export
+
+jobs:
+  linux:
+    name: Linux (lint, test, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libfontconfig-dev libfreetype-dev libxcb1-dev libx11-dev \
+            libssl-dev pkg-config clang cmake
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check $CHECKED
+      - name: Clippy
+        run: cargo clippy $CHECKED --all-targets -- -D warnings
+      - name: Test
+        run: cargo test $CHECKED
+      - name: Build the app
+        run: cargo build -p oldaw-app
+
+  macos:
+    name: macOS (test, app bundle)
+    runs-on: macos-latest # Apple Silicon
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0 # the bundle's build number is the commit count
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test $CHECKED
+      - name: Build OpenLiveDAW.app
+        run: scripts/bundle-macos.sh
+      - name: Inspect the bundle
+        run: |
+          test -x dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw
+          plutil -p dist/OpenLiveDAW.app/Contents/Info.plist
+          codesign -dv dist/OpenLiveDAW.app 2>&1 | head -20
+          file dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: OpenLiveDAW-macOS
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          retention-days: 30
+          if-no-files-found: error
