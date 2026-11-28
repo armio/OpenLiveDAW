@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use oldaw_core::engine_api::{AlertKind, DeviceState, EngineCommand, EngineControl};
 use oldaw_core::meter::MeterBallistics;
 use oldaw_core::session::TakeStatus;
-use oldaw_core::{MarkerKind, SampleRate};
+use oldaw_core::{FrameRate, MarkerKind, SampleRate};
 use oldaw_engine::{Durability, Engine, EngineConfig, SimBackend, SimHandle, SimOptions};
 
 use crate::model::{AppModel, Dialog};
@@ -109,11 +109,21 @@ fn first_run_flow_records_to_disk() {
         Some(Dialog::NewSession {
             tracks: 64,
             sample_rate: SampleRate::SR_48000,
+            frame_rate: FrameRate::Fps25,
             folder: parent.path().to_path_buf(),
         })
     );
+    // One step up from 25 fps: the engine creates the session at its own default and the
+    // chosen frame rate follows as an edit.
+    model.step_new_session_frame_rate(true);
     model.submit_text("First Night", now);
     pump(&mut model, "the new session", |m| m.session.is_some());
+    pump(&mut model, "the chosen frame rate", |m| {
+        m.session
+            .as_ref()
+            .is_some_and(|s| s.frame_rate == FrameRate::Fps29_97Df)
+    });
+    assert_eq!(model.pending_frame_rate, None);
     let session_dir = parent.path().join("First Night");
     assert_eq!(model.session_dir.as_deref(), Some(session_dir.as_path()));
     assert_eq!(model.tracks().len(), 64);

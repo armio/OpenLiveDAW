@@ -65,6 +65,7 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
   a destructive one is red and on the far left.
 - **Text entry**: always the text dialog (one 56 px field, [Cancel] [Done]); in a view a value
   that can be edited is a `field_button` that opens it.
+- **A value with a few fixed choices** (the session's timecode frame rate) is also a `field_button`; it opens a dialog with one full-width `choice` per value, the current one marked "(current)", and a tap applies it, closes the dialog and confirms with a toast once the engine has echoed the edit. In the New session dialog the same value is a stepper, and the last choice is stored in `preferences.txt` as the default for the next new session.
 - **Lists**: 64 px rows, `uniform_list`, page buttons beside or above, drag-to-scroll with the
   threshold. A control inside a tappable row stops the tap from reaching the row.
 - **Arrange view (Tracks)**: one row per track = header cell (number, colour, name, ARM /

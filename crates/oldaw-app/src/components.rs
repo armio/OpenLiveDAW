@@ -1186,7 +1186,8 @@ pub fn stepper(
         )
 }
 
-/// A tappable field that shows a value and opens the text entry dialog for it.
+/// A tappable field that shows a value and opens the dialog that changes it (text entry,
+/// or a list of choices).
 pub fn field_button(
     id: impl Into<ElementId>,
     value: impl Into<SharedString>,

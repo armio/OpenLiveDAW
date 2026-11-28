@@ -238,14 +238,20 @@ impl Render for SessionView {
                 "Session name",
                 act(&self.model, |m, _| m.open_dialog(Dialog::RenameSession)),
             ))
+            .child(field_label("Timecode frame rate (tap to change)"))
+            .child(field_button(
+                "session-frame-rate",
+                format::frame_rate_long(session.frame_rate),
+                "Frame rate",
+                act(&self.model, |m, now| m.open_frame_rate_dialog(now)),
+            ))
             .child(fact("Folder", folder))
             .child(fact(
                 "Format",
                 format!(
-                    "{} · {} · {}",
+                    "{} · {}",
                     format::sample_rate_short(sr.hz()),
-                    session.sample_format.label(),
-                    session.frame_rate.label()
+                    session.sample_format.label()
                 ),
             ))
             .child(fact(

@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use oldaw_core::FrameRate;
+
 use crate::arrange_layout::{DEFAULT_ROW_STEP, FollowMode, ROW_HEIGHTS};
 use crate::meter_layout::{DEFAULT_STRIP_STEP, STRIP_WIDTHS};
 
@@ -20,6 +22,8 @@ pub struct Prefs {
     pub row_step: usize,
     /// How the Tracks view follows the playhead (the Follow button).
     pub follow: FollowMode,
+    /// The timecode frame rate chosen last: the starting value of the New session dialog.
+    pub frame_rate: FrameRate,
 }
 
 impl Default for Prefs {
@@ -28,8 +32,30 @@ impl Default for Prefs {
             meter_step: DEFAULT_STRIP_STEP,
             row_step: DEFAULT_ROW_STEP,
             follow: FollowMode::default(),
+            frame_rate: DEFAULT_FRAME_RATE,
         }
     }
+}
+
+/// Frame rate of a new session until the operator chooses another one.
+pub const DEFAULT_FRAME_RATE: FrameRate = FrameRate::Fps25;
+
+/// The word a frame rate is stored under (the same spelling as in a session file).
+pub fn frame_rate_key(rate: FrameRate) -> &'static str {
+    match rate {
+        FrameRate::Fps23_976 => "23.976",
+        FrameRate::Fps24 => "24",
+        FrameRate::Fps25 => "25",
+        FrameRate::Fps29_97Df => "29.97df",
+        FrameRate::Fps29_97 => "29.97",
+        FrameRate::Fps30 => "30",
+    }
+}
+
+fn frame_rate_from_key(key: &str) -> Option<FrameRate> {
+    FrameRate::ALL
+        .into_iter()
+        .find(|rate| frame_rate_key(*rate).eq_ignore_ascii_case(key))
 }
 
 impl Prefs {
@@ -49,6 +75,9 @@ impl Prefs {
                 }
                 "row_step" => prefs.row_step = step(ROW_HEIGHTS.len()).unwrap_or(prefs.row_step),
                 "follow" => prefs.follow = FollowMode::from_key(value).unwrap_or(prefs.follow),
+                "frame_rate" => {
+                    prefs.frame_rate = frame_rate_from_key(value).unwrap_or(prefs.frame_rate)
+                }
                 _ => {}
             }
         }
@@ -57,10 +86,11 @@ impl Prefs {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# OpenLiveDAW preferences (this computer)\nmeter_step={}\nrow_step={}\nfollow={}\n",
+            "# OpenLiveDAW preferences (this computer)\nmeter_step={}\nrow_step={}\nfollow={}\nframe_rate={}\n",
             self.meter_step,
             self.row_step,
-            self.follow.key()
+            self.follow.key(),
+            frame_rate_key(self.frame_rate)
         )
     }
 
@@ -128,6 +158,7 @@ mod tests {
             meter_step: 0,
             row_step: ROW_HEIGHTS.len() - 1,
             follow: FollowMode::Continuous,
+            frame_rate: FrameRate::Fps29_97Df,
         };
         assert_eq!(Prefs::parse(&prefs.serialize()), prefs);
         for follow in FollowMode::ALL {
@@ -149,6 +180,32 @@ mod tests {
             Prefs::parse(&Prefs::default().serialize()),
             Prefs::default()
         );
+    }
+
+    #[test]
+    fn the_frame_rate_round_trips_and_unknown_values_fall_back() {
+        assert_eq!(Prefs::default().frame_rate, FrameRate::Fps25);
+        for frame_rate in FrameRate::ALL {
+            let prefs = Prefs {
+                frame_rate,
+                ..Prefs::default()
+            };
+            assert_eq!(Prefs::parse(&prefs.serialize()).frame_rate, frame_rate);
+        }
+        // Drop-frame and non-drop are different keys.
+        assert_eq!(
+            Prefs::parse("frame_rate=29.97\n").frame_rate,
+            FrameRate::Fps29_97
+        );
+        assert_eq!(
+            Prefs::parse(" frame_rate = 29.97DF \n").frame_rate,
+            FrameRate::Fps29_97Df
+        );
+        // A file from before the key existed, or a rate this version does not know.
+        assert_eq!(Prefs::parse("meter_step=1\n").frame_rate, FrameRate::Fps25);
+        for bad in ["frame_rate=50\n", "frame_rate=\n", "frame_rate=fast\n"] {
+            assert_eq!(Prefs::parse(bad).frame_rate, FrameRate::Fps25, "{bad}");
+        }
     }
 
     #[test]
@@ -174,6 +231,7 @@ mod tests {
             meter_step: 1,
             row_step: 0,
             follow: FollowMode::Off,
+            frame_rate: FrameRate::Fps23_976,
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);

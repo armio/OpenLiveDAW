@@ -17,7 +17,9 @@ use oldaw_core::engine_api::{
 };
 use oldaw_core::meter::MeterBallistics;
 use oldaw_core::session::ConsoleConfig;
-use oldaw_core::{Frames, MarkerId, MarkerKind, SampleRate, Session, SessionEvent, Track, TrackId};
+use oldaw_core::{
+    FrameRate, Frames, MarkerId, MarkerKind, SampleRate, Session, SessionEvent, Track, TrackId,
+};
 
 use crate::format;
 use crate::theme::timing;
@@ -113,12 +115,25 @@ pub enum Dialog {
     RenameSession,
     /// Text entry: host name or address of the console.
     ConsoleHost,
-    /// Text entry (session name) plus track count, sample rate and parent folder.
+    /// Text entry (session name) plus track count, frame rate, sample rate and parent
+    /// folder.
     NewSession {
         tracks: u16,
         sample_rate: SampleRate,
+        frame_rate: FrameRate,
         folder: PathBuf,
     },
+    /// The timecode frame rate of the open session: one of six choices.
+    FrameRate,
+}
+
+/// The frame rate chosen in the New session dialog, waiting for that session to open.
+/// `NewSession` carries no frame rate, so it follows as an edit (see `SessionOpened`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingFrameRate {
+    pub dir: PathBuf,
+    pub name: String,
+    pub frame_rate: FrameRate,
 }
 
 impl Dialog {
@@ -126,7 +141,7 @@ impl Dialog {
     pub fn has_text_field(&self) -> bool {
         !matches!(
             self,
-            Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording
+            Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording | Dialog::FrameRate
         )
     }
 }
@@ -218,6 +233,10 @@ pub struct AppModel {
     /// Folder the New session dialog starts in when the command line or the environment
     /// names one (`--session-dir`, `OLDAW_SESSION_DIR`); it wins over the usual default.
     pub session_parent_override: Option<PathBuf>,
+    /// Set by Create in the New session dialog, used up by the next `SessionOpened`.
+    pub pending_frame_rate: Option<PendingFrameRate>,
+    /// A frame rate was chosen in the Session view: confirm it when the engine echoes it.
+    frame_rate_toast_pending: bool,
 }
 
 impl AppModel {
@@ -256,6 +275,8 @@ impl AppModel {
             prefs: Prefs::default(),
             prefs_path: None,
             session_parent_override: None,
+            pending_frame_rate: None,
+            frame_rate_toast_pending: false,
         }
     }
 
@@ -499,12 +520,37 @@ impl AppModel {
                 if let Some(console) = session.console.clone() {
                     self.console_draft = console;
                 }
+                // The frame rate of the New session dialog: only for the session that
+                // dialog asked for (same folder and name, new and empty), and only once,
+                // because whatever opens next uses the request up.
+                let follow_up = self
+                    .pending_frame_rate
+                    .take()
+                    .filter(|pending| {
+                        pending.dir == dir
+                            && pending.name == session.name
+                            && session.takes.is_empty()
+                            && report.replayed == 0
+                            && report.interrupted_takes.is_empty()
+                    })
+                    .map(|pending| pending.frame_rate)
+                    .filter(|rate| *rate != session.frame_rate);
+                self.frame_rate_toast_pending = false;
                 self.session = Some(*session);
                 self.session_dir = Some(dir);
                 self.selected_track = None;
                 self.loop_start_pending = None;
-                if self.dialog.as_ref().is_some_and(Dialog::has_text_field) {
+                if self
+                    .dialog
+                    .as_ref()
+                    .is_some_and(|d| d.has_text_field() || *d == Dialog::FrameRate)
+                {
                     self.dialog = None;
+                }
+                if let Some(frame_rate) = follow_up {
+                    self.engine.send(EngineCommand::Edit {
+                        event: SessionEvent::FrameRateChanged { frame_rate },
+                    });
                 }
                 if report.replayed > 0 || !report.interrupted_takes.is_empty() {
                     self.push_toast(
@@ -520,11 +566,11 @@ impl AppModel {
                 self.session_dir = None;
                 self.selected_track = None;
                 self.loop_start_pending = None;
-                if self
-                    .dialog
-                    .as_ref()
-                    .is_some_and(|d| d.has_text_field() && !matches!(d, Dialog::NewSession { .. }))
-                {
+                self.frame_rate_toast_pending = false;
+                if self.dialog.as_ref().is_some_and(|d| {
+                    (d.has_text_field() && !matches!(d, Dialog::NewSession { .. }))
+                        || *d == Dialog::FrameRate
+                }) {
                     self.dialog = None;
                 }
             }
@@ -578,6 +624,13 @@ impl AppModel {
                 }
                 true
             }
+            SessionEvent::FrameRateChanged { frame_rate } => {
+                if std::mem::take(&mut self.frame_rate_toast_pending) {
+                    let text = format!("Frame rate: {}", format::frame_rate_long(*frame_rate));
+                    self.push_toast(ToastTone::Success, text, None, now);
+                }
+                true
+            }
             SessionEvent::MarkerRemoved { id } => {
                 if self.dialog == Some(Dialog::EditMarker { id: *id }) {
                     self.dialog = None;
@@ -612,6 +665,9 @@ impl AppModel {
     fn show_alert(&mut self, alert: Alert, now: Instant) {
         if alert.kind == AlertKind::CommandRejected {
             self.rejected_commands += 1;
+            // Whatever was refused, nothing may follow it up later on its own.
+            self.pending_frame_rate = None;
+            self.frame_rate_toast_pending = false;
         }
         let persistent = match alert.severity {
             Severity::Critical => true,
@@ -1555,6 +1611,7 @@ mod tests {
             tracks,
             sample_rate,
             folder,
+            ..
         }) = model.dialog.clone()
         else {
             panic!("dialog");
@@ -1756,5 +1813,266 @@ mod tests {
         restarted.load_prefs(path);
         assert_eq!(restarted.prefs, model.prefs);
         assert_eq!(restarted.prefs.follow, FollowMode::Continuous);
+    }
+
+    fn frame_rate_edits(sent: &[EngineCommand]) -> Vec<FrameRate> {
+        sent.iter()
+            .filter_map(|command| match command {
+                EngineCommand::Edit {
+                    event: SessionEvent::FrameRateChanged { frame_rate },
+                } => Some(*frame_rate),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn frame_rate(model: &AppModel) -> FrameRate {
+        model.session.as_ref().unwrap().frame_rate
+    }
+
+    #[test]
+    fn choosing_a_frame_rate_sends_one_edit_and_confirms_it() {
+        let (engine, mut model, now) = setup(plain());
+        assert_eq!(frame_rate(&model), FrameRate::Fps25);
+        model.open_frame_rate_dialog(now);
+        assert_eq!(model.dialog, Some(Dialog::FrameRate));
+        assert!(!Dialog::FrameRate.has_text_field());
+        let toasts = model.toasts.len();
+        model.choose_frame_rate(FrameRate::Fps29_97Df);
+        assert_eq!(model.dialog, None);
+        assert_eq!(
+            engine.sent(),
+            vec![EngineCommand::Edit {
+                event: SessionEvent::FrameRateChanged {
+                    frame_rate: FrameRate::Fps29_97Df
+                }
+            }]
+        );
+        // The mirror follows the engine's echo, and so does the confirmation.
+        assert_eq!(frame_rate(&model), FrameRate::Fps25);
+        assert_eq!(model.toasts.len(), toasts);
+        model.tick(now);
+        assert_eq!(frame_rate(&model), FrameRate::Fps29_97Df);
+        assert_eq!(
+            model.toasts.back().unwrap().text,
+            "Frame rate: 29.97 fps drop-frame"
+        );
+        // The time display counts in the new frames: drop-frame is written with ';'.
+        assert!(model.clock.secondary.starts_with("TC "));
+        assert!(model.clock.secondary.contains(';'), "{:?}", model.clock);
+
+        // The rate that is already set: the dialog closes, nothing is sent or said.
+        let toasts = model.toasts.len();
+        model.open_frame_rate_dialog(now);
+        model.choose_frame_rate(FrameRate::Fps29_97Df);
+        model.tick(now);
+        assert_eq!(model.dialog, None);
+        assert!(engine.sent().is_empty());
+        assert_eq!(model.toasts.len(), toasts);
+    }
+
+    #[test]
+    fn the_frame_rate_can_change_while_recording() {
+        let (engine, mut model, now) = setup(plain());
+        model.press_record(now);
+        engine.advance(1.0);
+        model.tick(now);
+        assert!(model.is_recording());
+        engine.sent();
+        model.open_frame_rate_dialog(now);
+        model.choose_frame_rate(FrameRate::Fps24);
+        assert_eq!(frame_rate_edits(&engine.sent()), vec![FrameRate::Fps24]);
+        model.tick(now);
+        assert_eq!(frame_rate(&model), FrameRate::Fps24);
+        assert!(model.is_recording());
+    }
+
+    #[test]
+    fn the_frame_rate_dialog_needs_a_session() {
+        let (engine, mut model, now) = setup(DemoConfig {
+            open_session: false,
+            ..DemoConfig::default()
+        });
+        model.open_frame_rate_dialog(now);
+        assert_eq!(model.dialog, None);
+        assert!(model.toasts.back().unwrap().text.contains("No session"));
+        model.choose_frame_rate(FrameRate::Fps30);
+        assert!(frame_rate_edits(&engine.sent()).is_empty());
+    }
+
+    #[test]
+    fn a_new_session_gets_the_chosen_frame_rate_once() {
+        let (engine, mut model, now) = setup(plain());
+        model.open_new_session_dialog(now);
+        assert!(matches!(
+            model.dialog,
+            Some(Dialog::NewSession {
+                frame_rate: FrameRate::Fps25,
+                ..
+            })
+        ));
+        // 25 -> 29.97 DF is one step up; the ends do not wrap.
+        model.step_new_session_frame_rate(true);
+        assert!(matches!(
+            model.dialog,
+            Some(Dialog::NewSession {
+                frame_rate: FrameRate::Fps29_97Df,
+                ..
+            })
+        ));
+        for _ in 0..10 {
+            model.step_new_session_frame_rate(true);
+        }
+        assert!(matches!(
+            model.dialog,
+            Some(Dialog::NewSession {
+                frame_rate: FrameRate::Fps30,
+                ..
+            })
+        ));
+        for _ in 0..10 {
+            model.step_new_session_frame_rate(false);
+        }
+        assert!(matches!(
+            model.dialog,
+            Some(Dialog::NewSession {
+                frame_rate: FrameRate::Fps23_976,
+                ..
+            })
+        ));
+        model.set_new_session_folder(PathBuf::from("/tmp/shows"));
+        engine.sent();
+        model.submit_text("Film night", now);
+        // Only the request so far: the edit waits for the session to open.
+        let sent = engine.sent();
+        assert!(matches!(
+            sent.as_slice(),
+            [EngineCommand::NewSession { .. }]
+        ));
+        assert_eq!(
+            model.pending_frame_rate,
+            Some(PendingFrameRate {
+                dir: PathBuf::from("/tmp/shows/Film night"),
+                name: "Film night".into(),
+                frame_rate: FrameRate::Fps23_976,
+            })
+        );
+        let toasts = model.toasts.len();
+        model.tick(now);
+        assert_eq!(frame_rate_edits(&engine.sent()), vec![FrameRate::Fps23_976]);
+        assert_eq!(model.pending_frame_rate, None);
+        model.tick(now);
+        assert_eq!(frame_rate(&model), FrameRate::Fps23_976);
+        // Part of creating the session: no toast of its own, and never a second edit.
+        assert_eq!(model.toasts.len(), toasts);
+        model.tick(now);
+        assert!(frame_rate_edits(&engine.sent()).is_empty());
+    }
+
+    #[test]
+    fn a_new_session_at_the_default_frame_rate_needs_no_edit() {
+        let (engine, mut model, now) = setup(plain());
+        model.open_new_session_dialog(now);
+        model.submit_text("Plain", now);
+        model.tick(now);
+        model.tick(now);
+        assert_eq!(model.session.as_ref().unwrap().name, "Plain");
+        assert!(frame_rate_edits(&engine.sent()).is_empty());
+        assert_eq!(model.pending_frame_rate, None);
+    }
+
+    #[test]
+    fn a_pending_frame_rate_never_reaches_another_session() {
+        let report = oldaw_core::journal::OpenReport::default;
+        let pending = |dir: &str, name: &str| PendingFrameRate {
+            dir: PathBuf::from(dir),
+            name: name.into(),
+            frame_rate: FrameRate::Fps30,
+        };
+        let opened = |model: &AppModel, dir: &str| EngineEvent::SessionOpened {
+            session: Box::new(model.session.clone().unwrap()),
+            dir: PathBuf::from(dir),
+            report: report(),
+        };
+
+        // Another folder opens first (the request failed, a file was opened instead).
+        let (engine, mut model, now) = setup(plain());
+        let name = model.session.as_ref().unwrap().name.clone();
+        model.pending_frame_rate = Some(pending("/tmp/shows/A", &name));
+        let event = opened(&model, "/tmp/shows/B");
+        model.apply_event(event, now);
+        assert_eq!(model.pending_frame_rate, None);
+        // ... and the right folder later is too late: the request was used up.
+        let event = opened(&model, "/tmp/shows/A");
+        model.apply_event(event, now);
+        assert!(frame_rate_edits(&engine.sent()).is_empty());
+
+        // The same folder under another name is not the session that was asked for.
+        model.pending_frame_rate = Some(pending("/tmp/shows/A", "Someone else's show"));
+        let event = opened(&model, "/tmp/shows/A");
+        model.apply_event(event, now);
+        assert!(frame_rate_edits(&engine.sent()).is_empty());
+
+        // The matching session gets the edit, exactly once.
+        model.pending_frame_rate = Some(pending("/tmp/shows/A", &name));
+        let event = opened(&model, "/tmp/shows/A");
+        model.apply_event(event.clone(), now);
+        model.apply_event(event, now);
+        assert_eq!(frame_rate_edits(&engine.sent()), vec![FrameRate::Fps30]);
+
+        // Opening a file by hand, or a refused command, withdraws the request.
+        model.pending_frame_rate = Some(pending("/tmp/shows/A", &name));
+        model.open_session_file(PathBuf::from("/tmp/shows/A/session.oldaw"), now);
+        assert_eq!(model.pending_frame_rate, None);
+        model.pending_frame_rate = Some(pending("/tmp/shows/A", &name));
+        model.show_alert(
+            Alert {
+                severity: Severity::Warning,
+                kind: AlertKind::CommandRejected,
+                message: "The folder already contains a session.".into(),
+            },
+            now,
+        );
+        assert_eq!(model.pending_frame_rate, None);
+    }
+
+    #[test]
+    fn the_last_frame_rate_is_the_default_of_the_next_new_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.txt");
+        let (_, mut model, now) = setup(plain());
+        model.load_prefs(path.clone());
+        assert_eq!(model.prefs.frame_rate, FrameRate::Fps25);
+
+        // Chosen in the Session view ...
+        model.open_frame_rate_dialog(now);
+        model.choose_frame_rate(FrameRate::Fps29_97Df);
+        assert_eq!(Prefs::load(&path).frame_rate, FrameRate::Fps29_97Df);
+        // ... or in the New session dialog, once Create is tapped.
+        model.open_new_session_dialog(now);
+        assert!(matches!(
+            model.dialog,
+            Some(Dialog::NewSession {
+                frame_rate: FrameRate::Fps29_97Df,
+                ..
+            })
+        ));
+        model.step_new_session_frame_rate(true);
+        assert_eq!(Prefs::load(&path).frame_rate, FrameRate::Fps29_97Df);
+        model.submit_text("Tour", now);
+        assert_eq!(Prefs::load(&path).frame_rate, FrameRate::Fps29_97);
+
+        // The next start offers it again, and the other preferences are untouched.
+        let (_, mut restarted, now) = setup(plain());
+        restarted.load_prefs(path);
+        assert_eq!(restarted.prefs, model.prefs);
+        restarted.open_new_session_dialog(now);
+        assert!(matches!(
+            restarted.dialog,
+            Some(Dialog::NewSession {
+                frame_rate: FrameRate::Fps29_97,
+                ..
+            })
+        ));
     }
 }

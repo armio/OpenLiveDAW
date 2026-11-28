@@ -11,10 +11,11 @@ use oldaw_core::engine_api::{
 };
 use oldaw_core::session::ConsoleConfig;
 use oldaw_core::{
-    Frames, Marker, MarkerId, SampleFormat, SampleRate, SessionEvent, TimelineMode, TrackId,
+    FrameRate, Frames, Marker, MarkerId, SampleFormat, SampleRate, SessionEvent, TimelineMode,
+    TrackId,
 };
 
-use super::{AppModel, Dialog, ToastTone};
+use super::{AppModel, Dialog, PendingFrameRate, ToastTone};
 
 /// Pre-record length the engine starts with.
 pub const PRE_RECORD_DEFAULT_SECS: u32 = 10;
@@ -129,6 +130,7 @@ impl AppModel {
             Some(Dialog::NewSession { .. }) => "New session",
             Some(Dialog::ConfirmStop) => "Stop recording?",
             Some(Dialog::ConfirmQuitWhileRecording) => "Quit while recording?",
+            Some(Dialog::FrameRate) => "Frame rate",
             None => "",
         }
     }
@@ -214,7 +216,7 @@ impl AppModel {
             return;
         };
         match dialog {
-            Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording => {}
+            Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording | Dialog::FrameRate => {}
             Dialog::RenameTrack { id } => {
                 let Some(name) = clean_name(text) else {
                     return self.warn("A track needs a name.", now);
@@ -262,6 +264,7 @@ impl AppModel {
             Dialog::NewSession {
                 tracks,
                 sample_rate,
+                frame_rate,
                 folder,
             } => {
                 let Some(name) = clean_name(text) else {
@@ -271,9 +274,18 @@ impl AppModel {
                     return self.warn("Stop recording before creating a new session.", now);
                 }
                 self.dialog = None;
+                let dir = folder.join(folder_name(&name));
+                self.remember_frame_rate(frame_rate);
+                // `NewSession` has no frame rate: it follows as an edit once this very
+                // session has opened.
+                self.pending_frame_rate = Some(PendingFrameRate {
+                    dir: dir.clone(),
+                    name: name.clone(),
+                    frame_rate,
+                });
                 self.engine.send(EngineCommand::NewSession {
                     session: NewSession {
-                        dir: folder.join(folder_name(&name)),
+                        dir,
                         name,
                         sample_rate,
                         sample_format: SampleFormat::Pcm24,
@@ -457,6 +469,41 @@ impl AppModel {
         if mode != self.prefs.follow {
             self.prefs.follow = mode;
             self.save_prefs();
+        }
+    }
+
+    /// The frame rate chosen last is the starting value of the next New session dialog.
+    fn remember_frame_rate(&mut self, frame_rate: FrameRate) {
+        if frame_rate != self.prefs.frame_rate {
+            self.prefs.frame_rate = frame_rate;
+            self.save_prefs();
+        }
+    }
+
+    // --------------------------------------------------------------- frame rate
+
+    /// The frame rate button of the Session view. Allowed while recording: the rate only
+    /// changes how positions are written as timecode, never the audio.
+    pub fn open_frame_rate_dialog(&mut self, now: Instant) {
+        if self.session.is_none() {
+            return self.warn("No session is open.", now);
+        }
+        self.dialog = Some(Dialog::FrameRate);
+    }
+
+    /// One of the six choices of the frame rate dialog. The mirror session changes when
+    /// the engine echoes the edit; the toast confirms it then.
+    pub fn choose_frame_rate(&mut self, frame_rate: FrameRate) {
+        if self.dialog == Some(Dialog::FrameRate) {
+            self.dialog = None;
+        }
+        let Some(current) = self.session.as_ref().map(|s| s.frame_rate) else {
+            return;
+        };
+        self.remember_frame_rate(frame_rate);
+        if frame_rate != current {
+            self.frame_rate_toast_pending = true;
+            self.edit(SessionEvent::FrameRateChanged { frame_rate });
         }
     }
 
@@ -656,6 +703,7 @@ impl AppModel {
         self.dialog = Some(Dialog::NewSession {
             tracks,
             sample_rate,
+            frame_rate: self.prefs.frame_rate,
             folder: self.default_session_parent(),
         });
     }
@@ -673,6 +721,22 @@ impl AppModel {
         }
     }
 
+    /// The - / + buttons of the frame rate in the New session dialog (no wrap-around).
+    pub fn step_new_session_frame_rate(&mut self, up: bool) {
+        if let Some(Dialog::NewSession { frame_rate, .. }) = self.dialog.as_mut() {
+            let index = FrameRate::ALL
+                .iter()
+                .position(|rate| rate == frame_rate)
+                .unwrap_or(0);
+            let next = if up {
+                (index + 1).min(FrameRate::ALL.len() - 1)
+            } else {
+                index.saturating_sub(1)
+            };
+            *frame_rate = FrameRate::ALL[next];
+        }
+    }
+
     pub fn set_new_session_folder(&mut self, path: PathBuf) {
         if let Some(Dialog::NewSession { folder, .. }) = self.dialog.as_mut() {
             *folder = path;
@@ -684,6 +748,8 @@ impl AppModel {
         if self.is_recording() {
             return self.warn("Stop recording before opening another session.", now);
         }
+        // An unanswered New session request must not touch the session opened here.
+        self.pending_frame_rate = None;
         self.engine.send(EngineCommand::OpenSession { file });
     }
 

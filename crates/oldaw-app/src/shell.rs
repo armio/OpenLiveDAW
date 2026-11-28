@@ -7,6 +7,7 @@ use gpui::{
     AnyView, App, Context, Div, Entity, FocusHandle, Focusable, IntoElement, KeyBinding, Render,
     SharedString, StyleRefinement, Subscription, Window, actions, div, prelude::*, px,
 };
+use oldaw_core::FrameRate;
 use oldaw_core::engine_api::Severity;
 
 use crate::assets::Icon;
@@ -373,34 +374,105 @@ impl Shell {
                     )
                     .safe(self.text_dialog_buttons("Done", cx))
             }
+            Dialog::FrameRate => {
+                let current = self.model.read(cx).session.as_ref().map(|s| s.frame_rate);
+                // One full-width choice per rate; the current one says so in words.
+                let width = size::DIALOG_W - 2.0 * space::S5;
+                let choices = div().flex().flex_col().gap(px(space::S2)).children(
+                    FrameRate::ALL.into_iter().enumerate().map(|(i, rate)| {
+                        let is_current = current == Some(rate);
+                        let label = if is_current {
+                            format!("{} (current)", format::frame_rate_long(rate))
+                        } else {
+                            format::frame_rate_long(rate).to_string()
+                        };
+                        choice(("frame-rate", i), label, is_current)
+                            .min_width(width)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.act(cx, |m, _| m.choose_frame_rate(rate))
+                            }))
+                    }),
+                );
+                DialogFrame::new("dialog-frame-rate", "Frame rate")
+                    .body(
+                        "The timecode of this session counts in these frames. The recorded \
+                         audio does not change.",
+                    )
+                    .content(choices)
+                    .safe(
+                        Button::new("dialog-cancel")
+                            .label("Cancel")
+                            .min_width(size::DIALOG_BTN_MIN_W)
+                            .default_choice(true)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.act(cx, |m, _| {
+                                    m.dismiss_dialog();
+                                })
+                            })),
+                    )
+                    .on_dismiss(dismiss)
+            }
             Dialog::NewSession {
                 tracks,
                 sample_rate,
+                frame_rate,
                 folder,
             } => {
-                let (tracks, sample_rate) = (*tracks, *sample_rate);
+                let (tracks, sample_rate, frame_rate) = (*tracks, *sample_rate, *frame_rate);
+                let rate_index = FrameRate::ALL
+                    .iter()
+                    .position(|rate| *rate == frame_rate)
+                    .unwrap_or(0);
+                let column = || div().flex().flex_col().flex_none().gap(px(space::S2));
                 let form = div()
                     .flex()
                     .flex_col()
                     .gap(px(space::S2))
                     .child(field_label("Name"))
                     .child(self.input.clone())
+                    // Two steppers on one row: the dialog still fits a 700 px window.
                     .child(
-                        field_label("Tracks (armed and mapped to inputs 1, 2, 3 ...)")
-                            .mt(px(space::S2)),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .justify_between()
+                            .gap(px(space::S3))
+                            .mt(px(space::S2))
+                            .child(
+                                column()
+                                    .child(field_label("Tracks (armed, inputs 1, 2 ...)"))
+                                    .child(stepper(
+                                        "new-session-tracks",
+                                        tracks.to_string(),
+                                        tracks > 2,
+                                        tracks < NEW_SESSION_MAX_TRACKS,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.act(cx, |m, _| m.step_new_session_tracks(false))
+                                        }),
+                                        cx.listener(|this, _, _, cx| {
+                                            this.act(cx, |m, _| m.step_new_session_tracks(true))
+                                        }),
+                                    )),
+                            )
+                            .child(
+                                column()
+                                    .child(field_label("Frame rate (fps, timecode)"))
+                                    .child(stepper(
+                                        "new-session-frame-rate",
+                                        format::frame_rate_short(frame_rate),
+                                        rate_index > 0,
+                                        rate_index + 1 < FrameRate::ALL.len(),
+                                        cx.listener(|this, _, _, cx| {
+                                            this.act(cx, |m, _| {
+                                                m.step_new_session_frame_rate(false)
+                                            })
+                                        }),
+                                        cx.listener(|this, _, _, cx| {
+                                            this.act(cx, |m, _| m.step_new_session_frame_rate(true))
+                                        }),
+                                    )),
+                            ),
                     )
-                    .child(stepper(
-                        "new-session-tracks",
-                        tracks.to_string(),
-                        tracks > 2,
-                        tracks < NEW_SESSION_MAX_TRACKS,
-                        cx.listener(|this, _, _, cx| {
-                            this.act(cx, |m, _| m.step_new_session_tracks(false))
-                        }),
-                        cx.listener(|this, _, _, cx| {
-                            this.act(cx, |m, _| m.step_new_session_tracks(true))
-                        }),
-                    ))
                     .child(field_label("Sample rate (24-bit)").mt(px(space::S2)))
                     .child(div().flex().flex_row().gap(px(space::S2)).children(
                         NEW_SESSION_RATES.iter().enumerate().map(|(i, rate)| {

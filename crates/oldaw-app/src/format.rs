@@ -26,6 +26,20 @@ pub fn clock_short(frames: Frames, sr: SampleRate) -> String {
     }
 }
 
+/// A frame rate without the unit, for a narrow value field: "25", "29.97 DF".
+pub fn frame_rate_short(rate: FrameRate) -> String {
+    rate.label().replace(" fps", "")
+}
+
+/// A frame rate spelled out for a list of choices: drop-frame and non-drop are named.
+pub fn frame_rate_long(rate: FrameRate) -> &'static str {
+    match rate {
+        FrameRate::Fps29_97Df => "29.97 fps drop-frame",
+        FrameRate::Fps29_97 => "29.97 fps non-drop",
+        other => other.label(),
+    }
+}
+
 /// SMPTE timecode of a timeline position.
 pub fn timecode(frames: Frames, sr: SampleRate, rate: FrameRate) -> String {
     Timecode::from_samples(frames, sr, rate).to_string()
@@ -211,6 +225,22 @@ mod tests {
         assert_eq!(clock_short(48_000 * 3675, SR), "1:01:15");
         assert_eq!(time_of_day(21 * 3600 + 34 * 60 + 7), "21:34:07");
         assert_eq!(time_of_day(86_400 + 5), "00:00:05");
+    }
+
+    #[test]
+    fn frame_rates_are_named_for_fields_and_choices() {
+        assert_eq!(frame_rate_short(FrameRate::Fps25), "25");
+        assert_eq!(frame_rate_short(FrameRate::Fps29_97Df), "29.97 DF");
+        assert_eq!(frame_rate_long(FrameRate::Fps23_976), "23.976 fps");
+        assert_eq!(
+            frame_rate_long(FrameRate::Fps29_97Df),
+            "29.97 fps drop-frame"
+        );
+        assert_eq!(frame_rate_long(FrameRate::Fps29_97), "29.97 fps non-drop");
+        // Every choice reads differently.
+        let mut names: Vec<_> = FrameRate::ALL.into_iter().map(frame_rate_long).collect();
+        names.dedup();
+        assert_eq!(names.len(), FrameRate::ALL.len());
     }
 
     #[test]
