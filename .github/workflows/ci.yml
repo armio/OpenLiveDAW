@@ -18,6 +18,9 @@ env:
   CARGO_INCREMENTAL: "0"
   # Crates that are complete and must stay green. Extended as the others land.
   CHECKED: -p oldaw-core -p oldaw-bwf -p oldaw-export
+  # The toolchain the code is developed and linted with. Pinned so that a new stable
+  # release (and its new clippy lints) cannot turn CI red without a code change.
+  RUST_VERSION: "1.97.0"
 
 jobs:
   linux:
@@ -35,8 +38,9 @@ jobs:
             libssl-dev pkg-config clang cmake
       - name: Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_VERSION"
+          cargo --version
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --check $CHECKED
@@ -57,8 +61,9 @@ jobs:
           fetch-depth: 0 # the bundle's build number is the commit count
       - name: Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          cargo --version
       - uses: Swatinem/rust-cache@v2
       - name: Test
         run: cargo test $CHECKED
