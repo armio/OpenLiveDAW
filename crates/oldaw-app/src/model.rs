@@ -24,7 +24,7 @@ use oldaw_core::{
 use crate::format;
 use crate::theme::timing;
 
-mod actions;
+pub mod actions;
 
 /// The five destinations of the navigation rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

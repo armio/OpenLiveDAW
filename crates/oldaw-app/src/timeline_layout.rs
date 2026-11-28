@@ -52,6 +52,7 @@ impl TimeScale {
     }
 
     /// First and last visible frame for a view `width` pixels wide.
+    #[cfg(test)]
     pub fn visible(&self, width: f32) -> (Frames, Frames) {
         (self.frame_at(0.0), self.frame_at(width))
     }

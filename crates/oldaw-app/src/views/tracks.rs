@@ -164,7 +164,7 @@ impl TracksView {
         }
     }
 
-    fn render_header(&self, model: &AppModel, cx: &mut Context<Self>) -> Div {
+    fn render_header(&self, model: &AppModel, cx: &Context<Self>) -> Div {
         let tracks = model.tracks();
         let armed = tracks.iter().filter(|t| t.armed).count();
         if self.select_mode {
@@ -212,6 +212,12 @@ impl TracksView {
                         .on_click(act(&self.model, |m, now| m.arm_all(false, now))),
                 )
                 .child(
+                    Button::new("tracks-clear-solos")
+                        .label("Clear solos")
+                        .disabled(!tracks.iter().any(|t| t.soloed))
+                        .on_click(act(&self.model, |m, _| m.clear_solos())),
+                )
+                .child(
                     Button::new("tracks-select")
                         .label("Select")
                         .icon(Icon::CheckboxOff)
@@ -233,7 +239,7 @@ impl TracksView {
         });
     }
 
-    fn render_row(&self, index: usize, track: &Track, model: &AppModel, compact: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_row(&self, index: usize, track: &Track, model: &AppModel, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
         let id = track.id;
         let select_mode = self.select_mode;
         let picked = self.selection.contains(id);

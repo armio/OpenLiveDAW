@@ -4,17 +4,27 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, IntoElement, KeyBinding, Render, SharedString,
-    StyleRefinement, Subscription, Window, actions, div, prelude::*, px,
+    AnyView, App, Context, Div, Entity, FocusHandle, Focusable, IntoElement, KeyBinding, Render,
+    SharedString, StyleRefinement, Subscription, Window, actions, div, prelude::*, px,
 };
 use oldaw_core::engine_api::Severity;
 
+use crate::assets::Icon;
 use crate::chrome::{ClockView, NavRail, StatusCluster, TopLeft, TransportBar};
-use crate::components::{BannerBar, Button, ButtonVariant, DialogFrame, ToastCard, Tone};
+use crate::components::{
+    BannerBar, Button, ButtonVariant, DialogFrame, ToastCard, Tone, choice, field_label, numeric,
+    stepper,
+};
+use crate::file_dialog::{self, Pick};
+use crate::format;
+use crate::model::actions::{NEW_SESSION_MAX_TRACKS, NEW_SESSION_RATES};
 use crate::model::{AppModel, Dialog, ToastTone, ViewId};
+use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{color, font, size, space, text};
 use crate::views::meters::MetersView;
-use crate::views::placeholder::PlaceholderView;
+use crate::views::session::SessionView;
+use crate::views::setup::SetupView;
+use crate::views::timeline::TimelineView;
 use crate::views::tracks::TracksView;
 
 actions!(
@@ -36,6 +46,9 @@ actions!(
 
 /// Key context of the shell's root element.
 const KEY_CONTEXT: &str = "Shell";
+/// Key context while a text dialog is open: the single-key accelerators (space, m) are off
+/// so that they can be typed.
+const KEY_CONTEXT_EDITING: &str = "ShellEditing";
 
 /// If no frame arrives for this long (window hidden, display asleep) a timer keeps draining
 /// engine events.
@@ -59,6 +72,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-3", ShowTimeline, ctx),
         KeyBinding::new("ctrl-4", ShowSession, ctx),
         KeyBinding::new("ctrl-5", ShowSetup, ctx),
+        // The text field handles Escape itself while it has the focus; this covers the rest.
+        KeyBinding::new("escape", Dismiss, Some(KEY_CONTEXT_EDITING)),
     ]);
 }
 
@@ -72,7 +87,13 @@ pub struct Shell {
     transport: Entity<TransportBar>,
     meters: Entity<MetersView>,
     tracks: Entity<TracksView>,
-    placeholder: Entity<PlaceholderView>,
+    timeline: Entity<TimelineView>,
+    session: Entity<SessionView>,
+    setup: Entity<SetupView>,
+    /// The one text field, shared by every text dialog.
+    input: Entity<TextInput>,
+    /// The dialog the text field was last prepared for.
+    prepared_dialog: Option<Dialog>,
     last_tick: Instant,
     /// Reuse the chrome's previous paint when it did not change (off for debugging with
     /// `OLDAW_NO_VIEW_CACHE=1`).
@@ -94,6 +115,7 @@ impl Shell {
             })
         });
 
+        let input = cx.new(|cx| TextInput::new("", cx));
         let shell = Shell {
             focus,
             top_left: cx.new(|cx| TopLeft::new(model.clone(), cx)),
@@ -103,12 +125,26 @@ impl Shell {
             transport: cx.new(|cx| TransportBar::new(model.clone(), cx)),
             meters: cx.new(|cx| MetersView::new(model.clone(), cx)),
             tracks: cx.new(|cx| TracksView::new(model.clone(), cx)),
-            placeholder: cx.new(|cx| PlaceholderView::new(model.clone(), cx)),
+            timeline: cx.new(|cx| TimelineView::new(model.clone(), cx)),
+            session: cx.new(|cx| SessionView::new(model.clone(), cx)),
+            setup: cx.new(|cx| SetupView::new(model.clone(), cx)),
+            input: input.clone(),
+            prepared_dialog: None,
             last_tick: Instant::now(),
             cache_chrome: std::env::var_os("OLDAW_NO_VIEW_CACHE").is_none(),
-            _observe_model: cx.observe(&model, |_, _, cx| cx.notify()),
+            _observe_model: cx.observe_in(&model, window, |this, _, window, cx| {
+                this.sync_text_dialog(window, cx);
+                cx.notify();
+            }),
             model,
         };
+        cx.subscribe_in(&input, window, |this, _, event: &TextInputEvent, _, cx| match event {
+            TextInputEvent::Submitted(_) => this.submit_text(cx),
+            TextInputEvent::Cancelled => this.act(cx, |m, _| {
+                m.dismiss_dialog();
+            }),
+        })
+        .detach();
         shell.schedule_frame_tick(window, cx);
 
         // Keep draining engine events when the platform delivers no frames.
@@ -157,7 +193,91 @@ impl Shell {
         });
         if outcome.clock_changed {
             self.clock.update(cx, |_, cx| cx.notify());
+            // The take list shows the growing length of the running take: once a second.
+            let model = self.model.read(cx);
+            if model.view == ViewId::Session && model.is_recording() {
+                self.session.update(cx, |_, cx| cx.notify());
+            }
         }
+    }
+
+    /// When a text dialog opens, load its text into the field and give it the keyboard;
+    /// when it closes, give the keyboard back to the shell.
+    fn sync_text_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        // The New session dialog changes its own parameters without being a new dialog.
+        let same = match (&model.dialog, &self.prepared_dialog) {
+            (Some(Dialog::NewSession { .. }), Some(Dialog::NewSession { .. })) => true,
+            (a, b) => a == b,
+        };
+        if same {
+            return;
+        }
+        self.prepared_dialog = model.dialog.clone();
+        if model.dialog.as_ref().is_some_and(Dialog::has_text_field) {
+            let (initial, placeholder) = (model.dialog_initial_text(), model.dialog_placeholder());
+            self.input.update(cx, |input, cx| input.reset(initial, placeholder, cx));
+            let handle = self.input.focus_handle(cx);
+            window.focus(&handle);
+        } else {
+            window.focus(&self.focus);
+        }
+    }
+
+    /// Done / Enter in a text dialog.
+    fn submit_text(&mut self, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).text();
+        self.act(cx, |m, now| m.submit_text(&typed, now));
+    }
+
+    /// [Choose folder] in the New session dialog (stubbed in demo mode).
+    fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let demo = self.model.read(cx).demo_mode;
+        let picked = file_dialog::pick(Pick::Folder, demo, cx);
+        cx.spawn(async move |this, cx| {
+            if let Some(folder) = picked.await {
+                this.update(cx, |shell, cx| shell.act(cx, |m, _| m.set_new_session_folder(folder))).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// The [Cancel] [Done] pair of a text dialog.
+    fn text_dialog_buttons(&self, done: &'static str, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_row()
+            .gap(px(space::S4))
+            .child(
+                Button::new("dialog-cancel")
+                    .label("Cancel")
+                    .min_width(size::DIALOG_BTN_MIN_W)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.act(cx, |m, _| {
+                            m.dismiss_dialog();
+                        })
+                    })),
+            )
+            .child(
+                Button::new("dialog-done")
+                    .label(done)
+                    .icon(Icon::Check)
+                    .variant(ButtonVariant::Accent)
+                    .min_width(size::DIALOG_BTN_MIN_W)
+                    .on_click(cx.listener(|this, _, _, cx| this.submit_text(cx))),
+            )
+    }
+
+    /// A text dialog: title, hint, the field and Cancel / Done.
+    fn text_dialog(&self, id: &'static str, cx: &mut Context<Self>) -> DialogFrame {
+        let model = self.model.read(cx);
+        let (title, hint) = (model.dialog_title(), model.dialog_hint());
+        let dismiss = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+            this.act(cx, |m, _| {
+                m.dismiss_dialog();
+            })
+        });
+        DialogFrame::new(id, title).body(hint).on_dismiss(dismiss)
     }
 
     fn act(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut AppModel, Instant)) {
@@ -228,6 +348,77 @@ impl Shell {
                     .safe(keep(cx))
                     .on_dismiss(dismiss)
             }
+            Dialog::RenameTrack { .. } | Dialog::RenameSession | Dialog::ConsoleHost => self
+                .text_dialog("dialog-text", cx)
+                .content(self.input.clone())
+                .safe(self.text_dialog_buttons("Done", cx)),
+            Dialog::EditMarker { id } => {
+                let id = *id;
+                self.text_dialog("dialog-marker", cx)
+                    .content(self.input.clone())
+                    .destructive(
+                        Button::new("dialog-marker-delete")
+                            .label("Delete")
+                            .icon(Icon::Trash)
+                            .variant(ButtonVariant::Destructive)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.act(cx, |m, now| m.delete_marker(id, now))
+                            })),
+                    )
+                    .safe(self.text_dialog_buttons("Done", cx))
+            }
+            Dialog::NewSession { tracks, sample_rate, folder } => {
+                let (tracks, sample_rate) = (*tracks, *sample_rate);
+                let form = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::S2))
+                    .child(field_label("Name"))
+                    .child(self.input.clone())
+                    .child(field_label("Tracks (armed and mapped to inputs 1, 2, 3 ...)").mt(px(space::S2)))
+                    .child(stepper(
+                        "new-session-tracks",
+                        tracks.to_string(),
+                        tracks > 2,
+                        tracks < NEW_SESSION_MAX_TRACKS,
+                        cx.listener(|this, _, _, cx| this.act(cx, |m, _| m.step_new_session_tracks(false))),
+                        cx.listener(|this, _, _, cx| this.act(cx, |m, _| m.step_new_session_tracks(true))),
+                    ))
+                    .child(field_label("Sample rate (24-bit)").mt(px(space::S2)))
+                    .child(div().flex().flex_row().gap(px(space::S2)).children(
+                        NEW_SESSION_RATES.iter().enumerate().map(|(i, rate)| {
+                            let rate = *rate;
+                            choice(("new-session-rate", i), format::sample_rate_short(rate.hz()), rate == sample_rate)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.act(cx, |m, _| m.set_new_session_rate(rate))
+                                }))
+                        }),
+                    ))
+                    .child(field_label("Created in").mt(px(space::S2)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::S3))
+                            .child(
+                                numeric(format::ellipsize_start(&folder.display().to_string(), 30))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_size(px(text::BODY)),
+                            )
+                            .child(
+                                Button::new("new-session-folder")
+                                    .label("Choose folder")
+                                    .icon(Icon::Session)
+                                    .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx))),
+                            ),
+                    );
+                self.text_dialog("dialog-new-session", cx)
+                    .content(form)
+                    .safe(self.text_dialog_buttons("Create", cx))
+            }
         }
     }
 }
@@ -279,7 +470,9 @@ impl Render for Shell {
         let content: AnyView = match view {
             ViewId::Meters => self.meters.clone().into(),
             ViewId::Tracks => self.tracks.clone().into(),
-            ViewId::Timeline | ViewId::Session | ViewId::Setup => self.placeholder.clone().into(),
+            ViewId::Timeline => self.timeline.clone().into(),
+            ViewId::Session => self.session.clone().into(),
+            ViewId::Setup => self.setup.clone().into(),
         };
 
         let toasts = (!model.toasts.is_empty()).then(|| {
@@ -293,9 +486,21 @@ impl Render for Shell {
                 let card = ToastCard::new(("toast", id as usize), tone, toast.text.clone()).on_dismiss(
                     cx.listener(move |this, _, _, cx| this.act(cx, |m, _| m.dismiss_toast(id))),
                 );
+                let card = if toast.rename_marker.is_some() {
+                    card.action(
+                        "Rename",
+                        Icon::Edit,
+                        cx.listener(move |this, _, _, cx| {
+                            this.act(cx, |m, _| m.rename_marker_from_toast(id))
+                        }),
+                    )
+                } else {
+                    card
+                };
                 if toast.undo.is_some() {
                     card.action(
                         "Undo",
+                        Icon::Undo,
                         cx.listener(move |this, _, _, cx| this.act(cx, |m, _| m.undo_toast(id))),
                     )
                 } else {
@@ -314,11 +519,12 @@ impl Render for Shell {
                 .children(cards)
         });
 
+        let editing = model.dialog.as_ref().is_some_and(Dialog::has_text_field);
         let dialog = model.dialog.clone().map(|dialog| self.render_dialog(&dialog, cx));
 
         div()
             .id("shell")
-            .key_context(KEY_CONTEXT)
+            .key_context(if editing { KEY_CONTEXT_EDITING } else { KEY_CONTEXT })
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &PlayStop, _, cx| {
                 this.act(cx, |m, now| m.press_play_stop_key(now))

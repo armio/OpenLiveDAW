@@ -53,10 +53,6 @@ impl DragTracker {
     pub fn is_pressed(&self) -> bool {
         self.start.is_some()
     }
-
-    pub fn is_dragging(&self) -> bool {
-        self.dragging
-    }
 }
 
 #[cfg(test)]
@@ -70,7 +66,6 @@ mod tests {
         drag.press(100.0, 100.0);
         assert!(drag.is_pressed());
         assert_eq!(drag.moved(103.0, 102.0), None);
-        assert!(!drag.is_dragging());
         assert_eq!(drag.release(), Release::Tap);
         assert!(!drag.is_pressed());
     }

@@ -21,11 +21,12 @@ use oldaw_core::meter::MeterBallistics;
 
 use crate::assets::Icon;
 use crate::components::{
-    Button, ButtonSize, ButtonVariant, Chip, Toggle, ToggleTone, Tone, empty_state, numeric,
+    Button, ButtonSize, ButtonVariant, Chip, Toggle, ToggleTone, Tone, numeric,
 };
 use crate::format;
 use crate::meter_layout::{BridgeLayout, NAME_LINE_H, Rect, STRIP_GAP};
-use crate::model::{AppModel, ViewId};
+use crate::model::AppModel;
+use crate::views::{no_device_state, no_session_state};
 use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
 
 /// What the canvas needs to know about one track.
@@ -139,20 +140,6 @@ impl MetersView {
                 }
             })
             .collect()
-    }
-
-    /// A click handler that switches to `view`.
-    fn show_view(
-        model: &Entity<AppModel>,
-        view: ViewId,
-    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static + use<> {
-        let model = model.clone();
-        move |_, _, cx| {
-            model.update(cx, |m, cx| {
-                m.set_view(view);
-                cx.notify();
-            });
-        }
     }
 
     fn render_header(&self, model: &AppModel, cx: &Context<Self>) -> Div {
@@ -370,32 +357,10 @@ impl Render for MetersView {
         let page_root = div().size_full().flex().flex_col().gap(px(space::S3)).p(px(space::S4));
 
         if model.session.is_none() {
-            return page_root.child(empty_state(
-                "No session open",
-                "Create a session to start recording, or open an existing one for virtual soundcheck.",
-                vec![
-                    Button::new("empty-open-session").label("Open session").on_click(Self::show_view(&self.model, ViewId::Session)).into_any_element(),
-                    Button::new("empty-new-session")
-                        .label("New session")
-                        .variant(ButtonVariant::Accent)
-                        .on_click(Self::show_view(&self.model, ViewId::Session))
-                        .into_any_element(),
-                ],
-            ));
+            return page_root.child(no_session_state(&self.model));
         }
         if model.status.device == DeviceState::Closed {
-            return page_root.child(empty_state(
-                "Choose an audio device",
-                "No audio device is open, so there is nothing to meter or record.",
-                vec![
-                    Button::new("empty-open-setup")
-                        .label("Open Setup")
-                        .icon(Icon::Setup)
-                        .variant(ButtonVariant::Accent)
-                        .on_click(Self::show_view(&self.model, ViewId::Setup))
-                        .into_any_element(),
-                ],
-            ));
+            return page_root.child(no_device_state(&self.model));
         }
 
         // Follow the selection to its page when it changes (arrow buttons, other views).

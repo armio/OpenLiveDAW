@@ -131,6 +131,17 @@ pub fn device_label(state: DeviceState, name: Option<&str>, sample_rate: Option<
     }
 }
 
+/// Shorten `text` to `max_chars` by cutting the START (for paths, whose end matters most).
+pub fn ellipsize_start(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let tail: String = text.chars().skip(count - keep).collect();
+    format!("\u{2026}{tail}")
+}
+
 /// Shorten `text` to at most `max_chars` characters, ending with an ellipsis when cut.
 pub fn ellipsize(text: &str, max_chars: usize) -> String {
     let count = text.chars().count();
