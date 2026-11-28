@@ -11,7 +11,8 @@
 //! * **time** helpers ([`time`]): sample positions, timecode, time-of-day stamps;
 //! * the **engine contract** ([`engine_api`]): commands, events and status exchanged
 //!   between a front end (GUI, CLI, remote) and the audio engine;
-//! * lock-free **meters** ([`meter`]) shared between the real-time thread and the UI.
+//! * lock-free **meters** ([`meter`]) shared between the real-time thread and the UI;
+//! * waveform overview files ([`peaks`]) written while recording and read by the UI.
 
 pub mod color;
 pub mod engine_api;
@@ -21,6 +22,7 @@ pub mod ids;
 pub mod journal;
 pub mod meter;
 pub mod naming;
+pub mod peaks;
 pub mod session;
 pub mod time;
 
