@@ -174,3 +174,12 @@ pub(crate) const OPDEF_EDIT_PROTOCOL: Auid = label(0x0d01_1201, 0x0100, 0x0000, 
 pub(crate) const UMID_PREFIX: [u8; 16] = [
     0x06, 0x0a, 0x2b, 0x34, 0x01, 0x01, 0x01, 0x05, 0x01, 0x01, 0x0f, 0x20, 0x13, 0x00, 0x00, 0x00,
 ];
+
+/// `CommentMarkerColor` written on every marker: an `RGBColor` record of
+/// three little-endian `u16` (the red Media Composer uses by default).
+/// Markers exported by Media Composer and Resolve always carry a colour next
+/// to the name, so importers may expect the pair.
+pub(crate) const MARKER_COLOR: [u8; 6] = {
+    let (r, g, b) = (41_471u16.to_le_bytes(), 12_134u16.to_le_bytes(), 6_564u16.to_le_bytes());
+    [r[0], r[1], g[0], g[1], b[0], b[1]]
+};

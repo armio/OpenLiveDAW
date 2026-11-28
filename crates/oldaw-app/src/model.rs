@@ -1,0 +1,1042 @@
+//! UI-side state: the mirror of the engine's session plus everything the chrome shows.
+//!
+//! The model talks to the engine only through [`EngineControl`]. It never mutates the mirror
+//! session itself: edits are sent as [`EngineCommand::Edit`] and come back as events.
+//! Nothing here needs a window, so the behaviour (record lock, stop confirmation, alerts,
+//! undo toasts) is unit-tested directly.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use chrono::{Local, Timelike};
+use oldaw_core::engine_api::{
+    Alert, AlertKind, ConsoleState, DeviceConfig, DeviceInfo, EngineCommand, EngineControl,
+    EngineEvent, EngineStatus, PreflightCheck, Severity, TransportState,
+};
+use oldaw_core::meter::MeterBallistics;
+use oldaw_core::{Frames, MarkerKind, SampleRate, Session, SessionEvent, Track, TrackId};
+
+use crate::format;
+use crate::theme::timing;
+
+/// The five destinations of the navigation rail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ViewId {
+    Meters,
+    Tracks,
+    Timeline,
+    Session,
+    Setup,
+}
+
+impl ViewId {
+    pub const ALL: [ViewId; 5] =
+        [ViewId::Meters, ViewId::Tracks, ViewId::Timeline, ViewId::Session, ViewId::Setup];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewId::Meters => "Meters",
+            ViewId::Tracks => "Tracks",
+            ViewId::Timeline => "Timeline",
+            ViewId::Session => "Session",
+            ViewId::Setup => "Setup",
+        }
+    }
+
+    /// Parse a command-line name (case-insensitive).
+    pub fn parse(name: &str) -> Option<ViewId> {
+        ViewId::ALL.into_iter().find(|v| v.label().eq_ignore_ascii_case(name))
+    }
+}
+
+/// How a toast looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastTone {
+    Info,
+    Success,
+    Warning,
+}
+
+/// A transient message above the transport bar.
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub id: u64,
+    pub tone: ToastTone,
+    pub text: String,
+    /// Command that reverses the action this toast reports.
+    pub undo: Option<EngineCommand>,
+    pub expires: Instant,
+}
+
+/// A persistent alert under the top bar; stays until acknowledged.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Banner {
+    pub id: u64,
+    pub alert: Alert,
+    /// How many times the same alert has been raised since it was first shown.
+    pub count: u32,
+}
+
+/// The dialog that is open, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dialog {
+    /// "Stop recording?" Keep recording is the safe default.
+    ConfirmStop,
+    /// The window was asked to close while recording.
+    ConfirmQuitWhileRecording,
+}
+
+/// What the time display in the top bar shows. Compared between ticks so the display is
+/// re-rendered only when a visible character changes.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct ClockFace {
+    pub primary: String,
+    pub caption: String,
+    pub secondary: String,
+}
+
+/// Why a tick asks for a redraw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TickOutcome {
+    /// Session, transport, status text, alerts, toasts or dialog changed.
+    pub chrome_changed: bool,
+    /// The time display changed.
+    pub clock_changed: bool,
+}
+
+/// The text of the status cluster, compared between ticks.
+#[derive(Clone, Debug, PartialEq, Default)]
+struct StatusFace {
+    transport: TransportState,
+    disk: String,
+    buffer: String,
+    load: String,
+    dropouts: u64,
+    device: String,
+    console: ConsoleState,
+    loop_range: Option<(Frames, Frames)>,
+}
+
+/// All UI state that does not belong to a single view.
+pub struct AppModel {
+    engine: Arc<dyn EngineControl>,
+    /// Mirror of the engine's session.
+    pub session: Option<Session>,
+    pub session_dir: Option<PathBuf>,
+    pub status: EngineStatus,
+    pub devices: Vec<DeviceInfo>,
+    pub device_config: Option<DeviceConfig>,
+    pub console_description: String,
+    pub preflight: Vec<PreflightCheck>,
+    /// One ballistics state per input channel.
+    pub meters: Vec<MeterBallistics>,
+    /// Clip latch per input channel.
+    pub clips: Vec<bool>,
+    pub banners: Vec<Banner>,
+    pub toasts: VecDeque<Toast>,
+    pub dialog: Option<Dialog>,
+    pub record_lock: bool,
+    pub view: ViewId,
+    pub selected_track: Option<TrackId>,
+    pub clock: ClockFace,
+    /// Set when the engine reported `Stopped`.
+    pub engine_stopped: bool,
+    status_face: StatusFace,
+    last_tick: Option<Instant>,
+    events: Vec<EngineEvent>,
+    next_id: u64,
+    /// `AddMarker` commands sent and not yet echoed; their markers get an Undo toast.
+    pending_marker_toasts: u32,
+}
+
+impl AppModel {
+    pub fn new(engine: Arc<dyn EngineControl>) -> Self {
+        AppModel {
+            engine,
+            session: None,
+            session_dir: None,
+            status: EngineStatus::default(),
+            devices: Vec::new(),
+            device_config: None,
+            console_description: String::new(),
+            preflight: Vec::new(),
+            meters: Vec::new(),
+            clips: Vec::new(),
+            banners: Vec::new(),
+            toasts: VecDeque::new(),
+            dialog: None,
+            record_lock: false,
+            view: ViewId::Meters,
+            selected_track: None,
+            clock: ClockFace::default(),
+            engine_stopped: false,
+            status_face: StatusFace::default(),
+            last_tick: None,
+            events: Vec::new(),
+            next_id: 1,
+            pending_marker_toasts: 0,
+        }
+    }
+
+    fn next_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    /// Sample rate used for time formatting.
+    pub fn sample_rate(&self) -> SampleRate {
+        self.session.as_ref().map(|s| s.sample_rate).unwrap_or(SampleRate::SR_48000)
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.status.is_recording()
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.status.is_playing()
+    }
+
+    /// Name of the open audio device.
+    pub fn device_name(&self) -> Option<&str> {
+        self.device_config.as_ref().map(|c| c.device.name.as_str())
+    }
+
+    /// Tracks of the mirror session (empty without a session).
+    pub fn tracks(&self) -> &[Track] {
+        self.session.as_ref().map(|s| s.tracks.as_slice()).unwrap_or(&[])
+    }
+
+    pub fn track(&self, id: TrackId) -> Option<&Track> {
+        self.session.as_ref().and_then(|s| s.track(id))
+    }
+
+    /// Index of the selected track in session order.
+    pub fn selected_index(&self) -> Option<usize> {
+        let id = self.selected_track?;
+        self.session.as_ref()?.track_index(id)
+    }
+
+    /// Ballistics of the input channel a track records from.
+    pub fn track_meter(&self, track: &Track) -> Option<&MeterBallistics> {
+        self.meters.get(track.input? as usize)
+    }
+
+    /// Clip latch of the input channel a track records from.
+    pub fn track_clipped(&self, track: &Track) -> bool {
+        track.input.and_then(|ch| self.clips.get(ch as usize).copied()).unwrap_or(false)
+    }
+
+    pub fn any_clip(&self) -> bool {
+        self.clips.iter().any(|c| *c)
+    }
+
+    // ------------------------------------------------------------------ tick
+
+    /// One UI tick: drain engine events, read status, read meters, expire toasts.
+    pub fn tick(&mut self, now: Instant) -> TickOutcome {
+        let dt = self.last_tick.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0);
+        self.last_tick = Some(now);
+        let mut chrome_changed = false;
+
+        let mut events = std::mem::take(&mut self.events);
+        self.engine.poll_events(&mut events);
+        for event in events.drain(..) {
+            chrome_changed |= self.apply_event(event, now);
+        }
+        self.events = events;
+
+        self.status = self.engine.status();
+        let face = self.status_face();
+        if face != self.status_face {
+            self.status_face = face;
+            chrome_changed = true;
+        }
+
+        let bank = self.engine.input_meters();
+        if self.meters.len() != bank.len() {
+            self.meters = vec![MeterBallistics::new(); bank.len()];
+            self.clips = vec![false; bank.len()];
+            chrome_changed = true;
+        }
+        for (ch, (ballistics, clip)) in self.meters.iter_mut().zip(self.clips.iter_mut()).enumerate()
+        {
+            let reading = bank.take(ch);
+            ballistics.update(reading, dt);
+            if *clip != reading.clipped {
+                *clip = reading.clipped;
+                chrome_changed = true;
+            }
+        }
+
+        let before = self.toasts.len();
+        self.toasts.retain(|t| t.expires > now);
+        chrome_changed |= self.toasts.len() != before;
+
+        let clock = self.clock_face();
+        let clock_changed = clock != self.clock;
+        if clock_changed {
+            self.clock = clock;
+        }
+        TickOutcome { chrome_changed, clock_changed }
+    }
+
+    fn status_face(&self) -> StatusFace {
+        let s = &self.status;
+        StatusFace {
+            transport: s.transport,
+            disk: format::disk_remaining(s.disk_remaining_secs),
+            buffer: format::percent(s.capture_fill),
+            load: format::percent(s.callback_load),
+            dropouts: s.dropouts,
+            device: format::device_label(s.device, self.device_name(), s.sample_rate),
+            console: s.console,
+            loop_range: s.loop_range,
+        }
+    }
+
+    fn clock_face(&self) -> ClockFace {
+        let sr = self.sample_rate();
+        let Some(session) = self.session.as_ref() else {
+            return ClockFace {
+                primary: "--:--:--".into(),
+                caption: "NO SESSION".into(),
+                secondary: format!("Clock {}", wall_clock()),
+            };
+        };
+        if self.status.is_recording() {
+            let take = session
+                .recording_take()
+                .map(|t| format!("TAKE {} ELAPSED", t.number))
+                .unwrap_or_else(|| "TAKE ELAPSED".into());
+            ClockFace {
+                primary: format::clock_hms(self.status.take_frames, sr),
+                caption: take,
+                secondary: format!("Clock {}", wall_clock()),
+            }
+        } else {
+            ClockFace {
+                primary: format::clock_hms(self.status.position, sr),
+                caption: "PLAYHEAD".into(),
+                secondary: format!(
+                    "TC {}",
+                    format::timecode(self.status.position, sr, session.frame_rate)
+                ),
+            }
+        }
+    }
+
+    /// Apply one engine event. Returns whether the chrome needs a redraw.
+    fn apply_event(&mut self, event: EngineEvent, now: Instant) -> bool {
+        match event {
+            EngineEvent::Devices { devices } => self.devices = devices,
+            EngineEvent::DeviceOpened { config, .. } => self.device_config = Some(config),
+            EngineEvent::DeviceClosed => self.device_config = None,
+            EngineEvent::SessionOpened { session, dir, report } => {
+                self.session = Some(*session);
+                self.session_dir = Some(dir);
+                self.selected_track = None;
+                if report.replayed > 0 || !report.interrupted_takes.is_empty() {
+                    self.push_toast(
+                        ToastTone::Info,
+                        "Session recovered from the journal after an unclean shutdown.".into(),
+                        None,
+                        now,
+                    );
+                }
+            }
+            EngineEvent::SessionClosed => {
+                self.session = None;
+                self.session_dir = None;
+                self.selected_track = None;
+            }
+            EngineEvent::Session { event, .. } => return self.apply_session_event(event, now),
+            EngineEvent::Transport { state } => {
+                self.status.transport = state;
+                if state != TransportState::Recording
+                    && matches!(self.dialog, Some(Dialog::ConfirmStop))
+                {
+                    self.dialog = None;
+                }
+            }
+            EngineEvent::Alert { alert } => self.show_alert(alert, now),
+            EngineEvent::Preflight { checks } => self.preflight = checks,
+            EngineEvent::ConsoleChanged { state, description } => {
+                self.status.console = state;
+                self.console_description = description;
+            }
+            EngineEvent::Stopped => self.engine_stopped = true,
+        }
+        true
+    }
+
+    fn apply_session_event(&mut self, event: SessionEvent, now: Instant) -> bool {
+        let Some(session) = self.session.as_mut() else { return false };
+        if let Err(err) = session.apply(&event) {
+            log::error!("mirror session rejected an engine event: {err}");
+            return false;
+        }
+        match &event {
+            // Progress checkpoints change nothing the chrome shows.
+            SessionEvent::TakeProgress { .. } => false,
+            SessionEvent::MarkerAdded { marker } => {
+                if marker.kind == MarkerKind::User && self.pending_marker_toasts > 0 {
+                    self.pending_marker_toasts -= 1;
+                    let text = format!(
+                        "{} added at {}",
+                        marker.name,
+                        format::clock_short(marker.position, self.sample_rate())
+                    );
+                    let undo = EngineCommand::Edit {
+                        event: SessionEvent::MarkerRemoved { id: marker.id },
+                    };
+                    self.push_toast(ToastTone::Success, text, Some(undo), now);
+                }
+                true
+            }
+            SessionEvent::TrackRemoved { id } => {
+                if self.selected_track == Some(*id) {
+                    self.selected_track = None;
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+
+    fn show_alert(&mut self, alert: Alert, now: Instant) {
+        let persistent = match alert.severity {
+            Severity::Critical => true,
+            // A refused command is feedback for a tap, not a standing condition.
+            Severity::Warning => alert.kind != AlertKind::CommandRejected,
+            Severity::Info => false,
+        };
+        if persistent {
+            if let Some(existing) = self.banners.iter_mut().find(|b| b.alert == alert) {
+                existing.count += 1;
+            } else {
+                let id = self.next_id();
+                self.banners.push(Banner { id, alert, count: 1 });
+                // Most severe first, then oldest first.
+                self.banners.sort_by(|a, b| {
+                    b.alert.severity.cmp(&a.alert.severity).then(a.id.cmp(&b.id))
+                });
+            }
+        } else {
+            let tone = match alert.severity {
+                Severity::Info => ToastTone::Info,
+                _ => ToastTone::Warning,
+            };
+            self.push_toast(tone, alert.message, None, now);
+        }
+    }
+
+    fn push_toast(&mut self, tone: ToastTone, text: String, undo: Option<EngineCommand>, now: Instant) {
+        // A repeated message replaces the old toast instead of stacking.
+        self.toasts.retain(|t| t.text != text);
+        let lifetime = if tone == ToastTone::Warning { timing::TOAST_LONG } else { timing::TOAST };
+        let id = self.next_id();
+        self.toasts.push_back(Toast { id, tone, text, undo, expires: now + lifetime });
+        while self.toasts.len() > timing::TOAST_MAX_VISIBLE {
+            self.toasts.pop_front();
+        }
+    }
+
+    // -------------------------------------------------------------- transport
+
+    /// RECORD was tapped.
+    pub fn press_record(&mut self, now: Instant) {
+        if self.is_recording() {
+            self.push_toast(ToastTone::Info, "Already recording.".into(), None, now);
+        } else {
+            self.engine.send(EngineCommand::Record);
+        }
+    }
+
+    /// PLAY was tapped.
+    pub fn press_play(&mut self, now: Instant) {
+        if self.is_recording() {
+            self.push_toast(
+                ToastTone::Warning,
+                "Recording is running. Stop recording before playing back.".into(),
+                None,
+                now,
+            );
+        } else if !self.is_playing() {
+            self.engine.send(EngineCommand::Play);
+        }
+    }
+
+    /// STOP was tapped. Never stops a recording directly: it asks first, and does nothing
+    /// but explain while the record lock is on.
+    pub fn press_stop(&mut self, now: Instant) {
+        if self.is_recording() {
+            if self.record_lock {
+                self.push_toast(
+                    ToastTone::Warning,
+                    "Record lock is on. Turn LOCK off to stop the recording.".into(),
+                    None,
+                    now,
+                );
+            } else {
+                self.dialog = Some(Dialog::ConfirmStop);
+            }
+        } else if self.is_playing() {
+            self.engine.send(EngineCommand::Stop);
+        }
+    }
+
+    /// The space bar: play / stop, but never while recording.
+    pub fn press_play_stop_key(&mut self, now: Instant) {
+        if self.dialog.is_some() {
+            return;
+        }
+        if self.is_recording() {
+            self.push_toast(
+                ToastTone::Info,
+                "Recording: the space bar does not stop a take. Use STOP.".into(),
+                None,
+                now,
+            );
+        } else if self.is_playing() {
+            self.engine.send(EngineCommand::Stop);
+        } else {
+            self.engine.send(EngineCommand::Play);
+        }
+    }
+
+    /// The destructive button of the stop dialog.
+    pub fn confirm_stop_recording(&mut self) {
+        if matches!(self.dialog, Some(Dialog::ConfirmStop)) {
+            self.dialog = None;
+            if !self.record_lock {
+                self.engine.send(EngineCommand::Stop);
+            }
+        }
+    }
+
+    /// The safe choice of whatever dialog is open (also Escape and a tap on the scrim).
+    pub fn dismiss_dialog(&mut self) -> bool {
+        self.dialog.take().is_some()
+    }
+
+    /// LOCK was tapped.
+    pub fn toggle_record_lock(&mut self, now: Instant) {
+        self.record_lock = !self.record_lock;
+        if self.record_lock {
+            // A pending stop question is withdrawn: the lock wins.
+            if matches!(self.dialog, Some(Dialog::ConfirmStop)) {
+                self.dialog = None;
+            }
+            self.push_toast(
+                ToastTone::Info,
+                "Record lock on: STOP is disabled until you unlock.".into(),
+                None,
+                now,
+            );
+        } else {
+            self.push_toast(ToastTone::Info, "Record lock off.".into(), None, now);
+        }
+    }
+
+    /// + MARKER was tapped (or `m`). Applies at once; the toast offers Undo.
+    pub fn add_marker(&mut self, now: Instant) {
+        if self.session.is_none() {
+            self.push_toast(ToastTone::Warning, "No session open: no marker added.".into(), None, now);
+            return;
+        }
+        self.pending_marker_toasts += 1;
+        self.engine.send(EngineCommand::AddMarker { name: None });
+    }
+
+    /// Previous-marker button. While recording the playhead cannot move.
+    pub fn locate_prev_marker(&mut self, now: Instant) {
+        self.locate_marker(false, now);
+    }
+
+    /// Next-marker button.
+    pub fn locate_next_marker(&mut self, now: Instant) {
+        self.locate_marker(true, now);
+    }
+
+    fn locate_marker(&mut self, forward: bool, now: Instant) {
+        if self.is_recording() {
+            self.push_toast(
+                ToastTone::Info,
+                "The playhead cannot move while recording.".into(),
+                None,
+                now,
+            );
+            return;
+        }
+        let Some(session) = self.session.as_ref() else { return };
+        let position = self.status.position;
+        let target = if forward {
+            session.next_marker(position).map(|m| m.position)
+        } else {
+            // While playing, "previous" within the first second of a marker goes one further
+            // back, otherwise the playhead would stick to the marker it just passed.
+            let grace = if self.is_playing() { session.sample_rate.hz() as Frames } else { 0 };
+            session
+                .prev_marker(position.saturating_sub(grace))
+                .map(|m| m.position)
+                .or(Some(0).filter(|_| position > 0))
+        };
+        match target {
+            Some(position) => self.engine.send(EngineCommand::Locate { position }),
+            None => {
+                let text = if forward { "No marker after the playhead." } else { "Already at the start." };
+                self.push_toast(ToastTone::Info, text.into(), None, now);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ everything else
+
+    pub fn set_view(&mut self, view: ViewId) {
+        self.view = view;
+    }
+
+    pub fn acknowledge_banner(&mut self, id: u64) {
+        self.banners.retain(|b| b.id != id);
+    }
+
+    pub fn dismiss_toast(&mut self, id: u64) {
+        self.toasts.retain(|t| t.id != id);
+    }
+
+    /// The Undo button of a toast.
+    pub fn undo_toast(&mut self, id: u64) {
+        if let Some(index) = self.toasts.iter().position(|t| t.id == id)
+            && let Some(toast) = self.toasts.remove(index)
+            && let Some(command) = toast.undo
+        {
+            self.engine.send(command);
+        }
+    }
+
+    pub fn select_track(&mut self, id: Option<TrackId>) {
+        self.selected_track = id;
+    }
+
+    /// Move the selection by `delta` tracks (button alternative to tapping a narrow strip).
+    pub fn select_neighbour(&mut self, delta: isize) {
+        let count = self.tracks().len();
+        if count == 0 {
+            return;
+        }
+        let index = match self.selected_index() {
+            Some(i) => (i as isize + delta).clamp(0, count as isize - 1) as usize,
+            None => 0,
+        };
+        self.selected_track = Some(self.tracks()[index].id);
+    }
+
+    /// Arm or disarm a track. Applies at once; the toast offers Undo.
+    pub fn toggle_arm(&mut self, id: TrackId, now: Instant) {
+        let Some((armed, name)) = self.track(id).map(|t| (!t.armed, t.name.clone())) else {
+            return;
+        };
+        if self.is_recording() {
+            self.push_toast(
+                ToastTone::Warning,
+                "Arming cannot change while recording.".into(),
+                None,
+                now,
+            );
+            return;
+        }
+        let text = format!("{name} {}", if armed { "armed" } else { "disarmed" });
+        self.engine
+            .send(EngineCommand::Edit { event: SessionEvent::TrackArmChanged { id, armed } });
+        let undo =
+            EngineCommand::Edit { event: SessionEvent::TrackArmChanged { id, armed: !armed } };
+        self.push_toast(ToastTone::Success, text, Some(undo), now);
+    }
+
+    /// Clear the clip latch of one track's input.
+    pub fn clear_track_clip(&mut self, id: TrackId) {
+        if let Some(channel) = self.track(id).and_then(|t| t.input) {
+            self.engine.input_meters().clear_clip(channel as usize);
+            if let Some(clip) = self.clips.get_mut(channel as usize) {
+                *clip = false;
+            }
+        }
+    }
+
+    /// Clear every clip latch.
+    pub fn clear_all_clips(&mut self) {
+        self.engine.send(EngineCommand::ClearClips);
+        self.clips.iter_mut().for_each(|c| *c = false);
+    }
+
+    /// The window was asked to close. Returns whether it may close now.
+    pub fn request_quit(&mut self, now: Instant) -> bool {
+        if self.is_recording() {
+            if self.record_lock {
+                self.push_toast(
+                    ToastTone::Warning,
+                    "Record lock is on. Unlock and stop the recording before quitting.".into(),
+                    None,
+                    now,
+                );
+            } else {
+                self.dialog = Some(Dialog::ConfirmQuitWhileRecording);
+            }
+            false
+        } else {
+            self.engine.send(EngineCommand::Shutdown);
+            true
+        }
+    }
+
+    /// "Stop and quit" in the quit dialog: the engine finalizes the take on shutdown.
+    pub fn confirm_quit(&mut self) -> bool {
+        if matches!(self.dialog, Some(Dialog::ConfirmQuitWhileRecording)) && !self.record_lock {
+            self.dialog = None;
+            self.engine.send(EngineCommand::Shutdown);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Body text of the stop dialog.
+    pub fn stop_dialog_body(&self) -> String {
+        let sr = self.sample_rate();
+        let take = self.session.as_ref().and_then(|s| s.recording_take());
+        match take {
+            Some(take) => format!(
+                "{} has been recording for {} on {} tracks. Stopping ends the take and \
+                 finalizes its files.",
+                take.name,
+                format::clock_hms(self.status.take_frames, sr),
+                take.files.len()
+            ),
+            None => "Stopping ends the take and finalizes its files.".to_string(),
+        }
+    }
+}
+
+fn wall_clock() -> String {
+    format::time_of_day(Local::now().num_seconds_from_midnight())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo_engine::{DemoConfig, DemoCore};
+    use oldaw_core::meter::MeterBank;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// A synchronous engine for tests: commands are handled at once and time moves only
+    /// when the test says so.
+    struct TestEngine {
+        core: Mutex<DemoCore>,
+        sent: Mutex<Vec<EngineCommand>>,
+    }
+
+    impl TestEngine {
+        fn new(config: DemoConfig) -> Arc<Self> {
+            Arc::new(TestEngine { core: Mutex::new(DemoCore::new(config)), sent: Mutex::new(Vec::new()) })
+        }
+
+        fn advance(&self, secs: f64) {
+            let mut core = self.core.lock().unwrap();
+            for _ in 0..(secs / 0.01).round() as usize {
+                core.advance(0.01);
+            }
+        }
+
+        fn sent(&self) -> Vec<EngineCommand> {
+            std::mem::take(&mut self.sent.lock().unwrap())
+        }
+    }
+
+    impl EngineControl for TestEngine {
+        fn send(&self, command: EngineCommand) {
+            self.sent.lock().unwrap().push(command.clone());
+            self.core.lock().unwrap().handle(command);
+        }
+        fn poll_events(&self, out: &mut Vec<EngineEvent>) {
+            self.core.lock().unwrap().drain_events(out);
+        }
+        fn status(&self) -> EngineStatus {
+            self.core.lock().unwrap().status().clone()
+        }
+        fn input_meters(&self) -> Arc<MeterBank> {
+            self.core.lock().unwrap().input_meters()
+        }
+        fn output_meters(&self) -> Arc<MeterBank> {
+            self.core.lock().unwrap().output_meters()
+        }
+    }
+
+    fn setup(config: DemoConfig) -> (Arc<TestEngine>, AppModel, Instant) {
+        let engine = TestEngine::new(config);
+        let mut model = AppModel::new(engine.clone());
+        let now = Instant::now();
+        model.tick(now);
+        engine.sent();
+        (engine, model, now)
+    }
+
+    fn plain() -> DemoConfig {
+        DemoConfig { tracks: 48, prepopulate: false, script: Vec::new() }
+    }
+
+    #[test]
+    fn first_tick_mirrors_the_session_and_devices() {
+        let (_, model, _) = setup(DemoConfig::default());
+        let session = model.session.as_ref().expect("mirror");
+        assert_eq!(session.tracks.len(), 48);
+        assert_eq!(model.devices.len(), 2);
+        assert_eq!(model.device_name(), Some("Dante Virtual Soundcard"));
+        assert_eq!(model.meters.len(), 48);
+        assert_eq!(model.clips.len(), 48);
+        assert_eq!(model.clock.caption, "PLAYHEAD");
+        assert_eq!(model.clock.primary, "00:00:00");
+        assert!(model.clock.secondary.starts_with("TC 00:00:00:00"));
+        assert_eq!(model.status.console, ConsoleState::Connected);
+        assert!(model.console_description.contains("DM5"));
+    }
+
+    #[test]
+    fn recording_needs_confirmation_to_stop() {
+        let (engine, mut model, now) = setup(plain());
+        model.press_record(now);
+        engine.advance(2.0);
+        let outcome = model.tick(now + Duration::from_secs(2));
+        assert!(outcome.chrome_changed && outcome.clock_changed);
+        assert!(model.is_recording());
+        assert_eq!(model.clock.primary, "00:00:02");
+        assert_eq!(model.clock.caption, "TAKE 1 ELAPSED");
+        assert!(model.clock.secondary.starts_with("Clock "));
+        engine.sent();
+
+        // STOP only asks.
+        model.press_stop(now);
+        assert_eq!(model.dialog, Some(Dialog::ConfirmStop));
+        assert!(engine.sent().is_empty(), "nothing sent before confirmation");
+        assert!(model.stop_dialog_body().contains("48 tracks"));
+
+        // Escape / scrim / Keep recording: still recording.
+        assert!(model.dismiss_dialog());
+        engine.advance(0.1);
+        model.tick(now + Duration::from_secs(3));
+        assert!(model.is_recording());
+        assert!(engine.sent().is_empty());
+
+        // The space bar never stops a take.
+        model.press_play_stop_key(now);
+        assert!(engine.sent().is_empty());
+        assert!(model.is_recording());
+
+        // Confirming stops.
+        model.press_stop(now);
+        model.confirm_stop_recording();
+        assert_eq!(engine.sent(), vec![EngineCommand::Stop]);
+        model.tick(now + Duration::from_secs(4));
+        assert!(!model.is_recording());
+        assert_eq!(model.dialog, None);
+        let take = &model.session.as_ref().unwrap().takes[0];
+        assert_eq!(take.status, oldaw_core::TakeStatus::Complete);
+        assert!(take.frames > 0);
+    }
+
+    #[test]
+    fn record_lock_disables_every_way_to_stop() {
+        let (engine, mut model, now) = setup(plain());
+        model.press_record(now);
+        model.tick(now);
+        model.toggle_record_lock(now);
+        assert!(model.record_lock);
+        engine.sent();
+
+        model.press_stop(now);
+        assert_eq!(model.dialog, None, "no dialog while locked");
+        model.press_play_stop_key(now);
+        model.confirm_stop_recording();
+        assert!(!model.request_quit(now));
+        assert!(!model.confirm_quit());
+        assert!(engine.sent().is_empty(), "locked: nothing reaches the engine");
+        assert!(model.toasts.iter().any(|t| t.text.contains("Record lock")));
+        model.tick(now + Duration::from_millis(100));
+        assert!(model.is_recording());
+
+        // Turning the lock on withdraws a pending stop question.
+        model.toggle_record_lock(now);
+        model.press_stop(now);
+        assert_eq!(model.dialog, Some(Dialog::ConfirmStop));
+        model.toggle_record_lock(now);
+        assert_eq!(model.dialog, None);
+        model.confirm_stop_recording();
+        assert!(engine.sent().is_empty());
+    }
+
+    #[test]
+    fn play_stop_and_space() {
+        let (engine, mut model, now) = setup(DemoConfig::default());
+        model.press_play(now);
+        assert_eq!(engine.sent(), vec![EngineCommand::Play]);
+        engine.advance(1.0);
+        model.tick(now + Duration::from_secs(1));
+        assert!(model.is_playing());
+        assert_eq!(model.clock.primary, "00:00:01");
+        model.press_stop(now);
+        assert_eq!(model.dialog, None, "stopping playback needs no confirmation");
+        assert_eq!(engine.sent(), vec![EngineCommand::Stop]);
+        model.tick(now + Duration::from_secs(2));
+        model.press_play_stop_key(now);
+        assert_eq!(engine.sent(), vec![EngineCommand::Play]);
+        model.tick(now + Duration::from_secs(3));
+        model.press_play_stop_key(now);
+        assert_eq!(engine.sent(), vec![EngineCommand::Stop]);
+    }
+
+    #[test]
+    fn markers_apply_at_once_and_can_be_undone() {
+        let (engine, mut model, now) = setup(DemoConfig::default());
+        let before = model.session.as_ref().unwrap().markers.len();
+        model.add_marker(now);
+        model.tick(now);
+        let session = model.session.as_ref().unwrap();
+        assert_eq!(session.markers.len(), before + 1);
+        let toast = model.toasts.back().expect("undo toast").clone();
+        assert!(toast.text.contains("added at 00:00"));
+        assert!(toast.undo.is_some());
+        engine.sent();
+        model.undo_toast(toast.id);
+        assert!(matches!(
+            engine.sent().as_slice(),
+            [EngineCommand::Edit { event: SessionEvent::MarkerRemoved { .. } }]
+        ));
+        model.tick(now);
+        assert_eq!(model.session.as_ref().unwrap().markers.len(), before);
+        assert!(model.toasts.is_empty());
+    }
+
+    #[test]
+    fn marker_navigation() {
+        let (engine, mut model, now) = setup(DemoConfig::default());
+        let markers: Vec<Frames> =
+            model.session.as_ref().unwrap().markers.iter().map(|m| m.position).collect();
+        assert_eq!(markers[0], 0);
+        model.locate_next_marker(now);
+        assert_eq!(engine.sent(), vec![EngineCommand::Locate { position: markers[1] }]);
+        model.tick(now);
+        assert_eq!(model.status.position, markers[1]);
+        model.locate_prev_marker(now);
+        assert_eq!(engine.sent(), vec![EngineCommand::Locate { position: 0 }]);
+        model.tick(now);
+        model.locate_prev_marker(now);
+        assert!(engine.sent().is_empty());
+        assert!(model.toasts.iter().any(|t| t.text.contains("start")));
+    }
+
+    #[test]
+    fn alerts_become_banners_or_toasts() {
+        let (engine, mut model, now) = setup(DemoConfig {
+            tracks: 8,
+            prepopulate: false,
+            script: DemoConfig::sample_alert_script(),
+        });
+        engine.advance(3.0);
+        model.tick(now + Duration::from_secs(3));
+        assert_eq!(model.banners.len(), 2);
+        assert_eq!(model.banners[0].alert.severity, Severity::Critical, "most severe first");
+        assert_eq!(model.banners[1].alert.kind, AlertKind::DiskSpaceLow);
+        assert_eq!(model.toasts.len(), 1);
+        assert_eq!(model.status.dropouts, 1);
+
+        // Banners stay until acknowledged; toasts expire on their own.
+        model.tick(now + Duration::from_secs(60));
+        assert_eq!(model.banners.len(), 2);
+        assert!(model.toasts.is_empty());
+        let id = model.banners[0].id;
+        model.acknowledge_banner(id);
+        assert_eq!(model.banners.len(), 1);
+
+        // A refused command is a toast, not a banner.
+        engine.send(EngineCommand::Edit { event: SessionEvent::AllTracksArmChanged { armed: false } });
+        model.press_record(now);
+        model.tick(now + Duration::from_secs(61));
+        assert_eq!(model.banners.len(), 1);
+        assert!(model.toasts.iter().any(|t| t.tone == ToastTone::Warning && t.text.contains("armed")));
+    }
+
+    #[test]
+    fn arming_and_selection() {
+        let (engine, mut model, now) = setup(plain());
+        let id = model.tracks()[2].id;
+        model.select_track(Some(id));
+        assert_eq!(model.selected_index(), Some(2));
+        model.select_neighbour(1);
+        assert_eq!(model.selected_index(), Some(3));
+        model.select_neighbour(-10);
+        assert_eq!(model.selected_index(), Some(0));
+        model.select_neighbour(1000);
+        assert_eq!(model.selected_index(), Some(47));
+
+        model.toggle_arm(id, now);
+        model.tick(now);
+        assert!(!model.track(id).unwrap().armed, "the engine echoed the edit");
+        let toast = model.toasts.back().unwrap().clone();
+        assert_eq!(toast.text, "Snare Top disarmed");
+        engine.sent();
+        model.undo_toast(toast.id);
+        model.tick(now);
+        assert!(model.track(id).unwrap().armed);
+    }
+
+    #[test]
+    fn meters_follow_the_bank_and_clips_latch() {
+        let (engine, mut model, now) = setup(plain());
+        let mut t = now;
+        for _ in 0..40 {
+            engine.advance(0.1);
+            t += Duration::from_millis(100);
+            model.tick(t);
+        }
+        let kick = &model.meters[0];
+        assert!(kick.hold_db > -30.0, "kick hold {}", kick.hold_db);
+        assert!(model.meters[47].level_db <= MeterBallistics::FLOOR_DB + 0.01);
+        let snare = model.tracks()[2].clone();
+        assert!(model.track_clipped(&snare));
+        assert!(model.any_clip());
+        model.clear_track_clip(snare.id);
+        assert!(!model.any_clip());
+        model.tick(t + Duration::from_millis(10));
+        assert!(!model.track_clipped(&snare), "the bank's latch was cleared too");
+    }
+
+    #[test]
+    fn quitting_while_recording_asks_first() {
+        let (engine, mut model, now) = setup(plain());
+        model.press_record(now);
+        model.tick(now);
+        engine.sent();
+        assert!(!model.request_quit(now));
+        assert_eq!(model.dialog, Some(Dialog::ConfirmQuitWhileRecording));
+        assert!(engine.sent().is_empty());
+        assert!(model.confirm_quit());
+        assert_eq!(engine.sent(), vec![EngineCommand::Shutdown]);
+        model.tick(now + Duration::from_millis(50));
+        assert!(model.engine_stopped);
+
+        let (engine, mut model, now) = setup(plain());
+        assert!(model.request_quit(now), "idle: quit at once");
+        assert_eq!(engine.sent(), vec![EngineCommand::Shutdown]);
+    }
+
+    #[test]
+    fn view_names_parse() {
+        assert_eq!(ViewId::parse("timeline"), Some(ViewId::Timeline));
+        assert_eq!(ViewId::parse("SETUP"), Some(ViewId::Setup));
+        assert_eq!(ViewId::parse("mixer"), None);
+        assert_eq!(ViewId::ALL.len(), 5);
+    }
+}

@@ -759,6 +759,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cfb"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef29b910ef2b9dbecc60168d1568d643c633b0518af970c17e83bd5f6e2c94f"
+dependencies = [
+ "fnv",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
 name = "cfg-expr"
 version = "0.15.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3702,6 +3713,8 @@ dependencies = [
 name = "oldaw-aaf"
 version = "0.1.0"
 dependencies = [
+ "cfb",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.17",
 ]

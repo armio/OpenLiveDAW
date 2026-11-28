@@ -1,25 +1,266 @@
-//! Dark, high-contrast palette for a front-of-house environment.
+//! Design tokens for the touch UI. Views use only these; no literal sizes or colours elsewhere.
 //!
-//! Colors are plain `u32` RGB so they can be used both with `rgb(..)` in the
-//! div styling API and inside custom paint code.
+//! All sizes are logical pixels. The palette is a dark theme for a front-of-house position:
+//! sky-blue accent (purple is a console channel colour, and RECORD red must stay unique).
 
-pub const BG: u32 = 0x0e1013;
-pub const PANEL: u32 = 0x16191e;
-pub const PANEL_RAISED: u32 = 0x1f242b;
-pub const BORDER: u32 = 0x2c333c;
-pub const TEXT: u32 = 0xe6e9ee;
-pub const TEXT_DIM: u32 = 0x8b94a1;
-pub const ACCENT: u32 = 0x3d8bfd;
-pub const RECORD: u32 = 0xe5383b;
-pub const RECORD_DIM: u32 = 0x5a1a1c;
-pub const PLAY: u32 = 0x2fbf71;
-pub const PLAY_DIM: u32 = 0x174d31;
-pub const METER_GREEN: u32 = 0x2fbf71;
-pub const METER_YELLOW: u32 = 0xf2c14e;
-pub const METER_RED: u32 = 0xe5383b;
-pub const METER_TRACK: u32 = 0x090a0c;
+use gpui::Rgba;
+use oldaw_core::Rgb;
 
-/// Minimum touch target edge, in logical pixels.
-pub const TOUCH: f32 = 56.0;
-/// Pointer travel (logical px) before a press turns into a drag.
-pub const DRAG_SLOP: f32 = 6.0;
+/// Build an opaque colour from `0xRRGGBB` at compile time.
+pub const fn hex(v: u32) -> Rgba {
+    Rgba {
+        r: ((v >> 16) & 0xFF) as f32 / 255.0,
+        g: ((v >> 8) & 0xFF) as f32 / 255.0,
+        b: (v & 0xFF) as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+/// `color` with a different alpha.
+pub const fn alpha(color: Rgba, a: f32) -> Rgba {
+    Rgba { r: color.r, g: color.g, b: color.b, a }
+}
+
+/// Linear blend of two colours (`t` = 0 gives `a`, 1 gives `b`).
+pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    let f = |x: f32, y: f32| x + (y - x) * t;
+    Rgba { r: f(a.r, b.r), g: f(a.g, b.g), b: f(a.b, b.b), a: f(a.a, b.a) }
+}
+
+/// A session colour (track colour) as a paintable colour.
+pub fn from_rgb(c: Rgb) -> Rgba {
+    Rgba { r: c.r as f32 / 255.0, g: c.g as f32 / 255.0, b: c.b as f32 / 255.0, a: 1.0 }
+}
+
+/// Black or white, whichever reads better on the session colour `c`.
+pub fn readable_on(c: Rgb) -> Rgba {
+    from_rgb(c.readable_text())
+}
+
+/// Colours.
+pub mod color {
+    use super::{alpha, hex};
+    use gpui::Rgba;
+
+    pub const BG: Rgba = hex(0x0F172A);
+    pub const SURFACE: Rgba = hex(0x192134);
+    pub const SURFACE_RAISED: Rgba = hex(0x232D45);
+    /// Pressed state of a raised (neutral) control.
+    pub const SURFACE_PRESSED: Rgba = hex(0x33405F);
+    /// Meter wells, timeline background.
+    pub const SURFACE_SUNKEN: Rgba = hex(0x0A0F1C);
+    pub const BORDER: Rgba = hex(0x2A3550);
+
+    pub const TEXT: Rgba = hex(0xF8FAFC);
+    pub const TEXT_MUTED: Rgba = hex(0x94A3B8);
+    pub const TEXT_DISABLED: Rgba = hex(0x64748B);
+
+    /// Focus ring, selection, active navigation item.
+    pub const ACCENT: Rgba = hex(0x38BDF8);
+    pub const ACCENT_PRESSED: Rgba = hex(0x0EA5E9);
+    pub const ON_ACCENT: Rgba = hex(0x0F172A);
+    /// Tint behind a selected item.
+    pub const ACCENT_TINT: Rgba = alpha(ACCENT, 0.16);
+
+    /// RECORD button fill. The only solid red control on a screen.
+    pub const RECORD: Rgba = hex(0xDC2626);
+    pub const RECORD_PRESSED: Rgba = hex(0xB91C1C);
+    pub const ON_RECORD: Rgba = hex(0xFFFFFF);
+    /// Indicator while recording.
+    pub const RECORD_LIVE: Rgba = hex(0xEF4444);
+
+    pub const PLAY: Rgba = hex(0x22C55E);
+    pub const PLAY_PRESSED: Rgba = hex(0x16A34A);
+    pub const ON_PLAY: Rgba = hex(0x0F172A);
+
+    pub const WARNING: Rgba = hex(0xF59E0B);
+    pub const ON_WARNING: Rgba = hex(0x0F172A);
+    pub const CRITICAL: Rgba = hex(0xDC2626);
+    pub const CRITICAL_PRESSED: Rgba = hex(0xB91C1C);
+    pub const ON_CRITICAL: Rgba = hex(0xFFFFFF);
+    pub const INFO: Rgba = hex(0x38BDF8);
+
+    /// Dialog scrim: 60 % black.
+    pub const SCRIM: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 };
+    pub const TRANSPARENT: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+
+    // Meter zones.
+    pub const METER_LOW: Rgba = hex(0x22C55E);
+    pub const METER_MID: Rgba = hex(0xF59E0B);
+    pub const METER_HIGH: Rgba = hex(0xEF4444);
+    pub const METER_CLIP: Rgba = hex(0xEF4444);
+    pub const ON_METER_CLIP: Rgba = hex(0xFFFFFF);
+}
+
+/// Meter scale constants (dBFS).
+pub mod meter {
+    /// Top of the green zone.
+    pub const MID_FROM_DB: f32 = -12.0;
+    /// Top of the amber zone.
+    pub const HIGH_FROM_DB: f32 = -3.0;
+    /// Scale ticks, top to bottom.
+    pub const TICKS_DB: [f32; 8] = [0.0, -6.0, -12.0, -18.0, -24.0, -36.0, -48.0, -60.0];
+    /// How much the peak bar is dimmed so the brighter RMS bar reads on top of it.
+    pub const PEAK_DIM: f32 = 0.45;
+    /// Thickness of the peak-hold line.
+    pub const HOLD_LINE: f32 = 2.0;
+    /// Height of the clip latch block at the top of a meter.
+    pub const CLIP_BLOCK_H: f32 = 18.0;
+    /// Minimum meter width at which the word "CLIP" is drawn inside the block.
+    pub const CLIP_TEXT_MIN_W: f32 = 38.0;
+    /// Minimum width of one strip in the meter bridge.
+    pub const STRIP_MIN_W: f32 = 28.0;
+    /// Widest a strip is allowed to grow.
+    pub const STRIP_MAX_W: f32 = 72.0;
+    /// Width of the dB scale drawn at the left of each meter row.
+    pub const SCALE_W: f32 = 32.0;
+}
+
+/// Sizes of controls and chrome.
+pub mod size {
+    /// Smallest allowed hit target edge.
+    pub const HIT_MIN: f32 = 48.0;
+    pub const CONTROL_H: f32 = 56.0;
+    pub const TRANSPORT_BTN: f32 = 72.0;
+    pub const RECORD_BTN_W: f32 = 120.0;
+    /// Width of the labelled secondary transport buttons (+ MARKER, LOCK, PREV, NEXT).
+    pub const TRANSPORT_WIDE_W: f32 = 96.0;
+    pub const NAV_ITEM_W: f32 = 80.0;
+    pub const NAV_ITEM_H: f32 = 64.0;
+    pub const ROW_H: f32 = 64.0;
+    pub const TOPBAR_H: f32 = 72.0;
+    pub const TRANSPORT_BAR_H: f32 = 104.0;
+    pub const NAV_RAIL_W: f32 = 88.0;
+    pub const ICON: f32 = 24.0;
+    pub const ICON_SM: f32 = 20.0;
+    pub const ICON_LG: f32 = 28.0;
+    /// Minimum width of a dialog button.
+    pub const DIALOG_BTN_MIN_W: f32 = 140.0;
+    pub const DIALOG_W: f32 = 520.0;
+    pub const TOAST_MAX_W: f32 = 640.0;
+    pub const FOCUS_RING: f32 = 2.0;
+    /// Pointer travel before a press becomes a drag.
+    pub const DRAG_THRESHOLD: f32 = 6.0;
+    /// Below this window width the top bar switches to its compact layout.
+    pub const COMPACT_BELOW_W: f32 = 1280.0;
+    pub const WINDOW_W: f32 = 1440.0;
+    pub const WINDOW_H: f32 = 900.0;
+    pub const WINDOW_MIN_W: f32 = 1024.0;
+    pub const WINDOW_MIN_H: f32 = 700.0;
+}
+
+/// Spacing scale.
+pub mod space {
+    pub const S1: f32 = 4.0;
+    pub const S2: f32 = 8.0;
+    pub const S3: f32 = 12.0;
+    pub const S4: f32 = 16.0;
+    pub const S5: f32 = 24.0;
+    pub const S6: f32 = 32.0;
+    pub const S7: f32 = 48.0;
+}
+
+/// Corner radii.
+pub mod radius {
+    pub const CONTROL: f32 = 8.0;
+    pub const CARD: f32 = 12.0;
+    pub const PILL: f32 = 999.0;
+}
+
+/// Type scale (font sizes).
+pub mod text {
+    /// Smallest text anywhere.
+    pub const CAPTION: f32 = 13.0;
+    pub const BODY: f32 = 15.0;
+    pub const LABEL: f32 = 17.0;
+    pub const TITLE: f32 = 22.0;
+    pub const TIME_SECONDARY: f32 = 30.0;
+    pub const TIME_PRIMARY: f32 = 56.0;
+}
+
+/// Font families. Nothing is bundled; these are platform fonts.
+pub mod font {
+    /// UI font.
+    pub const UI: &str = if cfg!(target_os = "macos") {
+        ".SystemUIFont"
+    } else if cfg!(target_os = "windows") {
+        "Segoe UI"
+    } else {
+        "DejaVu Sans"
+    };
+    /// Monospaced font for numbers that change (timers, timecode, dB, disk time).
+    pub const MONO: &str = if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "DejaVu Sans Mono"
+    };
+}
+
+/// Timing.
+pub mod timing {
+    use std::time::Duration;
+    /// Informational toasts disappear after this long.
+    pub const TOAST: Duration = Duration::from_secs(4);
+    /// Toasts that explain a refused action stay a little longer.
+    pub const TOAST_LONG: Duration = Duration::from_secs(6);
+    /// At most this many toasts are visible at once.
+    pub const TOAST_MAX_VISIBLE: usize = 3;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(c: Rgba) -> f32 {
+        let f = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    }
+
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn hex_decodes_channels() {
+        let c = hex(0x38BDF8);
+        assert!((c.r - 56.0 / 255.0).abs() < 1e-6);
+        assert!((c.g - 189.0 / 255.0).abs() < 1e-6);
+        assert!((c.b - 248.0 / 255.0).abs() < 1e-6);
+        assert_eq!(c.a, 1.0);
+    }
+
+    #[test]
+    fn text_pairs_meet_wcag_aa() {
+        use color::*;
+        for (fg, bg, name) in [
+            (TEXT, BG, "text/bg"),
+            (TEXT, SURFACE, "text/surface"),
+            (TEXT, SURFACE_RAISED, "text/raised"),
+            (TEXT_MUTED, BG, "muted/bg"),
+            (TEXT_MUTED, SURFACE, "muted/surface"),
+            (TEXT_MUTED, SURFACE_RAISED, "muted/raised"),
+            (ON_ACCENT, ACCENT, "on accent"),
+            (ON_RECORD, RECORD, "on record"),
+            (ON_PLAY, PLAY, "on play"),
+            (ON_WARNING, WARNING, "on warning"),
+            (ON_CRITICAL, CRITICAL, "on critical"),
+            (ACCENT, SURFACE, "accent/surface"),
+        ] {
+            assert!(contrast(fg, bg) >= 4.5, "{name}: {:.2}", contrast(fg, bg));
+        }
+    }
+
+    #[test]
+    fn sizes_respect_touch_minimums() {
+        assert!(size::HIT_MIN >= 48.0);
+        assert!(size::CONTROL_H >= size::HIT_MIN);
+        assert!(size::NAV_ITEM_H >= size::HIT_MIN && size::NAV_ITEM_W >= size::HIT_MIN);
+        assert!(size::TRANSPORT_BTN >= size::HIT_MIN);
+        assert!(text::CAPTION >= 13.0);
+    }
+}

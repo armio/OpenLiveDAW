@@ -6,9 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+include = ["src/**", "assets/**", "tests/**", "tools/**", "Cargo.toml"]
 
 [dependencies]
 thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+serde_json.workspace = true
+# independent, strict compound-file reader used to cross-check the container
+cfb = "0.16.0"

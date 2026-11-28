@@ -108,6 +108,7 @@ struct Ctx {
     datadef_tag: u16,
     containerdef_tag: u16,
     pid_marker_user: u16,
+    pid_marker_color: u16,
     timestamp: [u8; 8],
     rate: i32,
 }
@@ -194,6 +195,7 @@ pub(crate) fn build_tree(comp: &AafComposition) -> Result<Storage, AafError> {
         datadef_tag: template.weak_ref_tag(&PATH_DATADEFINITIONS)?,
         containerdef_tag: template.weak_ref_tag(&PATH_CONTAINERDEFINITIONS)?,
         pid_marker_user: template.constant("pid.CommentMarker.CommentMarkerUser")? as u16,
+        pid_marker_color: template.constant("pid.CommentMarker.CommentMarkerColor")? as u16,
         timestamp: comp.created.to_bytes(),
         rate: comp.sample_rate as i32,
     };
@@ -377,11 +379,19 @@ pub(crate) fn build_tree(comp: &AafComposition) -> Result<Storage, AafError> {
         let markers: Vec<Obj> = sorted
             .into_iter()
             .map(|m| {
-                let mut o =
-                    ctx.component(CLASS_DESCRIPTIVE_MARKER, &DATADEF_DESCRIPTIVE_METADATA, 1);
-                o.i64(PID_EVENT_POSITION, m.position as i64)
-                    .string(PID_EVENT_COMMENT, &marker_text(&m.name, &m.comment))
-                    .string(ctx.pid_marker_user, &m.name);
+                // No Length: an event without a length is instantaneous (a
+                // point marker); Media Composer and Resolve write it this way.
+                let mut o = Obj::new(CLASS_DESCRIPTIVE_MARKER);
+                o.weak_ref(
+                    PID_COMPONENT_DATADEFINITION,
+                    ctx.datadef_tag,
+                    PID_DEF_IDENTIFICATION,
+                    &DATADEF_DESCRIPTIVE_METADATA,
+                )
+                .i64(PID_EVENT_POSITION, m.position as i64)
+                .string(PID_EVENT_COMMENT, &marker_text(&m.name, &m.comment))
+                .string(ctx.pid_marker_user, &m.name)
+                .data(ctx.pid_marker_color, &MARKER_COLOR);
                 o
             })
             .collect();

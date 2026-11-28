@@ -1,0 +1,217 @@
+//! Text formatting helpers for the UI. Pure functions, unit-tested without a window.
+
+use oldaw_core::engine_api::{ConsoleState, DeviceState, TransportState};
+use oldaw_core::time::format_duration_coarse;
+use oldaw_core::{FrameRate, Frames, SampleRate, Timecode};
+
+/// `HH:MM:SS` for the primary time display (whole seconds, always with hours).
+pub fn clock_hms(frames: Frames, sr: SampleRate) -> String {
+    let total = frames / sr.hz() as u64;
+    format!("{:02}:{:02}:{:02}", total / 3600, (total / 60) % 60, total % 60)
+}
+
+/// `MM:SS` or `H:MM:SS` for compact lists and toasts.
+pub fn clock_short(frames: Frames, sr: SampleRate) -> String {
+    let total = frames / sr.hz() as u64;
+    let (h, m, s) = (total / 3600, (total / 60) % 60, total % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+}
+
+/// SMPTE timecode of a timeline position.
+pub fn timecode(frames: Frames, sr: SampleRate, rate: FrameRate) -> String {
+    Timecode::from_samples(frames, sr, rate).to_string()
+}
+
+/// Time of day as `HH:MM:SS` from seconds since local midnight.
+pub fn time_of_day(secs_since_midnight: u32) -> String {
+    let s = secs_since_midnight % 86_400;
+    format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+}
+
+/// Recording time left on the disk, e.g. `"5 h 12 min"`; `"--"` when unknown.
+pub fn disk_remaining(secs: Option<u64>) -> String {
+    match secs {
+        Some(s) => format_duration_coarse(s),
+        None => "--".to_string(),
+    }
+}
+
+/// How urgent a remaining-disk-time value is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Urgency {
+    Normal,
+    Warning,
+    Critical,
+}
+
+/// Disk time thresholds: under 30 minutes is a warning, under 5 minutes critical.
+pub fn disk_urgency(secs: Option<u64>) -> Urgency {
+    match secs {
+        Some(s) if s < 5 * 60 => Urgency::Critical,
+        Some(s) if s < 30 * 60 => Urgency::Warning,
+        _ => Urgency::Normal,
+    }
+}
+
+/// Capture buffer thresholds: 50 % is a warning, 85 % critical.
+pub fn buffer_urgency(fill: f32) -> Urgency {
+    if fill >= 0.85 {
+        Urgency::Critical
+    } else if fill >= 0.5 {
+        Urgency::Warning
+    } else {
+        Urgency::Normal
+    }
+}
+
+/// A `0.0..=1.0` fraction as a whole percentage, e.g. `"7%"`.
+pub fn percent(fraction: f32) -> String {
+    let p = if fraction.is_finite() { (fraction.clamp(0.0, 1.0) * 100.0).round() as u32 } else { 0 };
+    format!("{p}%")
+}
+
+/// Sample rate for the status cluster: `"48 kHz"`, `"44.1 kHz"`.
+pub fn sample_rate_short(hz: u32) -> String {
+    if hz % 1000 == 0 { format!("{} kHz", hz / 1000) } else { format!("{:.1} kHz", hz as f64 / 1000.0) }
+}
+
+/// Dropout count: `"No drops"`, `"1 drop"`, `"12 drops"`.
+pub fn dropouts(count: u64) -> String {
+    match count {
+        0 => "No drops".to_string(),
+        1 => "1 drop".to_string(),
+        n => format!("{n} drops"),
+    }
+}
+
+/// A level in dBFS with one decimal and a fixed width, e.g. `" -12.3 dB"`; `"-inf dB"` at or
+/// below the meter floor.
+pub fn db(level_db: f32, floor_db: f32) -> String {
+    if !level_db.is_finite() || level_db <= floor_db {
+        "  -inf dB".to_string()
+    } else {
+        format!("{level_db:>6.1} dB")
+    }
+}
+
+/// Transport state chip text.
+pub fn transport_label(state: TransportState) -> &'static str {
+    match state {
+        TransportState::Stopped => "IDLE",
+        TransportState::Playing => "PLAY",
+        TransportState::Recording => "REC",
+    }
+}
+
+/// Console link text for the status cluster.
+pub fn console_label(state: ConsoleState) -> &'static str {
+    match state {
+        ConsoleState::Disabled => "Console off",
+        ConsoleState::Connecting => "Console ...",
+        ConsoleState::Connected => "Console OK",
+        ConsoleState::Lost => "Console lost",
+    }
+}
+
+/// Device text for the status cluster, e.g. `"48 kHz · Dante Virtual Soundcard"`. The rate
+/// comes first so it survives truncation of a long device name.
+pub fn device_label(state: DeviceState, name: Option<&str>, sample_rate: Option<u32>) -> String {
+    match state {
+        DeviceState::Closed => "No device".to_string(),
+        DeviceState::Reconnecting => "Reconnecting".to_string(),
+        DeviceState::Running => {
+            let rate = sample_rate.map(sample_rate_short);
+            match (name, rate) {
+                (Some(n), Some(r)) => format!("{r} · {n}"),
+                (Some(n), None) => n.to_string(),
+                (None, Some(r)) => r,
+                (None, None) => "Device".to_string(),
+            }
+        }
+    }
+}
+
+/// Shorten `text` to at most `max_chars` characters, ending with an ellipsis when cut.
+pub fn ellipsize(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    let kept: String = text.chars().take(max_chars - 1).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// Inclusive 1-based range label for a page of tracks: `"1–64"`.
+pub fn track_range(first_index: usize, count: usize) -> String {
+    if count == 0 { "–".to_string() } else { format!("{}–{}", first_index + 1, first_index + count) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SR: SampleRate = SampleRate::SR_48000;
+
+    #[test]
+    fn clocks() {
+        assert_eq!(clock_hms(0, SR), "00:00:00");
+        assert_eq!(clock_hms(48_000 * 3723 + 47_999, SR), "01:02:03");
+        assert_eq!(clock_short(48_000 * 75, SR), "01:15");
+        assert_eq!(clock_short(48_000 * 3675, SR), "1:01:15");
+        assert_eq!(time_of_day(21 * 3600 + 34 * 60 + 7), "21:34:07");
+        assert_eq!(time_of_day(86_400 + 5), "00:00:05");
+    }
+
+    #[test]
+    fn timecode_has_frames() {
+        assert_eq!(timecode(48_000 + 1920 * 3, SR, FrameRate::Fps25), "00:00:01:03");
+    }
+
+    #[test]
+    fn disk_and_buffer() {
+        assert_eq!(disk_remaining(Some(5 * 3600 + 12 * 60)), "5 h 12 min");
+        assert_eq!(disk_remaining(None), "--");
+        assert_eq!(disk_urgency(Some(10_000)), Urgency::Normal);
+        assert_eq!(disk_urgency(Some(29 * 60)), Urgency::Warning);
+        assert_eq!(disk_urgency(Some(60)), Urgency::Critical);
+        assert_eq!(disk_urgency(None), Urgency::Normal);
+        assert_eq!(buffer_urgency(0.03), Urgency::Normal);
+        assert_eq!(buffer_urgency(0.6), Urgency::Warning);
+        assert_eq!(buffer_urgency(0.9), Urgency::Critical);
+        assert_eq!(percent(0.034), "3%");
+        assert_eq!(percent(1.7), "100%");
+        assert_eq!(percent(f32::NAN), "0%");
+    }
+
+    #[test]
+    fn small_labels() {
+        assert_eq!(sample_rate_short(48_000), "48 kHz");
+        assert_eq!(sample_rate_short(44_100), "44.1 kHz");
+        assert_eq!(dropouts(0), "No drops");
+        assert_eq!(dropouts(1), "1 drop");
+        assert_eq!(dropouts(3), "3 drops");
+        assert_eq!(db(-12.34, -60.0), " -12.3 dB");
+        assert_eq!(db(-60.0, -60.0), "  -inf dB");
+        assert_eq!(db(-12.34, -60.0).len(), db(-3.0, -60.0).len());
+        assert_eq!(transport_label(TransportState::Recording), "REC");
+        assert_eq!(device_label(DeviceState::Closed, Some("X"), Some(48_000)), "No device");
+        assert_eq!(
+            device_label(DeviceState::Running, Some("Dante"), Some(48_000)),
+            "48 kHz · Dante"
+        );
+    }
+
+    #[test]
+    fn ellipsis_and_ranges() {
+        assert_eq!(ellipsize("Kick In", 10), "Kick In");
+        assert_eq!(ellipsize("Rack Tom 1", 6), "Rack…");
+        assert_eq!(ellipsize("Überlänge", 4), "Übe…");
+        assert_eq!(ellipsize("abc", 0), "");
+        assert_eq!(track_range(0, 64), "1–64");
+        assert_eq!(track_range(64, 64), "65–128");
+        assert_eq!(track_range(0, 0), "–");
+    }
+}
