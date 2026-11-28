@@ -16,8 +16,8 @@ use oldaw_core::{SampleRate, TimelineMode};
 
 use crate::assets::Icon;
 use crate::components::{
-    Button, ButtonVariant, Tone, card, check_option, choice, field_button, field_label, icon,
-    numeric, stepper, view_header,
+    Button, ButtonVariant, Tone, card, card_with_action, check_option, choice, field_button,
+    field_label, helper_note, icon, numeric, stepper, view_header,
 };
 use crate::format;
 use crate::model::actions::{CONSOLE_PROTOCOLS, ConsoleOption, PRE_RECORD_MAX_SECS};
@@ -78,19 +78,211 @@ pub fn rates_label(rates: &[u32]) -> String {
     format!("{} kHz", list.join(" / "))
 }
 
-/// The sample rate offered for a device before the operator picks one: an explicit pick (or
-/// the rate the device is open at), else the session's rate (the engine refuses a device that
-/// runs at another rate than the open session), else the rate the device runs at right now
-/// (an AoIP device follows its network clock), else 48 kHz, else the first one it supports.
-/// A candidate the device does not support is skipped.
-pub fn default_rate(picked: Option<u32>, session_rate: Option<u32>, info: &DeviceInfo) -> u32 {
+/// The sample rate offered for a device before the operator picks one: an explicit pick,
+/// else the rate the device is running at right now (OpenLiveDAW never changes it, so it is
+/// the only rate that can work), else the rate the device is open at, else the session's
+/// rate, else 48 kHz, else the first one the device supports. A candidate the device does
+/// not support is skipped.
+pub fn default_rate(
+    picked: Option<u32>,
+    open_rate: Option<u32>,
+    session_rate: Option<u32>,
+    info: &DeviceInfo,
+) -> u32 {
     let supported = |hz: &u32| info.sample_rates.is_empty() || info.sample_rates.contains(hz);
-    [picked, session_rate, info.current_sample_rate, Some(48_000)]
-        .into_iter()
-        .flatten()
-        .find(supported)
-        .or(info.sample_rates.first().copied())
-        .unwrap_or(48_000)
+    [
+        picked,
+        info.current_sample_rate,
+        open_rate,
+        session_rate,
+        Some(48_000),
+    ]
+    .into_iter()
+    .flatten()
+    .find(supported)
+    .or(info.sample_rates.first().copied())
+    .unwrap_or(48_000)
+}
+
+/// What the helper text under the Sample rate choices has to say about the chosen rate,
+/// BEFORE the operator taps Open device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RateAdvice {
+    /// The running rate is not known and nothing speaks against the choice.
+    Nothing,
+    /// The choice is the rate the device is running at (and the session's, if one is open).
+    Matches { hz: u32 },
+    /// The device is running at `current`, the choice is another rate: opening will be
+    /// refused, because OpenLiveDAW does not change a device's rate.
+    DeviceRunsAt {
+        chosen: u32,
+        current: u32,
+        session: Option<u32>,
+    },
+    /// The choice suits the device, but the open session has another rate. `current` is
+    /// the rate the device is running at, when known.
+    SessionDiffers {
+        chosen: u32,
+        session: u32,
+        current: Option<u32>,
+    },
+}
+
+/// Compare the chosen rate with the rate the device is running at and with the rate of the
+/// open session. The device comes first: its rate cannot be changed from here.
+pub fn rate_advice(chosen: u32, current: Option<u32>, session: Option<u32>) -> RateAdvice {
+    match (current, session) {
+        (Some(current), _) if current != chosen => RateAdvice::DeviceRunsAt {
+            chosen,
+            current,
+            session,
+        },
+        (_, Some(session)) if session != chosen => RateAdvice::SessionDiffers {
+            chosen,
+            session,
+            current,
+        },
+        (Some(hz), _) => RateAdvice::Matches { hz },
+        (None, _) => RateAdvice::Nothing,
+    }
+}
+
+/// One line for the highlighted device row when the choice will not work, so the problem is
+/// said where the tap happened; the full helper text is beside the Sample rate choices.
+pub fn rate_advice_flag(advice: RateAdvice) -> Option<String> {
+    let khz = format::sample_rate_short;
+    match advice {
+        RateAdvice::Nothing | RateAdvice::Matches { .. } => None,
+        RateAdvice::DeviceRunsAt { chosen, .. } => Some(format!(
+            "Not running at {}: see Sample rate below",
+            khz(chosen)
+        )),
+        RateAdvice::SessionDiffers { session, .. } => Some(format!(
+            "Session is {}: see Sample rate below",
+            khz(session)
+        )),
+    }
+}
+
+/// Where the operator changes a device's sample rate outside OpenLiveDAW.
+pub fn rate_settings_place() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Audio MIDI Setup or on the console"
+    } else {
+        "the system's sound settings or on the console"
+    }
+}
+
+/// The helper text for a [`RateAdvice`]: `(needs attention, headline, further lines)`.
+/// Every case that will not work says what the device is running at and how to fix it.
+pub fn rate_advice_text(
+    advice: RateAdvice,
+    device: &str,
+    place: &str,
+) -> Option<(bool, String, Vec<String>)> {
+    let khz = format::sample_rate_short;
+    match advice {
+        RateAdvice::Nothing => None,
+        RateAdvice::Matches { hz } => Some((
+            false,
+            format!("{} is the rate {device} is running at now.", khz(hz)),
+            Vec::new(),
+        )),
+        RateAdvice::DeviceRunsAt {
+            chosen,
+            current,
+            session,
+        } => {
+            let mut lines =
+                vec!["OpenLiveDAW does not change the sample rate of a device.".to_string()];
+            let set_device = |hz: u32| format!("set the device to {} in {place}", khz(hz));
+            match session {
+                // The device and the session agree: the choice is the odd one out.
+                None => lines.push(format!(
+                    "Choose {} here, or {} and tap Refresh devices.",
+                    khz(current),
+                    set_device(chosen)
+                )),
+                Some(session) if session == current => {
+                    lines.push(format!(
+                        "Choose {} here: the open session is {} too.",
+                        khz(current),
+                        khz(session)
+                    ));
+                    lines.push(format!(
+                        "To record at {}, {}, tap Refresh devices and create a new session at \
+                         that rate.",
+                        khz(chosen),
+                        set_device(chosen)
+                    ));
+                }
+                // The session wants the chosen rate: only the device can give way.
+                Some(session) if session == chosen => {
+                    lines.push(format!(
+                        "The open session is {}: {} and tap Refresh devices.",
+                        khz(session),
+                        set_device(session)
+                    ));
+                    lines.push(format!(
+                        "Or choose {} here and create a new session at that rate.",
+                        khz(current)
+                    ));
+                }
+                Some(session) => lines.push(format!(
+                    "The open session is {}: {}, tap Refresh devices and choose {} here.",
+                    khz(session),
+                    set_device(session),
+                    khz(session)
+                )),
+            }
+            Some((
+                true,
+                format!(
+                    "{device} is running at {}, not {}.",
+                    khz(current),
+                    khz(chosen)
+                ),
+                lines,
+            ))
+        }
+        RateAdvice::SessionDiffers {
+            chosen,
+            session,
+            current,
+        } => {
+            let (headline, fix) = match current {
+                Some(current) => (
+                    format!(
+                        "{device} is running at {}, but the open session is {}.",
+                        khz(current),
+                        khz(session)
+                    ),
+                    format!(
+                        "Set the device to {} in {place} and tap Refresh devices, or create a \
+                         new session at {}.",
+                        khz(session),
+                        khz(chosen)
+                    ),
+                ),
+                None => (
+                    format!("The open session is {}, not {}.", khz(session), khz(chosen)),
+                    format!(
+                        "Choose {} here, or create a new session at {}.",
+                        khz(session),
+                        khz(chosen)
+                    ),
+                ),
+            };
+            Some((
+                true,
+                headline,
+                vec![
+                    "A device can only be opened at the rate of the open session.".to_string(),
+                    fix,
+                ],
+            ))
+        }
+    }
 }
 
 pub struct SetupView {
@@ -142,7 +334,7 @@ impl SetupView {
         let is_open = open.is_some_and(|c| c.device == info.id);
         let open_rate = open.filter(|_| is_open).map(|c| c.sample_rate.hz());
         let session_rate = model.session.as_ref().map(|s| s.sample_rate.hz());
-        let rate = default_rate(self.rate.or(open_rate), session_rate, &info);
+        let rate = default_rate(self.rate, open_rate, session_rate, &info);
         let options = buffer_options(info.buffer_frames_range);
         let open_buffer = open.filter(|_| is_open).and_then(|c| c.buffer_frames);
         let buffer = nearest_buffer(
@@ -186,6 +378,7 @@ impl SetupView {
         info: &DeviceInfo,
         selected: bool,
         open: bool,
+        flag: Option<String>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let id = info.id.clone();
@@ -195,8 +388,9 @@ impl SetupView {
             .flex_row()
             .items_center()
             .gap(px(space::S3))
-            .h(px(size::ROW_H))
+            .min_h(px(size::ROW_H))
             .px(px(space::S3))
+            .py(px(space::S2))
             .rounded(px(radius::CONTROL))
             .border_2()
             .border_color(if selected {
@@ -236,59 +430,92 @@ impl SetupView {
                     .min_w_0()
                     .flex()
                     .flex_col()
+                    .gap(px(space::S1))
+                    // The whole name, wrapped if need be: two devices may differ only in
+                    // the last characters ("Loopback Audio" / "Loopback Audio 2").
                     .child(
                         div()
-                            .truncate()
                             .text_size(px(text::LABEL))
+                            .line_height(px(text::LABEL * 1.3))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(SharedString::from(info.id.name.clone())),
                     )
+                    // What the device is doing NOW, apart from what it could do.
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .gap(px(space::S2))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(px(text::CAPTION))
-                            .text_color(color::TEXT_MUTED)
+                            .child(running_rate_chip(info.current_sample_rate))
                             .when(open, |line| {
                                 line.child(icon(Icon::Check, size::ICON_SM, color::PLAY))
                                     .child(
                                         div()
                                             .flex_none()
+                                            .text_size(px(text::CAPTION))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(color::PLAY)
                                             .child("OPEN"),
                                     )
-                            })
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(text::CAPTION))
+                            .line_height(px(text::CAPTION * 1.4))
+                            .text_color(color::TEXT_MUTED)
                             .child(format!(
-                                "{} in / {} out · {}",
+                                "{} in / {} out · can run at {}",
                                 info.max_inputs,
                                 info.max_outputs,
                                 rates_label(&info.sample_rates)
                             )),
-                    ),
+                    )
+                    .children(flag.map(|flag| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .gap(px(space::S1))
+                            .text_size(px(text::CAPTION))
+                            .line_height(px(size::ICON_SM))
+                            .font_weight(FontWeight::BOLD)
+                            .child(icon(Icon::Alert, size::ICON_SM, color::WARNING))
+                            .child(div().flex_1().min_w_0().child(flag))
+                    })),
             )
     }
 
     fn device_card(&self, model: &AppModel, cx: &Context<Self>) -> Div {
         let choice = self.choice(model);
         let open_id = model.device_config.as_ref().map(|c| &c.device);
-        let mut body = card("Audio device");
+        // Refresh is always there, also when the list is empty: the rate of a device (and
+        // the list itself) can change outside the app.
+        let mut body = card_with_action(
+            "Audio device",
+            Button::new("device-refresh")
+                .label("Refresh devices")
+                .icon(Icon::Refresh)
+                .on_click(act(&self.model, |m, _| m.refresh_devices())),
+        );
         if model.devices.is_empty() {
             body = body.child(
                 div()
                     .text_size(px(text::BODY))
                     .text_color(color::TEXT_MUTED)
-                    .child("No audio devices found. Connect the interface or start the Dante driver, then refresh."),
+                    .child("No audio devices found. Connect the interface or start the Dante driver, then tap Refresh devices."),
             );
         }
+        let session_rate = model.session.as_ref().map(|s| s.sample_rate.hz());
+        let advice = choice
+            .as_ref()
+            .map(|(info, rate, _)| rate_advice(*rate, info.current_sample_rate, session_rate));
         for (index, info) in model.devices.iter().enumerate() {
             let selected = choice.as_ref().is_some_and(|(c, _, _)| c.id == info.id);
-            body =
-                body.child(self.device_row(index, info, selected, open_id == Some(&info.id), cx));
+            let flag = advice.filter(|_| selected).and_then(rate_advice_flag);
+            let open = open_id == Some(&info.id);
+            body = body.child(self.device_row(index, info, selected, open, flag, cx));
         }
         if let Some((info, rate, buffer)) = choice {
             let options = buffer_options(info.buffer_frames_range);
@@ -298,6 +525,17 @@ impl SetupView {
                 && model.device_config.as_ref().is_some_and(|c| {
                     c.sample_rate.hz() == rate && c.buffer_frames.is_none_or(|b| b == buffer)
                 });
+            let advice = rate_advice(rate, info.current_sample_rate, session_rate);
+            let note = rate_advice_text(advice, &info.id.name, rate_settings_place()).map(
+                |(attention, headline, lines)| {
+                    helper_note(
+                        if attention { Tone::Warning } else { Tone::Play },
+                        headline,
+                        lines,
+                    )
+                },
+            );
+            let running = info.current_sample_rate;
             body = body
                 .child(field_label("Sample rate"))
                 // Explicit rows of two (no flex wrap): the card's height must not depend on
@@ -308,7 +546,12 @@ impl SetupView {
                             let hz = *hz;
                             choice_button(
                                 ("device-rate", row * 2 + i),
-                                format::sample_rate_short(hz),
+                                // The rate the device is running at says so on its button.
+                                if running == Some(hz) {
+                                    format!("{} · now", format::sample_rate_short(hz))
+                                } else {
+                                    format::sample_rate_short(hz)
+                                },
                                 hz == rate,
                             )
                             .min_width(size::DIALOG_BTN_MIN_W)
@@ -321,6 +564,8 @@ impl SetupView {
                         }),
                     )
                 }))
+                // Said before Open device is tapped, and it stays as long as it is true.
+                .children(note)
                 .child(field_label("Buffer"))
                 .child(
                     div()
@@ -365,14 +610,6 @@ impl SetupView {
                                 .disabled(model.status.device == DeviceState::Closed)
                                 .on_click(act(&self.model, |m, now| m.close_device(now))),
                         ),
-                )
-                .child(
-                    div().flex().flex_row().child(
-                        Button::new("device-refresh")
-                            .label("Refresh device list")
-                            .icon(Icon::Refresh)
-                            .on_click(act(&self.model, |m, _| m.refresh_devices())),
-                    ),
                 );
         }
         body
@@ -578,6 +815,34 @@ impl SetupView {
     }
 }
 
+/// The rate a device is running at right now, as a labelled chip ("Now 48 kHz"), so it
+/// cannot be mistaken for the list of rates the device supports.
+fn running_rate_chip(current: Option<u32>) -> Div {
+    let chip = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(space::S1))
+        .h(px(space::S5))
+        .px(px(space::S2))
+        .rounded(px(radius::PILL))
+        .border_1()
+        .text_size(px(text::CAPTION))
+        .font_weight(FontWeight::BOLD)
+        .whitespace_nowrap();
+    match current {
+        Some(hz) => chip
+            .bg(color::SURFACE_SUNKEN)
+            .border_color(color::TEXT_MUTED)
+            .text_color(color::TEXT)
+            .child(format!("Now {}", format::sample_rate_short(hz))),
+        None => chip
+            .border_color(color::BORDER)
+            .text_color(color::TEXT_MUTED)
+            .child("Rate now: not reported"),
+    }
+}
+
 /// A choice button; a thin wrapper so the cards read like a form.
 fn choice_button(
     id: impl Into<gpui::ElementId>,
@@ -740,7 +1005,7 @@ mod tests {
     }
 
     #[test]
-    fn default_rate_follows_pick_session_device_then_48k() {
+    fn default_rate_follows_pick_device_open_session_then_48k() {
         let info = |rates: &[u32], current: Option<u32>| DeviceInfo {
             id: DeviceId {
                 backend: "sim".into(),
@@ -756,24 +1021,199 @@ mod tests {
         };
         let all = [44_100, 48_000, 88_200, 96_000];
         // Nothing known: 48 kHz, not the first rate in the list.
-        assert_eq!(default_rate(None, None, &info(&all, None)), 48_000);
-        // The device's running rate wins over 48 kHz, the session's over the device's,
-        // an explicit pick over everything.
-        assert_eq!(default_rate(None, None, &info(&all, Some(96_000))), 96_000);
+        assert_eq!(default_rate(None, None, None, &info(&all, None)), 48_000);
+        // Selecting a device pre-selects the rate it is running at: before the session's
+        // rate and before the rate it was opened at (it may have been changed outside).
         assert_eq!(
-            default_rate(None, Some(44_100), &info(&all, Some(96_000))),
-            44_100
+            default_rate(None, None, None, &info(&all, Some(96_000))),
+            96_000
         );
         assert_eq!(
-            default_rate(Some(88_200), Some(44_100), &info(&all, Some(96_000))),
+            default_rate(None, Some(48_000), Some(44_100), &info(&all, Some(96_000))),
+            96_000
+        );
+        // Running rate unknown: the rate it is open at, then the session's.
+        assert_eq!(
+            default_rate(None, Some(88_200), Some(44_100), &info(&all, None)),
+            88_200
+        );
+        assert_eq!(
+            default_rate(None, None, Some(44_100), &info(&all, None)),
+            44_100
+        );
+        // An explicit pick wins over everything.
+        assert_eq!(
+            default_rate(Some(88_200), None, Some(44_100), &info(&all, Some(96_000))),
             88_200
         );
         // Unsupported candidates are skipped.
         assert_eq!(
-            default_rate(Some(192_000), Some(176_400), &info(&all, None)),
+            default_rate(Some(192_000), None, Some(176_400), &info(&all, None)),
             48_000
         );
-        assert_eq!(default_rate(None, None, &info(&[44_100], None)), 44_100);
-        assert_eq!(default_rate(None, Some(96_000), &info(&[], None)), 96_000);
+        assert_eq!(
+            default_rate(None, None, None, &info(&[44_100], None)),
+            44_100
+        );
+        assert_eq!(
+            default_rate(None, None, Some(96_000), &info(&[], None)),
+            96_000
+        );
+    }
+
+    #[test]
+    fn rate_advice_detects_device_and_session_mismatches() {
+        use RateAdvice::*;
+        // Running rate unknown, no session (or the same rate): nothing to say.
+        assert_eq!(rate_advice(48_000, None, None), Nothing);
+        assert_eq!(rate_advice(48_000, None, Some(48_000)), Nothing);
+        // The choice is what the device runs at.
+        assert_eq!(
+            rate_advice(48_000, Some(48_000), None),
+            Matches { hz: 48_000 }
+        );
+        assert_eq!(
+            rate_advice(48_000, Some(48_000), Some(48_000)),
+            Matches { hz: 48_000 }
+        );
+        // The owner's case: 96 kHz chosen, the device runs at 48 kHz.
+        assert_eq!(
+            rate_advice(96_000, Some(48_000), None),
+            DeviceRunsAt {
+                chosen: 96_000,
+                current: 48_000,
+                session: None
+            }
+        );
+        // The device comes first even when the session agrees with the choice.
+        assert_eq!(
+            rate_advice(96_000, Some(48_000), Some(96_000)),
+            DeviceRunsAt {
+                chosen: 96_000,
+                current: 48_000,
+                session: Some(96_000)
+            }
+        );
+        // The choice suits the device but not the open session.
+        assert_eq!(
+            rate_advice(96_000, Some(96_000), Some(48_000)),
+            SessionDiffers {
+                chosen: 96_000,
+                session: 48_000,
+                current: Some(96_000)
+            }
+        );
+        assert_eq!(
+            rate_advice(96_000, None, Some(48_000)),
+            SessionDiffers {
+                chosen: 96_000,
+                session: 48_000,
+                current: None
+            }
+        );
+    }
+
+    #[test]
+    fn rate_advice_text_says_what_runs_and_both_ways_to_fix_it() {
+        let place = "Audio MIDI Setup or on the console";
+        let text = |advice| rate_advice_text(advice, "Loopback Audio", place);
+        assert_eq!(text(RateAdvice::Nothing), None);
+        let (attention, headline, lines) = text(RateAdvice::Matches { hz: 48_000 }).unwrap();
+        assert!(!attention && lines.is_empty());
+        assert_eq!(
+            headline,
+            "48 kHz is the rate Loopback Audio is running at now."
+        );
+
+        let (attention, headline, lines) = text(RateAdvice::DeviceRunsAt {
+            chosen: 96_000,
+            current: 48_000,
+            session: None,
+        })
+        .unwrap();
+        assert!(attention);
+        assert_eq!(headline, "Loopback Audio is running at 48 kHz, not 96 kHz.");
+        assert_eq!(
+            lines,
+            vec![
+                "OpenLiveDAW does not change the sample rate of a device.".to_string(),
+                "Choose 48 kHz here, or set the device to 96 kHz in Audio MIDI Setup or on the \
+                 console and tap Refresh devices."
+                    .to_string(),
+            ]
+        );
+
+        // With a session open the advice never sends the operator into the other refusal.
+        let joined = |advice| text(advice).unwrap().2.join(" ");
+        let same_as_device = joined(RateAdvice::DeviceRunsAt {
+            chosen: 96_000,
+            current: 48_000,
+            session: Some(48_000),
+        });
+        assert!(same_as_device.contains("Choose 48 kHz here: the open session is 48 kHz too."));
+        assert!(same_as_device.contains("create a new session"));
+        let same_as_choice = joined(RateAdvice::DeviceRunsAt {
+            chosen: 96_000,
+            current: 48_000,
+            session: Some(96_000),
+        });
+        assert!(same_as_choice.contains("The open session is 96 kHz: set the device to 96 kHz"));
+        assert!(same_as_choice.contains("Or choose 48 kHz here and create a new session"));
+        let third = joined(RateAdvice::DeviceRunsAt {
+            chosen: 96_000,
+            current: 48_000,
+            session: Some(44_100),
+        });
+        assert!(third.contains("set the device to 44.1 kHz"));
+        assert!(third.contains("choose 44.1 kHz here"));
+
+        let (attention, headline, lines) = text(RateAdvice::SessionDiffers {
+            chosen: 96_000,
+            session: 48_000,
+            current: Some(96_000),
+        })
+        .unwrap();
+        assert!(attention);
+        assert_eq!(
+            headline,
+            "Loopback Audio is running at 96 kHz, but the open session is 48 kHz."
+        );
+        assert!(lines[1].contains("Set the device to 48 kHz in Audio MIDI Setup"));
+        assert!(lines[1].contains("create a new session at 96 kHz"));
+        let (_, headline, lines) = text(RateAdvice::SessionDiffers {
+            chosen: 96_000,
+            session: 48_000,
+            current: None,
+        })
+        .unwrap();
+        assert_eq!(headline, "The open session is 48 kHz, not 96 kHz.");
+        assert!(lines[1].starts_with("Choose 48 kHz here"));
+
+        // No message uses a raw "48000 Hz".
+        for advice in [
+            RateAdvice::Matches { hz: 44_100 },
+            RateAdvice::DeviceRunsAt {
+                chosen: 88_200,
+                current: 44_100,
+                session: Some(48_000),
+            },
+        ] {
+            let (_, headline, lines) = text(advice).unwrap();
+            assert!(!format!("{headline} {}", lines.join(" ")).contains("00 Hz"));
+        }
+    }
+
+    #[test]
+    fn the_row_flag_appears_only_when_the_choice_will_not_work() {
+        assert_eq!(rate_advice_flag(RateAdvice::Nothing), None);
+        assert_eq!(rate_advice_flag(RateAdvice::Matches { hz: 48_000 }), None);
+        assert_eq!(
+            rate_advice_flag(rate_advice(96_000, Some(48_000), None)).as_deref(),
+            Some("Not running at 96 kHz: see Sample rate below")
+        );
+        assert_eq!(
+            rate_advice_flag(rate_advice(96_000, Some(96_000), Some(48_000))).as_deref(),
+            Some("Session is 48 kHz: see Sample rate below")
+        );
     }
 }

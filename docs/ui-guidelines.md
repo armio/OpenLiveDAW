@@ -18,7 +18,7 @@ brackets. Tokens live in `crates/oldaw-app/src/theme.rs`; GPUI patterns are in
 | P3 | Every tappable element shows a pressed state within one frame, and a selected state that does not change its size. | press-feedback, state-clarity |
 | P4 | A drag (pan the timeline, scroll a list) starts only after about 6 px of travel, and every drag has a button: page up / page down for lists, zoom and Fit for the time axis, previous / next marker, Loop start / Loop end for the loop strip, the marker list for the playhead. | drag-threshold, dragging-alternative |
 | P5 | State is never colour alone. Recording = red indicator AND the word REC AND a running timer; armed = filled "R" badge; clipping = the word CLIP; mute / solo = filled button AND the word MUTED / SOLOED; alerts = icon and text; choices = radio or checkbox glyph. | color-not-only |
-| P6 | Nothing irreversible happens on one accidental tap. Stopping a recording asks, with "Keep recording" as the default and the red "Stop recording" set apart. RECORD LOCK disables Stop and every stopping shortcut. Reversible actions (marker, arm, rename, delete marker) apply at once and offer Undo in a toast. | confirmation-dialogs, undo-support, destructive-emphasis |
+| P6 | Nothing irreversible happens on one accidental tap. Stopping a recording asks, with "Keep recording" as the default and the red "Stop recording" set apart. RECORD LOCK disables Stop and every stopping shortcut. Reversible actions (marker, arm, rename, track colour, delete marker) apply at once and offer Undo in a toast. | confirmation-dialogs, undo-support, destructive-emphasis |
 | P7 | Critical alerts are a persistent banner with icon, cause and next step, until acknowledged. Informational toasts leave after about 4 s and never take focus. | persistent-errors, error-clarity, toast-dismiss |
 | P8 | One primary action per screen: RECORD is the only solid red control outside a confirmation dialog. | primary-action |
 | P9 | Lists over 50 rows are virtualised; a frame stays well under 16 ms with 128 meters moving. Animated areas are custom-painted, not built from one element per meter. | virtualize-lists, main-thread-budget |
@@ -34,7 +34,7 @@ empty state with the next step as a button [empty-states]; colours are semantic 
 
 | Group | Tokens |
 |---|---|
-| Sizes | hit_min 48 · control_h 56 · transport button 72 x 72 (RECORD 120 x 72) · nav item 80 x 64 · row_h 64 · top bar 72 · transport bar 104 · nav rail 88 · drag threshold 6 |
+| Sizes | hit_min 48 · control_h 56 · colour swatch 72 high, at least 56 wide · track colour chip 40 in a 48 target · transport button 72 x 72 (RECORD 120 x 72) · nav item 80 x 64 · row_h 64 · top bar 72 · transport bar 104 · nav rail 88 · drag threshold 6 |
 | Spacing | 4, 8, 12, 16, 24, 32, 48 (`space::S1` .. `S7`) |
 | Radii | 8 controls · 12 cards and dialogs · pill for chips |
 | Type | 13 caption (minimum anywhere) · 15 body · 17 label · 22 title · 30 secondary time · 56 primary time |
@@ -66,10 +66,42 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
 - **Text entry**: always the text dialog (one 56 px field, [Cancel] [Done]); in a view a value
   that can be edited is a `field_button` that opens it.
 - **A value with a few fixed choices** (the session's timecode frame rate) is also a `field_button`; it opens a dialog with one full-width `choice` per value, the current one marked "(current)", and a tap applies it, closes the dialog and confirms with a toast once the engine has echoed the edit. In the New session dialog the same value is a stepper, and the last choice is stored in `preferences.txt` as the default for the next new session.
+- **Colour picker** (Track colour): the colour chip of a track row in the Tracks view (the
+  track number on the track colour, a 40 px chip in a 48 px target, with a small chevron
+  that marks it as a button) opens a dialog with a 3 x 3 grid of swatches, 72 px high and
+  never under 56 px wide, 12 px apart. Every swatch carries the NAME of its colour in
+  `Rgb::readable_text()` (Blue, Cyan, Green, Yellow, Orange, Red, Pink, Purple, Grey = the
+  session palette plus the neutral grey), so nobody has to tell hues apart; the current one
+  has a ring, a tick and the word "Current". A tap applies (`TrackColorChanged`, locked),
+  closes the dialog and shows a toast with Undo that restores the previous colour and lock;
+  no confirmation, because it is reversible. In select mode the "Colour" button opens the
+  same dialog for all picked tracks: one edit per track, ONE Undo for all. A red track is
+  not an armed track: armed is always the filled "R" badge and the word ARM, the colour chip
+  only ever shows the track number. [touch-target-size, touch-spacing, color-not-only,
+  color-accessible-pairs, undo-support, success-feedback, escape-routes]
+- **Error prevention beside the choice** (Setup, Sample rate): when a choice cannot work,
+  say so in persistent helper text under the choices BEFORE the action button is tapped,
+  not only in the alert after it was refused. The text states the situation ("Loopback
+  Audio is running at 48 kHz, not 96 kHz."), the rule ("OpenLiveDAW does not change the
+  sample rate of a device.") and every way out (choose that rate here, or change the device
+  in Audio MIDI Setup / on the console and tap Refresh devices; what the open session needs).
+  It has an icon and words, stays as long as it is true, goes away when the choice is
+  valid, and the action button stays enabled. A one-line flag in the tapped list row points
+  to it when it may be below the fold. Use `helper_note`. [input-helper-text,
+  error-placement, error-clarity, error-recovery, persistent-errors, error-clears-on-fix,
+  submit-not-pre-disabled, color-not-only]
+- **Live facts apart from capabilities** (Setup, device rows): what a device is doing now is
+  a labelled chip ("Now 48 kHz"), what it could do is muted text ("can run at 44.1 / 48 /
+  96 kHz"), and the default of a choice follows the live fact (the rate the device is
+  running at is pre-selected and marked "· now"). Names that identify something are shown in
+  full and wrap instead of being cut ("Loopback Audio" / "Loopback Audio 2"). Facts that can
+  change outside the app are re-read when the view is entered and have a visible Refresh
+  button that confirms with a toast. [truncation-strategy, field-grouping,
+  success-feedback, redundant-entry]
 - **Lists**: 64 px rows, `uniform_list`, page buttons beside or above, drag-to-scroll with the
   threshold. A control inside a tappable row stops the tap from reaching the row.
-- **Arrange view (Tracks)**: one row per track = header cell (number, colour, name, ARM /
-  MUTE / SOLO, meter) + lane (clips with waveforms) on ONE time scale; ruler (56 px) and
+- **Arrange view (Tracks)**: one row per track = header cell (colour chip with the number,
+  name, ARM / MUTE / SOLO, meter) + lane (clips with waveforms) on ONE time scale; ruler (56 px) and
   loop strip (48 px) stay fixed above the lanes. Zones have one job each: tap or drag in the
   ruler moves the playhead (a tap in a lane too), drag in the loop strip draws or adjusts
   the loop (handles have 48 px hit areas), drag in the lanes pans (horizontal) or scrolls
@@ -107,6 +139,8 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
 - [ ] No literal colours, sizes or fonts in views: tokens from `theme.rs` only. Text is at
       least 13 px; changing numbers use `font::MONO`.
 - [ ] No new solid red control outside a confirmation dialog.
+- [ ] Messages are in the operator's words (kHz, "did not close properly"), never the
+      program's (Hz counts, journal, engine), and say what to do next.
 - [ ] The view has an empty state (`--no-session`, `--no-device`).
 - [ ] Per-frame work stays small: long lists are virtualised, animated data is painted in a
       `canvas`, and a view asks for animation frames only while something moves.

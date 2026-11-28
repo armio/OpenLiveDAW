@@ -18,7 +18,8 @@ use gpui::{
 
 use crate::assets::Icon;
 use crate::format::Urgency;
-use crate::theme::{color, font, radius, size, space, text};
+use crate::theme::{self, color, font, radius, size, space, text};
+use oldaw_core::Rgb;
 
 /// A click handler as stored by components.
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -1068,6 +1069,79 @@ pub fn card(title: impl Into<SharedString>) -> Div {
         )
 }
 
+/// A [`card`] whose title row carries one control on the right (for example Refresh).
+pub fn card_with_action(title: impl Into<SharedString>, action: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::S3))
+        .p(px(space::S4))
+        .rounded(px(radius::CARD))
+        .bg(color::SURFACE)
+        .border_1()
+        .border_color(color::BORDER)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(space::S3))
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .font_weight(FontWeight::BOLD)
+                        .child(title.into()),
+                )
+                .child(action),
+        )
+}
+
+/// Persistent helper text under a control: an icon, a headline that states the situation
+/// and lines that say what to do about it. `Tone::Warning` is for something that will not
+/// work as chosen (shown BEFORE the action is tried); `Tone::Play` confirms a good choice.
+pub fn helper_note(tone: Tone, headline: impl Into<SharedString>, lines: Vec<String>) -> Div {
+    let (note_icon, border) = match tone {
+        Tone::Warning => (Icon::Alert, color::WARNING),
+        Tone::Critical | Tone::Record => (Icon::Critical, color::CRITICAL),
+        Tone::Play => (Icon::Check, color::BORDER),
+        Tone::Neutral | Tone::Info => (Icon::Info, color::BORDER),
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .gap(px(space::S2))
+        .p(px(space::S3))
+        .rounded(px(radius::CONTROL))
+        .bg(color::SURFACE_SUNKEN)
+        .border_1()
+        .border_color(border)
+        .child(icon(note_icon, size::ICON, tone.on_surface()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(space::S1))
+                .child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .line_height(px(text::BODY * 1.4))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(headline.into()),
+                )
+                .children(lines.into_iter().map(|line| {
+                    div()
+                        .text_size(px(text::CAPTION))
+                        .line_height(px(text::CAPTION * 1.5))
+                        .text_color(color::TEXT_MUTED)
+                        .child(SharedString::from(line))
+                })),
+        )
+}
+
 /// The heading of a view: title, a muted summary, then the view's buttons.
 pub fn view_header(title: impl Into<SharedString>, summary: impl Into<SharedString>) -> Div {
     div()
@@ -1145,6 +1219,65 @@ pub fn check_option(id: impl Into<ElementId>, label: impl Into<SharedString>, on
             Icon::CheckboxOff
         })
         .selected(on)
+}
+
+/// One colour of a colour picker: a filled tile with the NAME of the colour on it (text in
+/// black or white, whichever reads better), so a colour can be chosen without telling the
+/// hues apart. The current one is marked by a ring, a tick and the word "Current"; the ring
+/// is always there (transparent when unused), so the size never changes.
+pub fn color_swatch(
+    id: impl Into<ElementId>,
+    rgb: Rgb,
+    name: &'static str,
+    current: bool,
+) -> Stateful<Div> {
+    let fg = theme::readable_on(rgb);
+    div()
+        .id(id)
+        .flex()
+        .flex_1()
+        .min_w(px(size::SWATCH_MIN))
+        .h(px(size::SWATCH_H))
+        .p(px(2.0))
+        .rounded(px(radius::CARD))
+        .border_2()
+        .border_color(if current {
+            color::TEXT
+        } else {
+            color::TRANSPARENT
+        })
+        .cursor_pointer()
+        .active(|style| style.opacity(0.7))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::CONTROL))
+                .bg(theme::from_rgb(rgb))
+                .text_color(fg)
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .font_weight(FontWeight::BOLD)
+                        .child(name),
+                )
+                .when(current, |tile| {
+                    tile.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::S1))
+                            .text_size(px(text::CAPTION))
+                            .font_weight(FontWeight::BOLD)
+                            .child(icon(Icon::Check, size::ICON_SM, fg))
+                            .child("Current"),
+                    )
+                }),
+        )
 }
 
 /// A value with a minus button and a plus button (the touch replacement for a spin box).

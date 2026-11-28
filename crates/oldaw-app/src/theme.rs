@@ -168,6 +168,11 @@ pub mod size {
     pub const DIALOG_BTN_MIN_W: f32 = 140.0;
     pub const DIALOG_W: f32 = 520.0;
     pub const TOAST_MAX_W: f32 = 720.0;
+    /// A swatch of the colour picker: height, and the width it never goes below.
+    pub const SWATCH_H: f32 = 72.0;
+    pub const SWATCH_MIN: f32 = 56.0;
+    /// The colour chip of a track row as it is drawn; its hit area is `HIT_MIN` square.
+    pub const COLOR_CHIP: f32 = 40.0;
     /// Width of an action button inside a toast.
     pub const TOAST_ACTION_W: f32 = 104.0;
     /// Width of the label column of a fact row.

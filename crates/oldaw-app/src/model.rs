@@ -86,6 +86,8 @@ pub struct Toast {
     pub text: String,
     /// Command that reverses the action this toast reports.
     pub undo: Option<EngineCommand>,
+    /// Further commands the same Undo sends (an action that changed several tracks).
+    pub undo_more: Vec<EngineCommand>,
     /// Marker this toast reports; the toast then offers Rename.
     pub rename_marker: Option<MarkerId>,
     pub expires: Instant,
@@ -125,6 +127,9 @@ pub enum Dialog {
     },
     /// The timecode frame rate of the open session: one of six choices.
     FrameRate,
+    /// The colour of one track (its chip in the Tracks view) or of every selected track
+    /// (the Colour button of select mode): a grid of named swatches.
+    TrackColor { ids: Vec<TrackId> },
 }
 
 /// The frame rate chosen in the New session dialog, waiting for that session to open.
@@ -141,8 +146,16 @@ impl Dialog {
     pub fn has_text_field(&self) -> bool {
         !matches!(
             self,
-            Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording | Dialog::FrameRate
+            Dialog::ConfirmStop
+                | Dialog::ConfirmQuitWhileRecording
+                | Dialog::FrameRate
+                | Dialog::TrackColor { .. }
         )
+    }
+
+    /// A dialog of choices about the open session: it closes when that session goes away.
+    pub fn is_session_choice(&self) -> bool {
+        matches!(self, Dialog::FrameRate | Dialog::TrackColor { .. })
     }
 }
 
@@ -237,6 +250,8 @@ pub struct AppModel {
     pub pending_frame_rate: Option<PendingFrameRate>,
     /// A frame rate was chosen in the Session view: confirm it when the engine echoes it.
     frame_rate_toast_pending: bool,
+    /// [Refresh devices] was tapped: confirm when the engine answers with the list.
+    devices_refresh_pending: bool,
 }
 
 impl AppModel {
@@ -277,6 +292,7 @@ impl AppModel {
             session_parent_override: None,
             pending_frame_rate: None,
             frame_rate_toast_pending: false,
+            devices_refresh_pending: false,
         }
     }
 
@@ -509,7 +525,18 @@ impl AppModel {
     /// Apply one engine event. Returns whether the chrome needs a redraw.
     fn apply_event(&mut self, event: EngineEvent, now: Instant) -> bool {
         match event {
-            EngineEvent::Devices { devices } => self.devices = devices,
+            EngineEvent::Devices { devices } => {
+                if std::mem::take(&mut self.devices_refresh_pending) {
+                    let count = devices.len();
+                    let text = match count {
+                        0 => "Device list refreshed: no audio devices found".to_string(),
+                        1 => "Device list refreshed: 1 device".to_string(),
+                        _ => format!("Device list refreshed: {count} devices"),
+                    };
+                    self.push_toast(ToastTone::Info, text, None, now);
+                }
+                self.devices = devices;
+            }
             EngineEvent::DeviceOpened { config, .. } => self.device_config = Some(config),
             EngineEvent::DeviceClosed => self.device_config = None,
             EngineEvent::SessionOpened {
@@ -543,7 +570,7 @@ impl AppModel {
                 if self
                     .dialog
                     .as_ref()
-                    .is_some_and(|d| d.has_text_field() || *d == Dialog::FrameRate)
+                    .is_some_and(|d| d.has_text_field() || d.is_session_choice())
                 {
                     self.dialog = None;
                 }
@@ -555,7 +582,8 @@ impl AppModel {
                 if report.replayed > 0 || !report.interrupted_takes.is_empty() {
                     self.push_toast(
                         ToastTone::Info,
-                        "Session recovered from the journal after an unclean shutdown.".into(),
+                        "Session restored after OpenLiveDAW did not close properly. Check the last take."
+                            .into(),
                         None,
                         now,
                     );
@@ -569,7 +597,7 @@ impl AppModel {
                 self.frame_rate_toast_pending = false;
                 if self.dialog.as_ref().is_some_and(|d| {
                     (d.has_text_field() && !matches!(d, Dialog::NewSession { .. }))
-                        || *d == Dialog::FrameRate
+                        || d.is_session_choice()
                 }) {
                     self.dialog = None;
                 }
@@ -722,6 +750,7 @@ impl AppModel {
             tone,
             text,
             undo,
+            undo_more: Vec::new(),
             rename_marker: None,
             expires: now + lifetime,
         });
@@ -952,7 +981,14 @@ impl AppModel {
 
     // ------------------------------------------------------------ everything else
 
+    /// Switch the view. Entering Setup re-reads the device list, because a device's sample
+    /// rate can be changed outside the app (Audio MIDI Setup, the console) at any time. Not
+    /// while recording: nothing may get in the way of the audio then, and the device cannot
+    /// be changed anyway.
     pub fn set_view(&mut self, view: ViewId) {
+        if view == ViewId::Setup && self.view != ViewId::Setup && !self.is_recording() {
+            self.engine.send(EngineCommand::RefreshDevices);
+        }
         self.view = view;
     }
 
@@ -971,6 +1007,9 @@ impl AppModel {
             && let Some(command) = toast.undo
         {
             self.engine.send(command);
+            for command in toast.undo_more {
+                self.engine.send(command);
+            }
         }
     }
 
@@ -1087,6 +1126,7 @@ fn wall_clock() -> String {
 mod tests {
     use super::*;
     use crate::demo_engine::{DemoConfig, DemoCore};
+    use oldaw_core::Rgb;
     use oldaw_core::meter::MeterBank;
     use std::sync::Mutex;
 
@@ -1158,7 +1198,7 @@ mod tests {
         let (_, model, _) = setup(DemoConfig::default());
         let session = model.session.as_ref().expect("mirror");
         assert_eq!(session.tracks.len(), 48);
-        assert_eq!(model.devices.len(), 2);
+        assert_eq!(model.devices.len(), 4);
         assert_eq!(model.device_name(), Some("Dante Virtual Soundcard"));
         assert_eq!(model.meters.len(), 48);
         assert_eq!(model.clips.len(), 48);
@@ -1470,6 +1510,225 @@ mod tests {
     }
 
     #[test]
+    fn track_colour_is_locked_and_undo_restores_colour_and_lock() {
+        use crate::model::actions::{TRACK_COLORS, track_color_name};
+        let (engine, mut model, now) = setup(plain());
+        let (id, old) = (model.tracks()[0].id, model.tracks()[0].color);
+        assert!(!model.tracks()[0].color_locked);
+        assert_eq!(track_color_name(old), Some("Blue"));
+        let green = TRACK_COLORS[2].0;
+
+        // The chip opens the dialog; it knows the track and its colour.
+        model.open_track_color_dialog(&[id], now);
+        assert_eq!(model.dialog, Some(Dialog::TrackColor { ids: vec![id] }));
+        assert!(!model.dialog.as_ref().unwrap().has_text_field());
+        assert_eq!(model.dialog_title(), "Track colour");
+        assert_eq!(
+            model.track_color_dialog_hint(),
+            format!("Track 1 · {}", model.tracks()[0].name)
+        );
+        assert_eq!(model.track_color_dialog_current(), Some(old));
+        assert!(engine.sent().is_empty(), "opening sends nothing");
+
+        // A swatch applies at once, closes the dialog and offers Undo.
+        model.choose_track_color(green, now);
+        assert_eq!(model.dialog, None);
+        assert_eq!(
+            engine.sent(),
+            vec![EngineCommand::Edit {
+                event: SessionEvent::TrackColorChanged {
+                    id,
+                    color: green,
+                    locked: true
+                }
+            }]
+        );
+        model.tick(now);
+        assert_eq!(model.tracks()[0].color, green);
+        assert!(model.tracks()[0].color_locked);
+        let toast = model.toasts.back().expect("toast").clone();
+        assert_eq!(toast.tone, ToastTone::Success);
+        assert!(toast.text.ends_with("colour: Green"), "{}", toast.text);
+        assert!(toast.undo.is_some() && toast.undo_more.is_empty());
+
+        model.undo_toast(toast.id);
+        assert_eq!(
+            engine.sent(),
+            vec![EngineCommand::Edit {
+                event: SessionEvent::TrackColorChanged {
+                    id,
+                    color: old,
+                    locked: false
+                }
+            }]
+        );
+        model.tick(now);
+        assert_eq!(model.tracks()[0].color, old);
+        assert!(!model.tracks()[0].color_locked, "the lock is restored too");
+
+        // The same colour again on an unlocked track still locks it; on a locked one it
+        // is a note and no command.
+        model.set_track_colors(&[id], old, now);
+        model.tick(now);
+        assert!(model.tracks()[0].color_locked);
+        engine.sent();
+        model.set_track_colors(&[id], old, now);
+        assert!(engine.sent().is_empty());
+        assert_eq!(model.toasts.back().unwrap().text, "Already Blue.");
+        assert!(model.toasts.back().unwrap().undo.is_none());
+
+        // Escape / scrim / Cancel: nothing changes.
+        model.open_track_color_dialog(&[id], now);
+        assert!(model.dismiss_dialog());
+        assert!(engine.sent().is_empty());
+        // A choice without a dialog does nothing.
+        model.choose_track_color(green, now);
+        assert!(engine.sent().is_empty());
+    }
+
+    #[test]
+    fn colouring_selected_tracks_is_one_edit_each_and_one_undo_for_all() {
+        use crate::model::actions::TRACK_COLORS;
+        let (engine, mut model, now) = setup(plain());
+        // Three tracks with different colours; one of them already locked by hand.
+        let picks = [0usize, 9, 12];
+        let ids: Vec<TrackId> = picks.iter().map(|i| model.tracks()[*i].id).collect();
+        let pink = TRACK_COLORS[6].0;
+        model.set_track_colors(&ids[1..2], pink, now);
+        model.tick(now);
+        engine.sent();
+        let before: Vec<(Rgb, bool)> = picks
+            .iter()
+            .map(|i| (model.tracks()[*i].color, model.tracks()[*i].color_locked))
+            .collect();
+        assert_eq!(before[1], (pink, true));
+        assert_ne!(before[0].0, before[2].0);
+
+        model.open_track_color_dialog(&ids, now);
+        assert_eq!(model.track_color_dialog_hint(), "3 selected tracks");
+        assert_eq!(
+            model.track_color_dialog_current(),
+            None,
+            "they differ: no swatch is marked"
+        );
+        let purple = TRACK_COLORS[7].0;
+        model.choose_track_color(purple, now);
+        let sent = engine.sent();
+        assert_eq!(sent.len(), 3, "one edit per track");
+        for (command, id) in sent.iter().zip(&ids) {
+            assert_eq!(
+                *command,
+                EngineCommand::Edit {
+                    event: SessionEvent::TrackColorChanged {
+                        id: *id,
+                        color: purple,
+                        locked: true
+                    }
+                }
+            );
+        }
+        model.tick(now);
+        for i in picks {
+            assert_eq!(model.tracks()[i].color, purple);
+            assert!(model.tracks()[i].color_locked);
+        }
+        let toast = model.toasts.back().expect("toast").clone();
+        assert_eq!(toast.text, "3 tracks coloured Purple");
+        assert_eq!(toast.undo_more.len(), 2);
+
+        // One Undo restores every colour and every lock.
+        model.undo_toast(toast.id);
+        assert_eq!(engine.sent().len(), 3);
+        model.tick(now);
+        let after: Vec<(Rgb, bool)> = picks
+            .iter()
+            .map(|i| (model.tracks()[*i].color, model.tracks()[*i].color_locked))
+            .collect();
+        assert_eq!(after, before);
+
+        // Only the tracks that change are edited (and counted).
+        model.set_track_colors(&ids, pink, now);
+        assert_eq!(
+            engine.sent().len(),
+            2,
+            "the pink, locked track is left alone"
+        );
+        assert_eq!(model.toasts.back().unwrap().text, "2 tracks coloured Pink");
+
+        // Nothing selected: a note, no dialog.
+        model.open_track_color_dialog(&[], now);
+        assert_eq!(model.dialog, None);
+        assert_eq!(model.toasts.back().unwrap().text, "No tracks selected.");
+    }
+
+    #[test]
+    fn the_colour_dialog_offers_the_palette_and_grey_with_readable_names() {
+        use crate::model::actions::{TRACK_COLORS, track_color_name};
+        use oldaw_core::color::{DEFAULT_TRACK_PALETTE, NEUTRAL_TRACK_COLOR};
+        assert_eq!(TRACK_COLORS.len(), 9);
+        for (i, color) in DEFAULT_TRACK_PALETTE.iter().enumerate() {
+            assert_eq!(TRACK_COLORS[i].0, *color);
+        }
+        assert_eq!(TRACK_COLORS[8], (NEUTRAL_TRACK_COLOR, "Grey"));
+        let names: Vec<&str> = TRACK_COLORS.iter().map(|(_, n)| *n).collect();
+        assert_eq!(
+            names,
+            [
+                "Blue", "Cyan", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Grey"
+            ]
+        );
+        // The name on a swatch (and the number on a row's chip) is readable: AA for text.
+        for (color, name) in TRACK_COLORS {
+            let contrast = color.contrast_ratio(color.readable_text());
+            assert!(contrast >= 4.5, "{name}: {contrast:.2}");
+            assert_eq!(track_color_name(color), Some(name));
+        }
+        assert_eq!(track_color_name(Rgb::from_u32(0x123456)), None);
+    }
+
+    #[test]
+    fn the_colour_dialog_closes_with_its_session() {
+        let (engine, mut model, now) = setup(plain());
+        let id = model.tracks()[0].id;
+        model.open_track_color_dialog(&[id], now);
+        engine.send(EngineCommand::CloseSession);
+        model.tick(now);
+        assert!(model.session.is_none());
+        assert_eq!(model.dialog, None);
+    }
+
+    #[test]
+    fn entering_setup_refreshes_the_device_list_and_the_button_confirms() {
+        let (engine, mut model, now) = setup(plain());
+        model.set_view(ViewId::Tracks);
+        assert!(engine.sent().is_empty());
+        model.set_view(ViewId::Setup);
+        assert_eq!(engine.sent(), vec![EngineCommand::RefreshDevices]);
+        model.set_view(ViewId::Setup);
+        assert!(engine.sent().is_empty(), "already there: no second refresh");
+        model.tick(now);
+        assert_eq!(model.devices.len(), 4);
+        assert!(model.toasts.is_empty(), "the automatic refresh is silent");
+
+        // The button says that it worked (the list often looks the same afterwards).
+        model.refresh_devices();
+        assert_eq!(engine.sent(), vec![EngineCommand::RefreshDevices]);
+        model.tick(now);
+        assert_eq!(
+            model.toasts.back().unwrap().text,
+            "Device list refreshed: 4 devices"
+        );
+
+        // Not while recording: the audio comes first.
+        model.set_view(ViewId::Meters);
+        model.press_record(now);
+        model.tick(now);
+        engine.sent();
+        model.set_view(ViewId::Setup);
+        assert!(engine.sent().is_empty());
+    }
+
+    #[test]
     fn arm_selected_and_arm_all() {
         let (engine, mut model, now) = setup(plain());
         let ids: Vec<TrackId> = model.tracks()[2..5].iter().map(|t| t.id).collect();
@@ -1712,7 +1971,28 @@ mod tests {
         model.close_device(now);
         model.tick(now);
         assert!(model.device_config.is_none());
-        let builtin = model.devices[1].clone();
+        let device = |model: &AppModel, name: &str| {
+            let found = model.devices.iter().find(|d| d.id.name == name);
+            found.expect("demo device").clone()
+        };
+        // A device that runs at 96 kHz is not opened at 48 kHz (its rate is never changed)
+        // and, with a 48 kHz session open, not at 96 kHz either: each is explained.
+        let fast = device(&model, "Loopback Audio 2");
+        model.open_device(&fast, SampleRate::SR_48000, Some(128), now);
+        model.tick(now);
+        assert!(model.device_config.is_none());
+        let said = |model: &AppModel, needle: &str| {
+            let mut texts = model.toasts.iter().map(|t| t.text.clone());
+            let mut alerts = model.banners.iter().map(|b| b.alert.message.clone());
+            texts.any(|t| t.contains(needle)) || alerts.any(|t| t.contains(needle))
+        };
+        assert!(said(&model, "Loopback Audio 2 is running at 96 kHz"));
+        model.open_device(&fast, SampleRate::SR_96000, Some(128), now);
+        model.tick(now);
+        assert!(model.device_config.is_none());
+        assert!(said(&model, "The session is 48 kHz"));
+
+        let builtin = device(&model, "Built-in Audio");
         model.open_device(&builtin, SampleRate::SR_48000, Some(128), now);
         model.tick(now);
         assert_eq!(model.device_name(), Some("Built-in Audio"));

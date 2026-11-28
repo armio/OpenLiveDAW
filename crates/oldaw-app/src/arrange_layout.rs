@@ -13,9 +13,10 @@ use crate::timeline_layout::TimeScale;
 pub const RULER_H: f32 = 56.0;
 /// Height of the loop strip under the ruler.
 pub const LOOP_STRIP_H: f32 = 48.0;
-/// Width of the track header column (regular and compact windows).
-pub const HEADER_W: f32 = 300.0;
-pub const HEADER_COMPACT_W: f32 = 264.0;
+/// Width of the track header column (regular and compact windows): 8 px padding, the 48 px
+/// colour chip target, the name, then ARM / MUTE / SOLO, with 8 px between neighbours.
+pub const HEADER_W: f32 = 364.0;
+pub const HEADER_COMPACT_W: f32 = 320.0;
 /// Width of the marker panel.
 pub const MARKER_PANEL_W: f32 = 320.0;
 /// The marker panel is open by default from this window width.
@@ -462,6 +463,21 @@ mod tests {
         assert_eq!(g.first_row(700.0), 10);
         let last = g.visible_rows(g.max_scroll(128), 128);
         assert_eq!(last.end, 128);
+    }
+
+    #[test]
+    fn the_header_has_room_for_the_colour_chip_target_beside_name_and_toggles() {
+        use crate::theme::{size, space};
+        // Padding, the 48 px colour chip target, the name, ARM / MUTE / SOLO, with 8 px
+        // between neighbours; the name keeps at least 72 px (seven characters).
+        let fixed = |toggle: f32| {
+            2.0 * space::S2 + size::HIT_MIN + space::S2 + space::S2 + 3.0 * toggle + 2.0 * space::S2
+        };
+        assert!(HEADER_COMPACT_W - fixed(48.0) >= 72.0);
+        assert!(HEADER_W - fixed(52.0) >= 100.0);
+        const { assert!(size::COLOR_CHIP <= size::HIT_MIN) };
+        // The smallest row still holds the 48 px targets above its meter line.
+        const { assert!(ROW_HEIGHTS[0] >= size::HIT_MIN + 7.0) };
     }
 
     #[test]

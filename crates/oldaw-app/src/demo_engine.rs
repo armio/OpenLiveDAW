@@ -72,7 +72,8 @@ const fn line(name: &'static str, color: usize, voice: Voice, level_db: f32) -> 
     }
 }
 
-/// A 48-channel festival stage plot.
+/// A 48-channel festival stage plot. The colour index groups the channels (the drum kit
+/// alone uses four colours, so the first screen of any view shows that colours differ).
 const STAGE_PLOT: [PlotLine; 48] = [
     line(
         "Kick In",
@@ -94,7 +95,7 @@ const STAGE_PLOT: [PlotLine; 48] = [
     ),
     line(
         "Snare Top",
-        0,
+        5,
         Voice::Hit {
             every: 8,
             offset: 4,
@@ -103,7 +104,7 @@ const STAGE_PLOT: [PlotLine; 48] = [
     ),
     line(
         "Snare Bot",
-        0,
+        5,
         Voice::Hit {
             every: 8,
             offset: 4,
@@ -112,7 +113,7 @@ const STAGE_PLOT: [PlotLine; 48] = [
     ),
     line(
         "Hi-Hat",
-        0,
+        3,
         Voice::Hit {
             every: 2,
             offset: 0,
@@ -121,7 +122,7 @@ const STAGE_PLOT: [PlotLine; 48] = [
     ),
     line(
         "Rack Tom 1",
-        0,
+        2,
         Voice::Hit {
             every: 32,
             offset: 26,
@@ -130,7 +131,7 @@ const STAGE_PLOT: [PlotLine; 48] = [
     ),
     line(
         "Rack Tom 2",
-        0,
+        2,
         Voice::Hit {
             every: 32,
             offset: 28,
@@ -139,7 +140,7 @@ const STAGE_PLOT: [PlotLine; 48] = [
     ),
     line(
         "Floor Tom",
-        0,
+        2,
         Voice::Hit {
             every: 32,
             offset: 30,
@@ -148,7 +149,7 @@ const STAGE_PLOT: [PlotLine; 48] = [
     ),
     line(
         "Ride",
-        0,
+        3,
         Voice::Hit {
             every: 4,
             offset: 2,
@@ -361,6 +362,23 @@ impl DemoCore {
             is_default_input: true,
             is_default_output: true,
         };
+        // Two devices whose names differ only in the last character and which run at
+        // different rates: what the Setup view has to keep apart.
+        let loopback = |name: &str, channels: u16, running: u32| DeviceInfo {
+            id: DeviceId {
+                backend: "demo".into(),
+                name: name.into(),
+            },
+            max_inputs: channels,
+            max_outputs: channels,
+            sample_rates: vec![44_100, 48_000, 88_200, 96_000],
+            current_sample_rate: Some(running),
+            buffer_frames_range: Some((64, 2048)),
+            is_default_input: false,
+            is_default_output: false,
+        };
+        let loopback_a = loopback("Loopback Audio", 64, 48_000);
+        let loopback_b = loopback("Loopback Audio 2", 32, 96_000);
         let device = DeviceConfig {
             device: main_device.id.clone(),
             sample_rate: SampleRate::SR_48000,
@@ -372,7 +390,7 @@ impl DemoCore {
         let mut core = DemoCore {
             session: None,
             session_dir: PathBuf::from("/Volumes/Recordings/Demo Show"),
-            devices: vec![main_device, builtin],
+            devices: vec![main_device, loopback_a, loopback_b, builtin],
             device: None,
             status: EngineStatus::default(),
             input_meters: Arc::new(MeterBank::new(0)),
@@ -526,10 +544,40 @@ impl DemoCore {
             EngineCommand::OpenDevice { config } => {
                 if self.recording.is_some() {
                     self.reject("Stop recording before changing the audio device.");
-                } else if !self.devices.iter().any(|d| d.id == config.device) {
-                    self.reject(format!("Audio device {} was not found.", config.device));
+                } else if let Some(info) = self.devices.iter().find(|d| d.id == config.device) {
+                    // Like the real engine: the session's rate and the rate the device is
+                    // running at both have to be the requested one.
+                    let khz = crate::format::sample_rate_short;
+                    let (name, rate) = (info.id.name.clone(), config.sample_rate.hz());
+                    let session_rate = self.session.as_ref().map(|s| s.sample_rate.hz());
+                    if let Some(session_rate) = session_rate.filter(|r| *r != rate) {
+                        self.reject(format!(
+                            "The session is {} but {name} was asked to run at {}. Open the \
+                             device at {}, or create a session at {}.",
+                            khz(session_rate),
+                            khz(rate),
+                            khz(session_rate),
+                            khz(rate)
+                        ));
+                    } else if let Some(current) = info.current_sample_rate.filter(|r| *r != rate) {
+                        self.alert(
+                            Severity::Warning,
+                            AlertKind::SampleRateMismatch,
+                            format!(
+                                "{name} is running at {} but {} was requested. OpenLiveDAW does \
+                                 not change a device's sample rate: choose {} in Setup, or set \
+                                 the device to {}.",
+                                khz(current),
+                                khz(rate),
+                                khz(current),
+                                khz(rate)
+                            ),
+                        );
+                    } else {
+                        self.open_device(config);
+                    }
                 } else {
-                    self.open_device(config);
+                    self.reject(format!("Audio device {} was not found.", config.device));
                 }
             }
             EngineCommand::CloseDevice => {
@@ -1372,8 +1420,17 @@ mod tests {
                 _ => None,
             })
             .expect("devices event");
-        assert_eq!(devices.len(), 2);
+        assert_eq!(devices.len(), 4);
         assert!(devices[0].max_inputs >= 48);
+        // Two near-namesakes that run at different rates (the Setup view tells them apart).
+        let running = |name: &str| {
+            devices
+                .iter()
+                .find(|d| d.id.name == name)
+                .and_then(|d| d.current_sample_rate)
+        };
+        assert_eq!(running("Loopback Audio"), Some(48_000));
+        assert_eq!(running("Loopback Audio 2"), Some(96_000));
         assert!(
             events
                 .iter()

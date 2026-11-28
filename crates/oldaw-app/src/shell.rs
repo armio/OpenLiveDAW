@@ -13,12 +13,14 @@ use oldaw_core::engine_api::Severity;
 use crate::assets::Icon;
 use crate::chrome::{ClockView, NavRail, StatusCluster, TopLeft, TransportBar};
 use crate::components::{
-    BannerBar, Button, ButtonVariant, DialogFrame, ToastCard, Tone, choice, field_label, numeric,
-    stepper,
+    BannerBar, Button, ButtonVariant, DialogFrame, ToastCard, Tone, choice, color_swatch,
+    field_label, numeric, stepper,
 };
 use crate::file_dialog::{self, Pick};
 use crate::format;
-use crate::model::actions::{NEW_SESSION_MAX_TRACKS, NEW_SESSION_RATES};
+use crate::model::actions::{
+    NEW_SESSION_MAX_TRACKS, NEW_SESSION_RATES, TRACK_COLORS, track_color_name,
+};
 use crate::model::{AppModel, Dialog, ToastTone, ViewId};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{color, font, size, space, text};
@@ -399,6 +401,53 @@ impl Shell {
                          audio does not change.",
                     )
                     .content(choices)
+                    .safe(
+                        Button::new("dialog-cancel")
+                            .label("Cancel")
+                            .min_width(size::DIALOG_BTN_MIN_W)
+                            .default_choice(true)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.act(cx, |m, _| {
+                                    m.dismiss_dialog();
+                                })
+                            })),
+                    )
+                    .on_dismiss(dismiss)
+            }
+            Dialog::TrackColor { .. } => {
+                let model = self.model.read(cx);
+                let current = model.track_color_dialog_current();
+                let mut hint = model.track_color_dialog_hint();
+                if let Some(color) = current
+                    && track_color_name(color).is_none()
+                {
+                    hint.push_str(" · the colour now is not one of these");
+                }
+                // Three rows of three named swatches. The current one says so in words
+                // and carries a tick as well as the ring.
+                let grid = div().flex().flex_col().gap(px(space::S3)).children(
+                    TRACK_COLORS.chunks(3).enumerate().map(|(row, colors)| {
+                        div().flex().flex_row().gap(px(space::S3)).children(
+                            colors.iter().enumerate().map(|(i, (rgb, name))| {
+                                let rgb = *rgb;
+                                color_swatch(
+                                    ("track-color", row * 3 + i),
+                                    rgb,
+                                    name,
+                                    current == Some(rgb),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.act(cx, |m, now| m.choose_track_color(rgb, now))
+                                    },
+                                ))
+                            }),
+                        )
+                    }),
+                );
+                DialogFrame::new("dialog-track-color", "Track colour")
+                    .body(hint)
+                    .content(grid)
                     .safe(
                         Button::new("dialog-cancel")
                             .label("Cancel")

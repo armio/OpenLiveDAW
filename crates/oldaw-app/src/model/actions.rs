@@ -6,12 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use oldaw_core::color::{DEFAULT_TRACK_PALETTE, NEUTRAL_TRACK_COLOR};
 use oldaw_core::engine_api::{
     DeviceConfig, DeviceInfo, EngineCommand, ExportFormat, ExportRequest, NewSession,
 };
 use oldaw_core::session::ConsoleConfig;
 use oldaw_core::{
-    FrameRate, Frames, Marker, MarkerId, SampleFormat, SampleRate, SessionEvent, TimelineMode,
+    FrameRate, Frames, Marker, MarkerId, Rgb, SampleFormat, SampleRate, SessionEvent, TimelineMode,
     TrackId,
 };
 
@@ -39,6 +40,29 @@ pub const NEW_SESSION_RATES: [SampleRate; 3] = [
 /// Console protocols offered in Setup: `(identifier, label, default port)`.
 pub const CONSOLE_PROTOCOLS: [(&str, &str, u16); 2] =
     [("yamaha-rcp", "Yamaha RCP", 49280), ("osc", "OSC", 10023)];
+/// The colours offered in the Track colour dialog, in grid order, each with the name shown
+/// on its swatch: the default palette of the session format, then the neutral grey.
+pub const TRACK_COLORS: [(Rgb, &str); 9] = [
+    (DEFAULT_TRACK_PALETTE[0], "Blue"),
+    (DEFAULT_TRACK_PALETTE[1], "Cyan"),
+    (DEFAULT_TRACK_PALETTE[2], "Green"),
+    (DEFAULT_TRACK_PALETTE[3], "Yellow"),
+    (DEFAULT_TRACK_PALETTE[4], "Orange"),
+    (DEFAULT_TRACK_PALETTE[5], "Red"),
+    (DEFAULT_TRACK_PALETTE[6], "Pink"),
+    (DEFAULT_TRACK_PALETTE[7], "Purple"),
+    (NEUTRAL_TRACK_COLOR, "Grey"),
+];
+
+/// The name of a colour of [`TRACK_COLORS`]; `None` for any other colour (one the console
+/// sent, or one from a session written by another program).
+pub fn track_color_name(color: Rgb) -> Option<&'static str> {
+    TRACK_COLORS
+        .iter()
+        .find(|(c, _)| *c == color)
+        .map(|(_, name)| *name)
+}
+
 /// Longest name accepted for tracks, markers and sessions.
 pub const NAME_MAX_CHARS: usize = 64;
 
@@ -131,6 +155,7 @@ impl AppModel {
             Some(Dialog::ConfirmStop) => "Stop recording?",
             Some(Dialog::ConfirmQuitWhileRecording) => "Quit while recording?",
             Some(Dialog::FrameRate) => "Frame rate",
+            Some(Dialog::TrackColor { .. }) => "Track colour",
             None => "",
         }
     }
@@ -216,7 +241,10 @@ impl AppModel {
             return;
         };
         match dialog {
-            Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording | Dialog::FrameRate => {}
+            Dialog::ConfirmStop
+            | Dialog::ConfirmQuitWhileRecording
+            | Dialog::FrameRate
+            | Dialog::TrackColor { .. } => {}
             Dialog::RenameTrack { id } => {
                 let Some(name) = clean_name(text) else {
                     return self.warn("A track needs a name.", now);
@@ -338,6 +366,106 @@ impl AppModel {
             Some(undo),
             now,
         );
+    }
+
+    /// The colour chip of a track row, or the Colour button of select mode: open the Track
+    /// colour dialog for these tracks. Allowed while recording (a colour is only a label).
+    pub fn open_track_color_dialog(&mut self, ids: &[TrackId], now: Instant) {
+        let ids: Vec<TrackId> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.track(*id).is_some())
+            .collect();
+        if ids.is_empty() {
+            return self.info("No tracks selected.", now);
+        }
+        self.dialog = Some(Dialog::TrackColor { ids });
+    }
+
+    /// The colour the tracks of the open Track colour dialog have now: `None` when they
+    /// differ, or when no such dialog is open.
+    pub fn track_color_dialog_current(&self) -> Option<Rgb> {
+        let Some(Dialog::TrackColor { ids }) = &self.dialog else {
+            return None;
+        };
+        let mut colors = ids.iter().filter_map(|id| self.track(*id)).map(|t| t.color);
+        let first = colors.next()?;
+        colors.all(|c| c == first).then_some(first)
+    }
+
+    /// The line under the title of the Track colour dialog: which tracks it changes.
+    pub fn track_color_dialog_hint(&self) -> String {
+        let Some(Dialog::TrackColor { ids }) = &self.dialog else {
+            return String::new();
+        };
+        match ids.as_slice() {
+            [id] => match self
+                .session
+                .as_ref()
+                .and_then(|s| s.track_index(*id).map(|i| (i, &s.tracks[i].name)))
+            {
+                Some((index, name)) => format!("Track {} · {name}", index + 1),
+                None => String::new(),
+            },
+            _ => format!("{} selected tracks", ids.len()),
+        }
+    }
+
+    /// A swatch of the Track colour dialog: apply the colour to the dialog's tracks and
+    /// close it.
+    pub fn choose_track_color(&mut self, color: Rgb, now: Instant) {
+        if let Some(Dialog::TrackColor { ids }) = self.dialog.take() {
+            self.set_track_colors(&ids, color, now);
+        }
+    }
+
+    /// Colour the given tracks by hand (the colour is then locked against console sync):
+    /// one edit per track, one toast, and one Undo that restores every previous colour and
+    /// lock.
+    pub fn set_track_colors(&mut self, ids: &[TrackId], color: Rgb, now: Instant) {
+        // (id, previous colour, previous lock, name) of every track that changes.
+        let changing: Vec<(TrackId, Rgb, bool, String)> = ids
+            .iter()
+            .filter_map(|id| self.track(*id))
+            .filter(|t| t.color != color || !t.color_locked)
+            .map(|t| (t.id, t.color, t.color_locked, t.name.clone()))
+            .collect();
+        let name = track_color_name(color)
+            .map(str::to_string)
+            .unwrap_or_else(|| color.to_hex());
+        if changing.is_empty() {
+            let text = if ids.is_empty() {
+                "No tracks selected.".to_string()
+            } else {
+                format!("Already {name}.")
+            };
+            return self.push_toast(ToastTone::Info, text, None, now);
+        }
+        let mut undo = Vec::with_capacity(changing.len());
+        for (id, old, old_locked, _) in &changing {
+            self.edit(SessionEvent::TrackColorChanged {
+                id: *id,
+                color,
+                locked: true,
+            });
+            undo.push(EngineCommand::Edit {
+                event: SessionEvent::TrackColorChanged {
+                    id: *id,
+                    color: *old,
+                    locked: *old_locked,
+                },
+            });
+        }
+        let text = match changing.as_slice() {
+            [(_, _, _, track)] => format!("{track} colour: {name}"),
+            many => format!("{} tracks coloured {name}", many.len()),
+        };
+        self.push_toast(ToastTone::Success, text, None, now);
+        if let Some(toast) = self.toasts.back_mut() {
+            let mut undo = undo.into_iter();
+            toast.undo = undo.next();
+            toast.undo_more = undo.collect();
+        }
     }
 
     /// Arm or disarm every track. Undo restores the previous arming exactly.
@@ -778,6 +906,7 @@ impl AppModel {
 
     /// [Refresh] in the device card.
     pub fn refresh_devices(&mut self) {
+        self.devices_refresh_pending = true;
         self.engine.send(EngineCommand::RefreshDevices);
     }
 

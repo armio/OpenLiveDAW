@@ -52,6 +52,8 @@ use crate::waveform::{
 const FOLLOW_BUTTON_W: f32 = 212.0;
 const FOLLOW_BUTTON_COMPACT_W: f32 = 160.0;
 const HEAD_METER_H: f32 = 6.0;
+/// The chevron under the number of a track's colour chip (it marks the chip as a button).
+const CHIP_CHEVRON: f32 = 14.0;
 /// Space between a clip and the edges of its lane.
 const CLIP_INSET: f32 = 3.0;
 /// A clip narrower than this shows no label.
@@ -702,6 +704,15 @@ impl ArrangeView {
         });
     }
 
+    fn color_selection(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let ids = self.selection.in_session_order(model.tracks());
+        self.model.update(cx, |m, cx| {
+            m.open_track_color_dialog(&ids, Instant::now());
+            cx.notify();
+        });
+    }
+
     fn page_markers(&mut self, forward: bool, cx: &mut Context<Self>) {
         let handle = self.marker_scroll.0.borrow().base_handle.clone();
         let page = (f32::from(handle.bounds().size.height) / size::ROW_H)
@@ -750,6 +761,13 @@ impl ArrangeView {
                     Button::new("tracks-disarm-selected")
                         .label("Disarm selected")
                         .on_click(cx.listener(|this, _, _, cx| this.arm_selection(false, cx))),
+                )
+                .child(
+                    // Opens the same dialog as a row's colour chip, for every picked track.
+                    Button::new("tracks-color-selected")
+                        .label("Colour")
+                        .disabled(self.selection.len() == 0)
+                        .on_click(cx.listener(|this, _, _, cx| this.color_selection(cx))),
                 )
                 .child(
                     Button::new("tracks-select-done")
@@ -987,9 +1005,43 @@ impl ArrangeView {
             clip: clipped,
         };
         let compact = geometry.header_w < arrange::HEADER_W;
-        let (toggle_w, name_chars) = if compact { (48.0, 7) } else { (52.0, 12) };
+        let (toggle_w, name_chars) = if compact { (48.0, 7) } else { (52.0, 11) };
 
-        // Two lines: number, colour and clip flag above the name.
+        // The colour chip: the track number on the track colour (text in black or white,
+        // whichever reads better). In the normal mode it is a button that opens the Track
+        // colour dialog; the hit area is a full 48 px square around the 40 px chip.
+        let chip_base = || {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(size::COLOR_CHIP))
+                .rounded(px(radius::CONTROL))
+                .bg(theme::from_rgb(track.color))
+                .text_color(theme::readable_on(track.color))
+        };
+        let chip = chip_base().child(
+            numeric(format!("{}", index + 1))
+                .text_size(px(text::BODY))
+                .font_weight(FontWeight::BOLD),
+        );
+        // As a button the chip carries a small chevron: it opens something.
+        let chip_button = chip_base()
+            .flex_col()
+            .child(
+                numeric(format!("{}", index + 1))
+                    .text_size(px(text::BODY))
+                    .line_height(px(text::BODY + 1.0))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(icon(
+                Icon::ChevronDown,
+                CHIP_CHEVRON,
+                theme::readable_on(track.color),
+            ));
+
+        // The name, with the clip flag above it while the latch is set.
         let name_block = div()
             .flex_1()
             .min_w_0()
@@ -997,39 +1049,21 @@ impl ArrangeView {
             .flex_col()
             .justify_center()
             .gap(px(2.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(space::S1))
-                    .child(
-                        numeric(format!("{}", index + 1))
-                            .text_size(px(text::CAPTION))
-                            .text_color(color::TEXT_MUTED),
-                    )
-                    .child(
+            .when(clipped, |block| {
+                block.child(
+                    div().flex().flex_row().child(
                         div()
-                            .flex_none()
-                            .w(px(space::S5))
-                            .h(px(space::S2))
-                            .rounded(px(space::S1))
-                            .bg(theme::from_rgb(track.color)),
-                    )
-                    .when(clipped, |line| {
-                        line.child(
-                            div()
-                                .px(px(space::S1))
-                                .rounded(px(2.0))
-                                .bg(color::METER_CLIP)
-                                .text_color(color::ON_METER_CLIP)
-                                .text_size(px(text::CAPTION))
-                                .font_weight(FontWeight::BOLD)
-                                .line_height(px(text::CAPTION + 1.0))
-                                .child("CLIP"),
-                        )
-                    }),
-            )
+                            .px(px(space::S1))
+                            .rounded(px(2.0))
+                            .bg(color::METER_CLIP)
+                            .text_color(color::ON_METER_CLIP)
+                            .text_size(px(text::CAPTION))
+                            .font_weight(FontWeight::BOLD)
+                            .line_height(px(text::CAPTION + 1.0))
+                            .child("CLIP"),
+                    ),
+                )
+            })
             .child(
                 div()
                     .whitespace_nowrap()
@@ -1064,12 +1098,37 @@ impl ArrangeView {
                     color::TEXT_MUTED
                 },
             ))
+            .child(chip)
             .child(name_block)
             .child(arm_badge(track.armed, false))
             .child(state_word("MUTE", track.muted))
             .child(state_word("SOLO", track.soloed))
         } else {
             main.child(
+                div()
+                    .id(("track-color", index))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(size::HIT_MIN))
+                    .rounded(px(radius::CONTROL))
+                    .cursor_pointer()
+                    .active(|style| style.bg(color::SURFACE_PRESSED))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if this.swallow_click {
+                            return;
+                        }
+                        this.model.update(cx, |m, cx| {
+                            m.select_track(Some(id));
+                            m.open_track_color_dialog(&[id], Instant::now());
+                            cx.notify();
+                        });
+                    }))
+                    .child(chip_button),
+            )
+            .child(
                 // The name is its own target: tap to rename.
                 div()
                     .id(("track-name", index))
