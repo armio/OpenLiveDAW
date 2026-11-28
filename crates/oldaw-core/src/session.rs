@@ -307,7 +307,11 @@ pub struct Session {
 
 impl Session {
     /// Create an empty session.
-    pub fn new(name: impl Into<String>, sample_rate: SampleRate, sample_format: SampleFormat) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        sample_rate: SampleRate,
+        sample_format: SampleFormat,
+    ) -> Self {
         Session {
             format_version: SESSION_FORMAT_VERSION,
             id: Uuid::new_v4(),
@@ -396,7 +400,9 @@ impl Session {
 
     /// The take currently being recorded, if any.
     pub fn recording_take(&self) -> Option<&Take> {
-        self.takes.iter().find(|t| t.status == TakeStatus::Recording)
+        self.takes
+            .iter()
+            .find(|t| t.status == TakeStatus::Recording)
     }
 
     // ---- timeline queries ----
@@ -472,7 +478,12 @@ impl Session {
 
     /// A default name for the next user marker, e.g. `"Marker 4"`.
     pub fn default_marker_name(&self) -> String {
-        let n = self.markers.iter().filter(|m| matches!(m.kind, MarkerKind::User)).count() + 1;
+        let n = self
+            .markers
+            .iter()
+            .filter(|m| matches!(m.kind, MarkerKind::User))
+            .count()
+            + 1;
         format!("Marker {n}")
     }
 

@@ -68,7 +68,9 @@ pub fn read_journal(path: &Path) -> Result<JournalContents> {
     let mut line_no = 0usize;
     loop {
         buf.clear();
-        let n = reader.read_until(b'\n', &mut buf).map_err(|e| CoreError::io(path, e))?;
+        let n = reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|e| CoreError::io(path, e))?;
         if n == 0 {
             break;
         }
@@ -111,18 +113,23 @@ impl JournalWriter {
             .append(true)
             .open(path)
             .map_err(|e| CoreError::io(path, e))?;
-        Ok(JournalWriter { path: path.to_path_buf(), file, unsynced: false })
+        Ok(JournalWriter {
+            path: path.to_path_buf(),
+            file,
+            unsynced: false,
+        })
     }
 
     /// Append one record. When `sync` is set the record is forced to stable storage
     /// before returning.
     pub fn append(&mut self, record: &JournalRecord, sync: bool) -> Result<()> {
-        let mut line =
-            serde_json::to_vec(record).map_err(|e| CoreError::json(&self.path, e))?;
+        let mut line = serde_json::to_vec(record).map_err(|e| CoreError::json(&self.path, e))?;
         line.push(b'\n');
         // One write call per record keeps a record from being interleaved or split by
         // our own buffering; a crash can still tear it, which the reader tolerates.
-        self.file.write_all(&line).map_err(|e| CoreError::io(&self.path, e))?;
+        self.file
+            .write_all(&line)
+            .map_err(|e| CoreError::io(&self.path, e))?;
         self.unsynced = true;
         if sync {
             self.sync()?;
@@ -133,7 +140,9 @@ impl JournalWriter {
     /// Force everything appended so far to stable storage.
     pub fn sync(&mut self) -> Result<()> {
         if self.unsynced {
-            self.file.sync_data().map_err(|e| CoreError::io(&self.path, e))?;
+            self.file
+                .sync_data()
+                .map_err(|e| CoreError::io(&self.path, e))?;
             self.unsynced = false;
         }
         Ok(())
@@ -141,8 +150,12 @@ impl JournalWriter {
 
     /// Discard all records (used right after a snapshot made them redundant).
     pub fn reset(&mut self) -> Result<()> {
-        self.file.set_len(0).map_err(|e| CoreError::io(&self.path, e))?;
-        self.file.sync_data().map_err(|e| CoreError::io(&self.path, e))?;
+        self.file
+            .set_len(0)
+            .map_err(|e| CoreError::io(&self.path, e))?;
+        self.file
+            .sync_data()
+            .map_err(|e| CoreError::io(&self.path, e))?;
         self.unsynced = false;
         Ok(())
     }
@@ -153,7 +166,10 @@ impl JournalWriter {
 /// sync the directory.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut tmp_name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut tmp_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     tmp_name.push(".tmp");
     let tmp = dir.join(tmp_name);
     {
@@ -236,14 +252,20 @@ pub struct SessionStore {
 impl SessionStore {
     /// Path of the journal that belongs to a session file.
     pub fn journal_path(session_file: &Path) -> PathBuf {
-        let mut name = session_file.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        let mut name = session_file
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
         name.push(".journal");
         session_file.with_file_name(name)
     }
 
     /// Path of the backup snapshot that belongs to a session file.
     pub fn backup_path(session_file: &Path) -> PathBuf {
-        let mut name = session_file.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        let mut name = session_file
+            .file_name()
+            .map(|n| n.to_os_string())
+            .unwrap_or_default();
         name.push(".bak");
         session_file.with_file_name(name)
     }
@@ -274,7 +296,13 @@ impl SessionStore {
         write_atomic(&file, &bytes)?;
         let mut journal = JournalWriter::open(&Self::journal_path(&file))?;
         journal.reset()?;
-        Ok(SessionStore { dir: dir.to_path_buf(), file, session, journal, seq: 0 })
+        Ok(SessionStore {
+            dir: dir.to_path_buf(),
+            file,
+            session,
+            journal,
+            seq: 0,
+        })
     }
 
     /// Open an existing session file, replaying the journal on top of the snapshot.
@@ -318,10 +346,18 @@ impl SessionStore {
             .map(|t| t.id)
             .collect();
 
-        let dir = session_file.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+        let dir = session_file
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
         let journal = JournalWriter::open(&journal_path)?;
-        let mut store =
-            SessionStore { dir, file: session_file.to_path_buf(), session, journal, seq };
+        let mut store = SessionStore {
+            dir,
+            file: session_file.to_path_buf(),
+            session,
+            journal,
+            seq,
+        };
         if report.replayed > 0 || report.torn_tail || report.corrupt_line.is_some() {
             // Fold what was recovered into a fresh snapshot so the journal is clean.
             store.save()?;
@@ -361,7 +397,9 @@ impl SessionStore {
 
     /// Resolve a session-relative path (as stored in [`TakeFile::path`](crate::session::TakeFile)).
     pub fn resolve(&self, relative: &str) -> PathBuf {
-        relative.split('/').fold(self.dir.clone(), |p, part| p.join(part))
+        relative
+            .split('/')
+            .fold(self.dir.clone(), |p, part| p.join(part))
     }
 
     /// Sequence number of the last committed event.
@@ -382,7 +420,11 @@ impl SessionStore {
     pub fn commit_with(&mut self, event: SessionEvent, sync: Option<bool>) -> Result<u64> {
         self.session.validate(&event)?;
         let sync = sync.unwrap_or_else(|| event.is_durable());
-        let record = JournalRecord { seq: self.seq + 1, utc: Utc::now(), event };
+        let record = JournalRecord {
+            seq: self.seq + 1,
+            utc: Utc::now(),
+            event,
+        };
         self.journal.append(&record, sync)?;
         self.seq = record.seq;
         self.session.apply(&record.event)?;
@@ -402,8 +444,8 @@ impl SessionStore {
     pub fn save(&mut self) -> Result<()> {
         self.journal.sync()?;
         self.session.journal_seq = self.seq;
-        let bytes = serde_json::to_vec_pretty(&self.session)
-            .map_err(|e| CoreError::json(&self.file, e))?;
+        let bytes =
+            serde_json::to_vec_pretty(&self.session).map_err(|e| CoreError::json(&self.file, e))?;
         // Keep the previous snapshot as a fallback. Best effort: a failure here must
         // not prevent saving.
         let _ = fs::copy(&self.file, Self::backup_path(&self.file));
@@ -442,7 +484,10 @@ mod tests {
         assert!(dir.join("Audio").is_dir());
         assert!(dir.join("Peaks").is_dir());
         assert!(dir.join("Exports").is_dir());
-        assert_eq!(store.resolve("Audio/a.wav"), dir.join("Audio").join("a.wav"));
+        assert_eq!(
+            store.resolve("Audio/a.wav"),
+            dir.join("Audio").join("a.wav")
+        );
         // Creating a second session in the same folder is refused.
         let again = Session::new("Club Night", SampleRate::SR_48000, SampleFormat::Pcm24);
         assert!(SessionStore::create(&dir, again).is_err());
@@ -454,10 +499,16 @@ mod tests {
         let dir = tmp.path().join("show");
         let expected = {
             let mut store = new_store(&dir);
-            let ev = store.session().marker_added_event(48_000, None, MarkerKind::User);
+            let ev = store
+                .session()
+                .marker_added_event(48_000, None, MarkerKind::User);
             store.commit(ev).unwrap();
             store
-                .commit(SessionEvent::TrackRenamed { id: TrackId(1), name: "Kick".into(), locked: true })
+                .commit(SessionEvent::TrackRenamed {
+                    id: TrackId(1),
+                    name: "Kick".into(),
+                    locked: true,
+                })
                 .unwrap();
             store.session().clone()
             // dropped without save(): simulates a crash
@@ -484,7 +535,8 @@ mod tests {
         drop(new_store(&dir));
         let journal = SessionStore::journal_path(&session_file(&dir));
         let mut f = OpenOptions::new().append(true).open(&journal).unwrap();
-        f.write_all(br#"{"seq":2,"utc":"2026-11-28T20:00:00Z","event":{"type":"track_ar"#).unwrap();
+        f.write_all(br#"{"seq":2,"utc":"2026-11-28T20:00:00Z","event":{"type":"track_ar"#)
+            .unwrap();
         drop(f);
         let (store, report) = SessionStore::open(&session_file(&dir)).unwrap();
         assert!(report.torn_tail);
@@ -515,7 +567,9 @@ mod tests {
             let r = JournalRecord {
                 seq,
                 utc: Utc::now(),
-                event: SessionEvent::NotesChanged { notes: format!("n{seq}") },
+                event: SessionEvent::NotesChanged {
+                    notes: format!("n{seq}"),
+                },
             };
             let mut v = serde_json::to_vec(&r).unwrap();
             v.push(b'\n');
@@ -544,7 +598,9 @@ mod tests {
 
         // Sequence numbers keep increasing after a save, so a stale journal record
         // can never be mistaken for a new one.
-        let seq = store.commit(SessionEvent::NotesChanged { notes: "hi".into() }).unwrap();
+        let seq = store
+            .commit(SessionEvent::NotesChanged { notes: "hi".into() })
+            .unwrap();
         assert_eq!(seq, 2);
         drop(store);
         let (store, report) = SessionStore::open(&session_file(&dir)).unwrap();
@@ -584,13 +640,22 @@ mod tests {
             utc_offset_secs: 0,
             time_of_day_frames: 0,
             status: TakeStatus::Recording,
-            files: vec![TakeFile { track: TrackId(1), path: "Audio/T001.wav".into(), frames: 0 }],
+            files: vec![TakeFile {
+                track: TrackId(1),
+                path: "Audio/T001.wav".into(),
+                frames: 0,
+            }],
             dropouts: vec![],
             family_uid: Uuid::new_v4(),
         };
         let id = take.id;
         store.commit(SessionEvent::TakeStarted { take }).unwrap();
-        store.commit(SessionEvent::TakeProgress { id, frames: 480_000 }).unwrap();
+        store
+            .commit(SessionEvent::TakeProgress {
+                id,
+                frames: 480_000,
+            })
+            .unwrap();
         drop(store); // power loss while recording
 
         let (mut store, report) = SessionStore::open(&session_file(&dir)).unwrap();
@@ -617,7 +682,11 @@ mod tests {
         let mut store = new_store(&dir);
         let journal = SessionStore::journal_path(&session_file(&dir));
         let len = fs::metadata(&journal).unwrap().len();
-        assert!(store.commit(SessionEvent::TrackRemoved { id: TrackId(77) }).is_err());
+        assert!(
+            store
+                .commit(SessionEvent::TrackRemoved { id: TrackId(77) })
+                .is_err()
+        );
         assert_eq!(fs::metadata(&journal).unwrap().len(), len);
         assert_eq!(store.seq(), 1);
     }

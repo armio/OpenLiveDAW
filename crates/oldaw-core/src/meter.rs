@@ -81,7 +81,10 @@ impl MeterBank {
                 clipped: AtomicBool::new(false),
             })
             .collect();
-        MeterBank { channels, blocks: AtomicU64::new(0) }
+        MeterBank {
+            channels,
+            blocks: AtomicU64::new(0),
+        }
     }
 
     /// Number of channels.
@@ -100,10 +103,20 @@ impl MeterBank {
     /// as 0). Out-of-range `channel` is ignored.
     #[inline]
     pub fn report(&self, channel: usize, peak: f32, mean_square: f32, clipped: bool) {
-        let Some(ch) = self.channels.get(channel) else { return };
-        let peak = if peak.is_finite() && peak > 0.0 { peak } else { 0.0 };
+        let Some(ch) = self.channels.get(channel) else {
+            return;
+        };
+        let peak = if peak.is_finite() && peak > 0.0 {
+            peak
+        } else {
+            0.0
+        };
         ch.peak_bits.fetch_max(peak.to_bits(), Ordering::Relaxed);
-        let rms = if mean_square.is_finite() && mean_square > 0.0 { mean_square.sqrt() } else { 0.0 };
+        let rms = if mean_square.is_finite() && mean_square > 0.0 {
+            mean_square.sqrt()
+        } else {
+            0.0
+        };
         ch.rms_bits.store(rms.to_bits(), Ordering::Relaxed);
         if clipped {
             ch.clipped.store(true, Ordering::Relaxed);
@@ -115,7 +128,13 @@ impl MeterBank {
     /// `interleaved` holds `frames * stride` samples; the channel's samples are at
     /// `offset, offset + stride, ...`.
     #[inline]
-    pub fn report_interleaved(&self, channel: usize, interleaved: &[f32], offset: usize, stride: usize) {
+    pub fn report_interleaved(
+        &self,
+        channel: usize,
+        interleaved: &[f32],
+        offset: usize,
+        stride: usize,
+    ) {
         if stride == 0 || offset >= stride {
             return;
         }
@@ -207,7 +226,9 @@ impl MeterBank {
 
 impl std::fmt::Debug for MeterBank {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MeterBank").field("channels", &self.channels.len()).finish()
+        f.debug_struct("MeterBank")
+            .field("channels", &self.channels.len())
+            .finish()
     }
 }
 
@@ -331,7 +352,10 @@ mod tests {
         assert_eq!(bank.blocks(), 1);
         let (a, b, c) = (bank.take(0), bank.take(1), bank.take(2));
         assert!((a.peak - 0.2).abs() < 1e-7 && !a.clipped);
-        assert!(b.peak == 1.0 && !b.clipped, "a single 0 dBFS sample is not a clip");
+        assert!(
+            b.peak == 1.0 && !b.clipped,
+            "a single 0 dBFS sample is not a clip"
+        );
         assert!(c.peak > 1.0 && c.clipped);
 
         // A run of full-scale samples is a clip.
@@ -385,7 +409,11 @@ mod tests {
     #[test]
     fn ballistics_attack_release_and_hold() {
         let mut m = MeterBallistics::new();
-        let loud = MeterReading { peak: 1.0, rms: 0.5, clipped: false };
+        let loud = MeterReading {
+            peak: 1.0,
+            rms: 0.5,
+            clipped: false,
+        };
         let quiet = MeterReading::default();
         m.update(loud, 1.0 / 60.0);
         assert!(m.level_db.abs() < 1e-4 && m.hold_db.abs() < 1e-4);

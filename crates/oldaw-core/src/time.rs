@@ -59,7 +59,11 @@ impl SampleRate {
     /// Convert seconds to a frame count (rounded to nearest; negative clamps to 0).
     #[inline]
     pub fn secs_to_frames(self, secs: f64) -> Frames {
-        if secs <= 0.0 { 0 } else { (secs * self.0 as f64).round() as Frames }
+        if secs <= 0.0 {
+            0
+        } else {
+            (secs * self.0 as f64).round() as Frames
+        }
     }
 }
 
@@ -78,7 +82,7 @@ impl From<SampleRate> for u32 {
 
 impl fmt::Display for SampleRate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0 % 1000 == 0 {
+        if self.0.is_multiple_of(1000) {
             write!(f, "{} kHz", self.0 / 1000)
         } else {
             write!(f, "{:.1} kHz", self.0 as f64 / 1000.0)
@@ -242,7 +246,11 @@ impl Timecode {
         let fps = rate.nominal() as u64;
         let total_minutes = self.hours as u64 * 60 + self.minutes as u64;
         let n = (total_minutes * 60 + self.seconds as u64) * fps + self.frames as u64;
-        if rate.is_drop_frame() { n - 2 * (total_minutes - total_minutes / 10) } else { n }
+        if rate.is_drop_frame() {
+            n - 2 * (total_minutes - total_minutes / 10)
+        } else {
+            n
+        }
     }
 
     /// Timecode of a sample position (frame containing the sample).
@@ -354,7 +362,10 @@ mod tests {
         let sr: SampleRate = serde_json::from_str("96000").unwrap();
         assert_eq!(sr, SampleRate::SR_96000);
         assert!(serde_json::from_str::<SampleRate>("12345").is_err());
-        assert_eq!(serde_json::to_string(&SampleRate::SR_48000).unwrap(), "48000");
+        assert_eq!(
+            serde_json::to_string(&SampleRate::SR_48000).unwrap(),
+            "48000"
+        );
     }
 
     #[test]
@@ -377,18 +388,33 @@ mod tests {
     fn drop_frame_known_values() {
         let df = FrameRate::Fps29_97Df;
         assert_eq!(Timecode::from_frame_count(0, df).to_string(), "00:00:00;00");
-        assert_eq!(Timecode::from_frame_count(1799, df).to_string(), "00:00:59;29");
+        assert_eq!(
+            Timecode::from_frame_count(1799, df).to_string(),
+            "00:00:59;29"
+        );
         // First frame of minute 1 skips ;00 and ;01.
-        assert_eq!(Timecode::from_frame_count(1800, df).to_string(), "00:01:00;02");
+        assert_eq!(
+            Timecode::from_frame_count(1800, df).to_string(),
+            "00:01:00;02"
+        );
         // Minute 10 does not drop.
-        assert_eq!(Timecode::from_frame_count(17_982, df).to_string(), "00:10:00;00");
-        assert_eq!(Timecode::from_frame_count(107_892, df).to_string(), "01:00:00;00");
+        assert_eq!(
+            Timecode::from_frame_count(17_982, df).to_string(),
+            "00:10:00;00"
+        );
+        assert_eq!(
+            Timecode::from_frame_count(107_892, df).to_string(),
+            "01:00:00;00"
+        );
     }
 
     #[test]
     fn drop_frame_round_trip() {
         let df = FrameRate::Fps29_97Df;
-        for n in (0..400_000u64).step_by(37).chain([1798, 1799, 1800, 1801, 17_981, 17_982, 17_983]) {
+        for n in (0..400_000u64)
+            .step_by(37)
+            .chain([1798, 1799, 1800, 1801, 17_981, 17_982, 17_983])
+        {
             let tc = Timecode::from_frame_count(n, df);
             assert_eq!(tc.to_frame_count(df), n, "frame {n} -> {tc}");
         }
@@ -397,10 +423,18 @@ mod tests {
     #[test]
     fn samples_timecode_round_trip() {
         for rate in FrameRate::ALL {
-            for sr in [SampleRate::SR_44100, SampleRate::SR_48000, SampleRate::SR_96000] {
+            for sr in [
+                SampleRate::SR_44100,
+                SampleRate::SR_48000,
+                SampleRate::SR_96000,
+            ] {
                 for n in [0u64, 1, 29, 30, 1799, 1800, 86_399, 2_500_000] {
                     let s = tc_frames_to_samples(n, sr, rate);
-                    assert_eq!(samples_to_tc_frames(s, sr, rate), n, "{rate:?} {sr} frame {n}");
+                    assert_eq!(
+                        samples_to_tc_frames(s, sr, rate),
+                        n,
+                        "{rate:?} {sr} frame {n}"
+                    );
                     if s > 0 {
                         assert_eq!(samples_to_tc_frames(s - 1, sr, rate), n - 1);
                     }

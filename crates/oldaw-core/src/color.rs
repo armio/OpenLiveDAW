@@ -25,7 +25,11 @@ impl Rgb {
 
     /// Construct from a `0xRRGGBB` value.
     pub const fn from_u32(v: u32) -> Self {
-        Rgb { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 }
+        Rgb {
+            r: (v >> 16) as u8,
+            g: (v >> 8) as u8,
+            b: v as u8,
+        }
     }
 
     /// The color as `0xRRGGBB`.
@@ -41,7 +45,9 @@ impl Rgb {
             return Err(bad());
         }
         match t.len() {
-            6 => u32::from_str_radix(t, 16).map(Rgb::from_u32).map_err(|_| bad()),
+            6 => u32::from_str_radix(t, 16)
+                .map(Rgb::from_u32)
+                .map_err(|_| bad()),
             3 => {
                 let v = u32::from_str_radix(t, 16).map_err(|_| bad())?;
                 let (r, g, b) = ((v >> 8) & 0xF, (v >> 4) & 0xF, v & 0xF);
@@ -60,7 +66,11 @@ impl Rgb {
     pub fn relative_luminance(self) -> f64 {
         fn lin(c: u8) -> f64 {
             let c = c as f64 / 255.0;
-            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
         }
         0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
     }

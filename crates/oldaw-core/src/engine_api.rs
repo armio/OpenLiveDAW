@@ -144,17 +144,25 @@ pub enum EngineCommand {
     // ---- devices ----
     /// Re-enumerate audio devices; answered with [`EngineEvent::Devices`].
     RefreshDevices,
-    OpenDevice { config: DeviceConfig },
+    OpenDevice {
+        config: DeviceConfig,
+    },
     CloseDevice,
 
     // ---- session ----
-    NewSession { session: NewSession },
-    OpenSession { file: PathBuf },
+    NewSession {
+        session: NewSession,
+    },
+    OpenSession {
+        file: PathBuf,
+    },
     SaveSession,
     CloseSession,
     /// A user edit. The engine validates it, journals it and broadcasts it back as
     /// [`EngineEvent::Session`]; rejected edits produce an [`Alert`].
-    Edit { event: SessionEvent },
+    Edit {
+        event: SessionEvent,
+    },
 
     // ---- transport ----
     /// Start recording all armed tracks (including the pre-record buffer).
@@ -164,23 +172,33 @@ pub enum EngineCommand {
     /// Stop recording or playback.
     Stop,
     /// Move the playhead. Ignored while recording.
-    Locate { position: Frames },
+    Locate {
+        position: Frames,
+    },
     /// Loop playback between two positions, or clear the loop.
-    SetLoop { range: Option<(Frames, Frames)> },
+    SetLoop {
+        range: Option<(Frames, Frames)>,
+    },
     /// Drop a marker at the current record/play position (resolved by the engine at
     /// the moment the command is received, so UI latency does not shift it).
-    AddMarker { name: Option<String> },
+    AddMarker {
+        name: Option<String>,
+    },
 
     // ---- settings ----
     /// Seconds of audio kept in memory before Record is pressed.
-    SetPreRecordSecs { secs: u32 },
+    SetPreRecordSecs {
+        secs: u32,
+    },
     /// Clear clip latches on all meters.
     ClearClips,
     /// Run the pre-flight checks; answered with [`EngineEvent::Preflight`].
     RunPreflight,
 
     // ---- export ----
-    Export { request: ExportRequest },
+    Export {
+        request: ExportRequest,
+    },
 
     /// Stop everything, finalize files, save the session and exit the engine threads.
     Shutdown,
@@ -252,20 +270,41 @@ pub struct PreflightCheck {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "evt", rename_all = "snake_case")]
 pub enum EngineEvent {
-    Devices { devices: Vec<DeviceInfo> },
-    DeviceOpened { config: DeviceConfig, buffer_frames: u32 },
+    Devices {
+        devices: Vec<DeviceInfo>,
+    },
+    DeviceOpened {
+        config: DeviceConfig,
+        buffer_frames: u32,
+    },
     DeviceClosed,
 
     /// A session was created or opened. Front ends replace their mirror with it.
-    SessionOpened { session: Box<Session>, dir: PathBuf, report: OpenReport },
+    SessionOpened {
+        session: Box<Session>,
+        dir: PathBuf,
+        report: OpenReport,
+    },
     SessionClosed,
     /// A session event was committed. Front ends apply it to their mirror.
-    Session { seq: u64, event: SessionEvent },
+    Session {
+        seq: u64,
+        event: SessionEvent,
+    },
 
-    Transport { state: TransportState },
-    Alert { alert: Alert },
-    Preflight { checks: Vec<PreflightCheck> },
-    ConsoleChanged { state: ConsoleState, description: String },
+    Transport {
+        state: TransportState,
+    },
+    Alert {
+        alert: Alert,
+    },
+    Preflight {
+        checks: Vec<PreflightCheck>,
+    },
+    ConsoleChanged {
+        state: ConsoleState,
+        description: String,
+    },
     /// The engine has shut down; no further events follow.
     Stopped,
 }
@@ -344,9 +383,15 @@ mod tests {
     #[test]
     fn commands_serialize_as_tagged_json() {
         let cmd = EngineCommand::Locate { position: 48_000 };
-        assert_eq!(serde_json::to_string(&cmd).unwrap(), r#"{"cmd":"locate","position":48000}"#);
+        assert_eq!(
+            serde_json::to_string(&cmd).unwrap(),
+            r#"{"cmd":"locate","position":48000}"#
+        );
         let cmd = EngineCommand::Edit {
-            event: SessionEvent::TrackArmChanged { id: TrackId(1), armed: false },
+            event: SessionEvent::TrackArmChanged {
+                id: TrackId(1),
+                armed: false,
+            },
         };
         let json = serde_json::to_string(&cmd).unwrap();
         assert_eq!(serde_json::from_str::<EngineCommand>(&json).unwrap(), cmd);

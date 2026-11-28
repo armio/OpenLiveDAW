@@ -3440,12 +3440,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "oldaw-aaf"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror 2.0.17",
+]
+
+[[package]]
 name = "oldaw-app"
 version = "0.1.0"
 dependencies = [
- "async-channel 2.5.0",
+ "chrono",
  "gpui",
- "unicode-segmentation",
+ "log",
+ "oldaw-core",
+ "uuid",
+]
+
+[[package]]
+name = "oldaw-bwf"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "oldaw-console"
+version = "0.1.0"
+dependencies = [
+ "oldaw-core",
+ "tempfile",
+ "thiserror 2.0.17",
 ]
 
 [[package]]

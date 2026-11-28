@@ -53,11 +53,17 @@ pub enum CoreError {
 impl CoreError {
     /// Wrap an I/O error with the path it occurred on.
     pub fn io(path: impl AsRef<std::path::Path>, source: std::io::Error) -> Self {
-        CoreError::Io { path: path.as_ref().display().to_string(), source }
+        CoreError::Io {
+            path: path.as_ref().display().to_string(),
+            source,
+        }
     }
 
     /// Wrap a JSON error with the path it occurred on.
     pub fn json(path: impl AsRef<std::path::Path>, source: serde_json::Error) -> Self {
-        CoreError::Json { path: path.as_ref().display().to_string(), source }
+        CoreError::Json {
+            path: path.as_ref().display().to_string(),
+            source,
+        }
     }
 }

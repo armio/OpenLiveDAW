@@ -60,7 +60,12 @@ pub fn sanitize_file_name(name: &str) -> String {
 ///
 /// `track_number` is the one-based display position of the track.
 pub fn take_file_name(track_number: usize, track_name: &str, take_number: u32) -> String {
-    format!("{:03}_{}_T{:03}.wav", track_number, sanitize_file_name(track_name), take_number)
+    format!(
+        "{:03}_{}_T{:03}.wav",
+        track_number,
+        sanitize_file_name(track_name),
+        take_number
+    )
 }
 
 /// Default session name for a new session created at the given local date and time,

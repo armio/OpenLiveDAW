@@ -22,39 +22,94 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SessionEvent {
     // ---- session ----
-    SessionRenamed { name: String },
-    NotesChanged { notes: String },
-    FrameRateChanged { frame_rate: FrameRate },
-    TimelineModeChanged { timeline_mode: TimelineMode },
-    ConsoleConfigChanged { console: Option<ConsoleConfig> },
+    SessionRenamed {
+        name: String,
+    },
+    NotesChanged {
+        notes: String,
+    },
+    FrameRateChanged {
+        frame_rate: FrameRate,
+    },
+    TimelineModeChanged {
+        timeline_mode: TimelineMode,
+    },
+    ConsoleConfigChanged {
+        console: Option<ConsoleConfig>,
+    },
 
     // ---- tracks ----
     /// Append tracks (ids must be fresh).
-    TracksAdded { tracks: Vec<Track> },
-    TrackRemoved { id: TrackId },
+    TracksAdded {
+        tracks: Vec<Track>,
+    },
+    TrackRemoved {
+        id: TrackId,
+    },
     /// New display order; must be a permutation of the existing track ids.
-    TracksReordered { order: Vec<TrackId> },
+    TracksReordered {
+        order: Vec<TrackId>,
+    },
     /// `locked` records whether the name came from the user (true) or console sync.
-    TrackRenamed { id: TrackId, name: String, locked: bool },
-    TrackColorChanged { id: TrackId, color: Rgb, locked: bool },
-    TrackArmChanged { id: TrackId, armed: bool },
+    TrackRenamed {
+        id: TrackId,
+        name: String,
+        locked: bool,
+    },
+    TrackColorChanged {
+        id: TrackId,
+        color: Rgb,
+        locked: bool,
+    },
+    TrackArmChanged {
+        id: TrackId,
+        armed: bool,
+    },
     /// Arm or disarm every track at once.
-    AllTracksArmChanged { armed: bool },
-    TrackInputChanged { id: TrackId, input: Option<u16> },
-    TrackOutputChanged { id: TrackId, output: Option<u16> },
-    TrackMuteChanged { id: TrackId, muted: bool },
-    TrackSoloChanged { id: TrackId, soloed: bool },
+    AllTracksArmChanged {
+        armed: bool,
+    },
+    TrackInputChanged {
+        id: TrackId,
+        input: Option<u16>,
+    },
+    TrackOutputChanged {
+        id: TrackId,
+        output: Option<u16>,
+    },
+    TrackMuteChanged {
+        id: TrackId,
+        muted: bool,
+    },
+    TrackSoloChanged {
+        id: TrackId,
+        soloed: bool,
+    },
     /// Clear every solo.
     SolosCleared,
-    TrackSourceChanged { id: TrackId, source: Option<ConsoleSource> },
-    TrackNoteChanged { id: TrackId, note: String },
+    TrackSourceChanged {
+        id: TrackId,
+        source: Option<ConsoleSource>,
+    },
+    TrackNoteChanged {
+        id: TrackId,
+        note: String,
+    },
 
     // ---- takes ----
     /// A record pass began. The take carries its files and status `Recording`.
-    TakeStarted { take: Take },
+    TakeStarted {
+        take: Take,
+    },
     /// Audio up to `frames` is durable on disk (header checkpoint done).
-    TakeProgress { id: TakeId, frames: Frames },
-    TakeDropout { id: TakeId, dropout: Dropout },
+    TakeProgress {
+        id: TakeId,
+        frames: Frames,
+    },
+    TakeDropout {
+        id: TakeId,
+        dropout: Dropout,
+    },
     /// The record pass ended. `file_frames` lists the final length of each file when
     /// it differs from `frames` (for example after a write error on one disk).
     TakeFinished {
@@ -64,21 +119,48 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         file_frames: Vec<(TrackId, Frames)>,
     },
-    TakeRenamed { id: TakeId, name: String },
+    TakeRenamed {
+        id: TakeId,
+        name: String,
+    },
     /// Remove a take from the session. Audio files are not deleted by this event.
-    TakeRemoved { id: TakeId },
+    TakeRemoved {
+        id: TakeId,
+    },
 
     // ---- markers ----
-    MarkerAdded { marker: Marker },
-    MarkerMoved { id: MarkerId, position: Frames },
-    MarkerRenamed { id: MarkerId, name: String },
-    MarkerNoteChanged { id: MarkerId, note: String },
-    MarkerRemoved { id: MarkerId },
+    MarkerAdded {
+        marker: Marker,
+    },
+    MarkerMoved {
+        id: MarkerId,
+        position: Frames,
+    },
+    MarkerRenamed {
+        id: MarkerId,
+        name: String,
+    },
+    MarkerNoteChanged {
+        id: MarkerId,
+        note: String,
+    },
+    MarkerRemoved {
+        id: MarkerId,
+    },
 
     // ---- regions ----
-    RegionAdded { region: Region },
-    RegionChanged { id: RegionId, start: Frames, end: Frames, name: String },
-    RegionRemoved { id: RegionId },
+    RegionAdded {
+        region: Region,
+    },
+    RegionChanged {
+        id: RegionId,
+        start: Frames,
+        end: Frames,
+        name: String,
+    },
+    RegionRemoved {
+        id: RegionId,
+    },
 }
 
 impl SessionEvent {
@@ -99,12 +181,26 @@ impl Session {
     /// Check that `event` can be applied, without changing anything.
     pub fn validate(&self, event: &SessionEvent) -> Result<()> {
         use SessionEvent as E;
-        let track = |id: &TrackId| self.track(*id).map(|_| ()).ok_or(CoreError::UnknownTrack(*id));
-        let take = |id: &TakeId| self.take(*id).map(|_| ()).ok_or(CoreError::UnknownTake(*id));
-        let marker =
-            |id: &MarkerId| self.marker(*id).map(|_| ()).ok_or(CoreError::UnknownMarker(*id));
-        let region =
-            |id: &RegionId| self.region(*id).map(|_| ()).ok_or(CoreError::UnknownRegion(*id));
+        let track = |id: &TrackId| {
+            self.track(*id)
+                .map(|_| ())
+                .ok_or(CoreError::UnknownTrack(*id))
+        };
+        let take = |id: &TakeId| {
+            self.take(*id)
+                .map(|_| ())
+                .ok_or(CoreError::UnknownTake(*id))
+        };
+        let marker = |id: &MarkerId| {
+            self.marker(*id)
+                .map(|_| ())
+                .ok_or(CoreError::UnknownMarker(*id))
+        };
+        let region = |id: &RegionId| {
+            self.region(*id)
+                .map(|_| ())
+                .ok_or(CoreError::UnknownRegion(*id))
+        };
 
         match event {
             E::SessionRenamed { name } => {
@@ -130,7 +226,10 @@ impl Session {
             }
             E::TrackRemoved { id } => {
                 track(id)?;
-                if self.recording_take().is_some_and(|t| t.file_for(*id).is_some()) {
+                if self
+                    .recording_take()
+                    .is_some_and(|t| t.file_for(*id).is_some())
+                {
                     return Err(CoreError::InvalidEvent(format!(
                         "track {id} is being recorded and cannot be removed"
                     )));
@@ -180,7 +279,10 @@ impl Session {
             | E::TakeRenamed { id, .. } => take(id),
             E::TakeRemoved { id } => {
                 take(id)?;
-                if self.take(*id).is_some_and(|t| t.status == TakeStatus::Recording) {
+                if self
+                    .take(*id)
+                    .is_some_and(|t| t.status == TakeStatus::Recording)
+                {
                     return Err(CoreError::InvalidEvent(format!(
                         "take {id} is recording and cannot be removed"
                     )));
@@ -256,7 +358,9 @@ impl Session {
                 t.color = *color;
                 t.color_locked = *locked;
             }
-            E::TrackArmChanged { id, armed } => self.track_mut(*id).expect("validated").armed = *armed,
+            E::TrackArmChanged { id, armed } => {
+                self.track_mut(*id).expect("validated").armed = *armed
+            }
             E::AllTracksArmChanged { armed } => {
                 for t in &mut self.tracks {
                     t.armed = *armed;
@@ -298,10 +402,17 @@ impl Session {
                     f.frames = f.frames.max(*frames);
                 }
             }
-            E::TakeDropout { id, dropout } => {
-                self.take_mut(*id).expect("validated").dropouts.push(*dropout)
-            }
-            E::TakeFinished { id, frames, status, file_frames } => {
+            E::TakeDropout { id, dropout } => self
+                .take_mut(*id)
+                .expect("validated")
+                .dropouts
+                .push(*dropout),
+            E::TakeFinished {
+                id,
+                frames,
+                status,
+                file_frames,
+            } => {
                 let t = self.take_mut(*id).expect("validated");
                 t.frames = *frames;
                 t.status = *status;
@@ -313,7 +424,9 @@ impl Session {
                         .unwrap_or(*frames);
                 }
             }
-            E::TakeRenamed { id, name } => self.take_mut(*id).expect("validated").name = name.clone(),
+            E::TakeRenamed { id, name } => {
+                self.take_mut(*id).expect("validated").name = name.clone()
+            }
             E::TakeRemoved { id } => self.takes.retain(|t| t.id != *id),
 
             E::MarkerAdded { marker } => {
@@ -322,17 +435,26 @@ impl Session {
                 self.sort_markers();
             }
             E::MarkerMoved { id, position } => {
-                self.markers.iter_mut().find(|m| m.id == *id).expect("validated").position =
-                    *position;
+                self.markers
+                    .iter_mut()
+                    .find(|m| m.id == *id)
+                    .expect("validated")
+                    .position = *position;
                 self.sort_markers();
             }
             E::MarkerRenamed { id, name } => {
-                self.markers.iter_mut().find(|m| m.id == *id).expect("validated").name =
-                    name.clone()
+                self.markers
+                    .iter_mut()
+                    .find(|m| m.id == *id)
+                    .expect("validated")
+                    .name = name.clone()
             }
             E::MarkerNoteChanged { id, note } => {
-                self.markers.iter_mut().find(|m| m.id == *id).expect("validated").note =
-                    note.clone()
+                self.markers
+                    .iter_mut()
+                    .find(|m| m.id == *id)
+                    .expect("validated")
+                    .note = note.clone()
             }
             E::MarkerRemoved { id } => self.markers.retain(|m| m.id != *id),
 
@@ -341,8 +463,17 @@ impl Session {
                 self.regions.push(region.clone());
                 self.sort_regions();
             }
-            E::RegionChanged { id, start, end, name } => {
-                let r = self.regions.iter_mut().find(|r| r.id == *id).expect("validated");
+            E::RegionChanged {
+                id,
+                start,
+                end,
+                name,
+            } => {
+                let r = self
+                    .regions
+                    .iter_mut()
+                    .find(|r| r.id == *id)
+                    .expect("validated");
                 r.start = *start;
                 r.end = *end;
                 r.name = name.clone();
@@ -433,7 +564,11 @@ mod tests {
             status: TakeStatus::Recording,
             files: s
                 .armed_tracks()
-                .map(|t| TakeFile { track: t.id, path: format!("Audio/{}.wav", t.id), frames: 0 })
+                .map(|t| TakeFile {
+                    track: t.id,
+                    path: format!("Audio/{}.wav", t.id),
+                    frames: 0,
+                })
                 .collect(),
             dropouts: vec![],
             family_uid: Uuid::new_v4(),
@@ -463,12 +598,20 @@ mod tests {
     #[test]
     fn rename_and_lock() {
         let mut s = session_with_tracks(2);
-        s.apply(&SessionEvent::TrackRenamed { id: TrackId(1), name: "Kick".into(), locked: true })
-            .unwrap();
+        s.apply(&SessionEvent::TrackRenamed {
+            id: TrackId(1),
+            name: "Kick".into(),
+            locked: true,
+        })
+        .unwrap();
         assert_eq!(s.tracks[0].name, "Kick");
         assert!(s.tracks[0].name_locked);
         assert!(matches!(
-            s.apply(&SessionEvent::TrackRenamed { id: TrackId(99), name: "x".into(), locked: false }),
+            s.apply(&SessionEvent::TrackRenamed {
+                id: TrackId(99),
+                name: "x".into(),
+                locked: false
+            }),
             Err(CoreError::UnknownTrack(TrackId(99)))
         ));
     }
@@ -476,17 +619,28 @@ mod tests {
     #[test]
     fn reorder_requires_permutation() {
         let mut s = session_with_tracks(3);
-        let bad = SessionEvent::TracksReordered { order: vec![TrackId(1), TrackId(2)] };
+        let bad = SessionEvent::TracksReordered {
+            order: vec![TrackId(1), TrackId(2)],
+        };
         assert!(s.apply(&bad).is_err());
-        let good = SessionEvent::TracksReordered { order: vec![TrackId(3), TrackId(1), TrackId(2)] };
+        let good = SessionEvent::TracksReordered {
+            order: vec![TrackId(3), TrackId(1), TrackId(2)],
+        };
         s.apply(&good).unwrap();
-        assert_eq!(s.tracks.iter().map(|t| t.id.0).collect::<Vec<_>>(), vec![3, 1, 2]);
+        assert_eq!(
+            s.tracks.iter().map(|t| t.id.0).collect::<Vec<_>>(),
+            vec![3, 1, 2]
+        );
     }
 
     #[test]
     fn take_lifecycle() {
         let mut s = session_with_tracks(2);
-        s.apply(&SessionEvent::TrackArmChanged { id: TrackId(2), armed: false }).unwrap();
+        s.apply(&SessionEvent::TrackArmChanged {
+            id: TrackId(2),
+            armed: false,
+        })
+        .unwrap();
         let id = start_take(&mut s);
         assert_eq!(s.recording_take().unwrap().files.len(), 1);
 
@@ -496,16 +650,25 @@ mod tests {
         assert!(s.apply(&SessionEvent::TakeStarted { take: dup }).is_err());
 
         // A track that is being recorded cannot be removed; an unarmed one can.
-        assert!(s.apply(&SessionEvent::TrackRemoved { id: TrackId(1) }).is_err());
+        assert!(
+            s.apply(&SessionEvent::TrackRemoved { id: TrackId(1) })
+                .is_err()
+        );
 
-        s.apply(&SessionEvent::TakeProgress { id, frames: 48_000 }).unwrap();
-        s.apply(&SessionEvent::TakeProgress { id, frames: 24_000 }).unwrap(); // stale
+        s.apply(&SessionEvent::TakeProgress { id, frames: 48_000 })
+            .unwrap();
+        s.apply(&SessionEvent::TakeProgress { id, frames: 24_000 })
+            .unwrap(); // stale
         assert_eq!(s.take(id).unwrap().frames, 48_000);
         assert_eq!(s.take(id).unwrap().files[0].frames, 48_000);
 
         s.apply(&SessionEvent::TakeDropout {
             id,
-            dropout: Dropout { at: 1000, frames: 256, kind: DropoutKind::BufferOverflow },
+            dropout: Dropout {
+                at: 1000,
+                frames: 256,
+                kind: DropoutKind::BufferOverflow,
+            },
         })
         .unwrap();
         assert!(s.apply(&SessionEvent::TakeRemoved { id }).is_err());
@@ -518,7 +681,10 @@ mod tests {
         })
         .unwrap();
         let t = s.take(id).unwrap();
-        assert_eq!((t.frames, t.status, t.files[0].frames), (96_000, TakeStatus::Complete, 96_000));
+        assert_eq!(
+            (t.frames, t.status, t.files[0].frames),
+            (96_000, TakeStatus::Complete, 96_000)
+        );
         assert!(s.recording_take().is_none());
         assert_eq!(s.clips_for_track(TrackId(1)).len(), 1);
         assert!(s.clips_for_track(TrackId(2)).is_empty());
@@ -550,18 +716,27 @@ mod tests {
             let ev = s.marker_added_event(pos, None, MarkerKind::User);
             s.apply(&ev).unwrap();
         }
-        assert_eq!(s.markers.iter().map(|m| m.position).collect::<Vec<_>>(), vec![100, 200, 300]);
+        assert_eq!(
+            s.markers.iter().map(|m| m.position).collect::<Vec<_>>(),
+            vec![100, 200, 300]
+        );
         assert_eq!(s.markers[0].name, "Marker 2");
         assert_eq!(s.prev_marker(200).unwrap().position, 100);
         assert_eq!(s.next_marker(200).unwrap().position, 300);
         assert!(s.next_marker(300).is_none());
         let first = s.markers[0].id;
-        s.apply(&SessionEvent::MarkerMoved { id: first, position: 999 }).unwrap();
+        s.apply(&SessionEvent::MarkerMoved {
+            id: first,
+            position: 999,
+        })
+        .unwrap();
         assert_eq!(s.markers.last().unwrap().id, first);
         let scene = s.marker_added_event(
             50,
             Some("Scene 12 - Encore".into()),
-            MarkerKind::Scene { number: "12".into() },
+            MarkerKind::Scene {
+                number: "12".into(),
+            },
         );
         s.apply(&scene).unwrap();
         // Scene markers do not consume "Marker N" numbers.
@@ -574,20 +749,45 @@ mod tests {
     fn regions_validate_ranges() {
         let mut s = session_with_tracks(1);
         let id = s.next_region_id();
-        let empty = Region { id, start: 10, end: 10, name: "x".into(), kind: RegionKind::Song };
-        assert!(s.apply(&SessionEvent::RegionAdded { region: empty }).is_err());
-        let song = Region { id, start: 10, end: 500, name: "Opener".into(), kind: RegionKind::Song };
-        s.apply(&SessionEvent::RegionAdded { region: song }).unwrap();
+        let empty = Region {
+            id,
+            start: 10,
+            end: 10,
+            name: "x".into(),
+            kind: RegionKind::Song,
+        };
+        assert!(
+            s.apply(&SessionEvent::RegionAdded { region: empty })
+                .is_err()
+        );
+        let song = Region {
+            id,
+            start: 10,
+            end: 500,
+            name: "Opener".into(),
+            kind: RegionKind::Song,
+        };
+        s.apply(&SessionEvent::RegionAdded { region: song })
+            .unwrap();
         assert_eq!(s.song_at(10).unwrap().name, "Opener");
         assert!(s.song_at(500).is_none());
         assert!(
-            s.apply(&SessionEvent::RegionChanged { id, start: 5, end: 5, name: "x".into() }).is_err()
+            s.apply(&SessionEvent::RegionChanged {
+                id,
+                start: 5,
+                end: 5,
+                name: "x".into()
+            })
+            .is_err()
         );
     }
 
     #[test]
     fn events_serialize_with_a_type_tag() {
-        let ev = SessionEvent::TrackArmChanged { id: TrackId(3), armed: true };
+        let ev = SessionEvent::TrackArmChanged {
+            id: TrackId(3),
+            armed: true,
+        };
         let json = serde_json::to_string(&ev).unwrap();
         assert_eq!(json, r#"{"type":"track_arm_changed","id":3,"armed":true}"#);
         let back: SessionEvent = serde_json::from_str(&json).unwrap();
@@ -612,10 +812,21 @@ mod tests {
         let ev = a.tracks_added_event(8, 0, "Ch");
         emit(&mut a, ev);
         emit(&mut a, SessionEvent::AllTracksArmChanged { armed: false });
-        emit(&mut a, SessionEvent::TrackArmChanged { id: TrackId(2), armed: true });
+        emit(
+            &mut a,
+            SessionEvent::TrackArmChanged {
+                id: TrackId(2),
+                armed: true,
+            },
+        );
         let ev = a.marker_added_event(1234, None, MarkerKind::User);
         emit(&mut a, ev);
-        emit(&mut a, SessionEvent::SessionRenamed { name: "  Festival  ".into() });
+        emit(
+            &mut a,
+            SessionEvent::SessionRenamed {
+                name: "  Festival  ".into(),
+            },
+        );
         for line in &log {
             b.apply(&serde_json::from_str(line).unwrap()).unwrap();
         }
