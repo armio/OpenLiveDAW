@@ -42,6 +42,7 @@ impl PreRecord {
         }
     }
 
+    #[cfg(test)]
     pub fn capacity_frames(&self) -> usize {
         self.cap
     }

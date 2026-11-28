@@ -120,6 +120,7 @@ def describe(path):
             "company": ident["CompanyName"].value,
             "product": ident["ProductName"].value,
             "version": ident["ProductVersionString"].value,
+            "product_version": dict(ident["ProductVersion"].value) if "ProductVersion" in ident else None,
             "product_id": str(ident["ProductID"].value),
             "platform": ident["Platform"].value,
             "date": ident["Date"].value.isoformat(),
@@ -366,17 +367,17 @@ def reference(spec_path, out_path):
             ev = f.create.EventMobSlot()
             ev.slot_id = len(spec["tracks"]) + 2
             ev.name = "Markers"
-            ev["EditRate"].value = sr
+            ev["EditRate"].value = spec["marker_rate"]
             ev["PhysicalTrackNumber"].value = 1
             mseq = f.create.Sequence("DescriptiveMetadata")
             for m in sorted(spec["markers"], key=lambda m: m["position"]):
                 dm = f.create.DescriptiveMarker()
-                dm["Position"].value = m["position"]
+                dm["Position"].value = m["frame"]
                 dm["Comment"].value = m["text"]
                 dm["CommentMarkerUser"].value = m["name"]
                 dm["CommentMarkerColor"].value = {"red": 41471, "green": 12134, "blue": 6564}
                 mseq.components.append(dm)
-            mseq.length = total
+            mseq.length = spec["timecode_length"]
             ev.segment = mseq
             comp.slots.append(ev)
     return {"written": out_path}

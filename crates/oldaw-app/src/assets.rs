@@ -11,7 +11,8 @@ use gpui::{AssetSource, Result, SharedString};
 /// The embedded asset source.
 pub struct Assets;
 
-/// Every icon of the application.
+/// Every icon of the application (a few are for views that are not built yet).
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Alert,
@@ -45,6 +46,7 @@ pub enum Icon {
 
 impl Icon {
     /// All icons, for tests and galleries.
+    #[cfg(test)]
     pub const ALL: [Icon; 27] = [
         Icon::Alert,
         Icon::Buffer,

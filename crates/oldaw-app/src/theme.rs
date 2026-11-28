@@ -2,6 +2,10 @@
 //!
 //! All sizes are logical pixels. The palette is a dark theme for a front-of-house position:
 //! sky-blue accent (purple is a console channel colour, and RECORD red must stay unique).
+//!
+//! The token set is complete by design; tokens not referenced by the views built so far are
+//! kept (hence the `dead_code` allowance) so that later views do not invent their own values.
+#![allow(dead_code)]
 
 use gpui::Rgba;
 use oldaw_core::Rgb;

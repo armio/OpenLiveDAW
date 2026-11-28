@@ -98,6 +98,22 @@ fn marker_text(name: &str, comment: &str) -> String {
     }
 }
 
+/// `ProductVersion` record parsed from a free-text version: `u16` major,
+/// minor, tertiary, patch level and a `u8` release type (1 = released).
+/// Every SDK-written file carries one, so it is written although optional.
+fn product_version(text: &str) -> [u8; 9] {
+    let mut numbers = text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<u16>().unwrap_or(u16::MAX));
+    let mut out = [0u8; 9];
+    for field in out.chunks_exact_mut(2).take(4) {
+        field.copy_from_slice(&numbers.next().unwrap_or(0).to_le_bytes());
+    }
+    out[8] = 1;
+    out
+}
+
 /// Canonical UUID bytes (big-endian groups) to the on-disk AUID layout.
 fn uuid_to_auid(u: &[u8; 16]) -> Auid {
     [
@@ -370,7 +386,15 @@ pub(crate) fn build_tree(comp: &AafComposition) -> Result<Storage, AafError> {
         seq.strong_vec(PID_SEQUENCE_COMPONENTS, "Components", components);
         slots.push(ctx.timeline_slot(ti as u32 + 2, &track.name, ti as u32 + 1, audio_rate, seq));
     }
+    // Markers live on an event slot counted in timecode frames, exactly like
+    // the marker tracks Media Composer and Resolve export: importers written
+    // against those files may not honour a different edit rate. Positions
+    // are rounded to the nearest frame.
     if !comp.markers.is_empty() {
+        let nearest_frame = |samples: u64| -> u64 {
+            let den = u128::from(comp.sample_rate) * tc_rate.1 as u128;
+            ((u128::from(samples) * tc_rate.0 as u128 + den / 2) / den) as u64
+        };
         let mut sorted: Vec<&crate::model::AafMarker> = comp.markers.iter().collect();
         sorted.sort_by_key(|m| m.position); // stable: equal positions keep input order
         let markers: Vec<Obj> = sorted
@@ -385,20 +409,20 @@ pub(crate) fn build_tree(comp: &AafComposition) -> Result<Storage, AafError> {
                     PID_DEF_IDENTIFICATION,
                     &DATADEF_DESCRIPTIVE_METADATA,
                 )
-                .i64(PID_EVENT_POSITION, m.position as i64)
+                .i64(PID_EVENT_POSITION, nearest_frame(m.position) as i64)
                 .string(PID_EVENT_COMMENT, &marker_text(&m.name, &m.comment))
                 .string(ctx.pid_marker_user, &m.name)
                 .data(ctx.pid_marker_color, &MARKER_COLOR);
                 o
             })
             .collect();
-        let mut seq = ctx.component(CLASS_SEQUENCE, &DATADEF_DESCRIPTIVE_METADATA, total);
+        let mut seq = ctx.component(CLASS_SEQUENCE, &DATADEF_DESCRIPTIVE_METADATA, frames(total));
         seq.strong_vec(PID_SEQUENCE_COMPONENTS, "Components", markers);
         let mut slot = Obj::new(CLASS_EVENT_MOB_SLOT);
         slot.u32(PID_MOBSLOT_SLOTID, comp.tracks.len() as u32 + 2)
             .string(PID_MOBSLOT_SLOTNAME, "Markers")
             .u32(PID_MOBSLOT_PHYSICALTRACKNUMBER, 1)
-            .rational(PID_EVENTMOBSLOT_EDITRATE, audio_rate.0, audio_rate.1)
+            .rational(PID_EVENTMOBSLOT_EDITRATE, tc_rate.0, tc_rate.1)
             .strong_ref(PID_MOBSLOT_SEGMENT, "Segment", seq);
         slots.push(slot);
     }
@@ -440,6 +464,7 @@ pub(crate) fn build_tree(comp: &AafComposition) -> Result<Storage, AafError> {
     ident
         .string(PID_IDENT_COMPANYNAME, &app.company)
         .string(PID_IDENT_PRODUCTNAME, &app.product)
+        .data(PID_IDENT_PRODUCTVERSION, &product_version(&app.version))
         .string(PID_IDENT_PRODUCTVERSIONSTRING, &app.version)
         .data(PID_IDENT_PRODUCTID, &uuid_to_auid(&app.product_id))
         .data(PID_IDENT_DATE, &ctx.timestamp)
@@ -548,6 +573,21 @@ mod tests {
         assert_eq!(marker_text("", "note"), "note");
         assert_eq!(marker_text("Song 1", "note"), "Song 1 - note");
         assert_eq!(marker_text("", ""), "");
+    }
+
+    #[test]
+    fn product_version_is_parsed_from_text() {
+        assert_eq!(product_version("1.2.3"), [1, 0, 2, 0, 3, 0, 0, 0, 1]);
+        assert_eq!(product_version("0.1.0-test"), [0, 0, 1, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(
+            product_version("v23.12.0.136 beta"),
+            [23, 0, 12, 0, 0, 0, 136, 0, 1]
+        );
+        assert_eq!(product_version("nightly"), [0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(
+            product_version("99999.1"),
+            [0xff, 0xff, 1, 0, 0, 0, 0, 0, 1]
+        );
     }
 
     #[test]

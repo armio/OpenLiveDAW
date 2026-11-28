@@ -97,9 +97,10 @@ pub fn live_session(tracks: usize, takes: usize, sample_rate: u32) -> AafComposi
             name: format!("Ch {:02}", t + 1),
             clips: vec![],
         };
+        let mut start = 0u64;
         for k in 0..takes {
-            let length = sr * (30 + k as u64 * 7) + t as u64;
-            let start = k as u64 * sr * 400 + 1000 * k as u64;
+            // every take a little longer, every track a sample longer than the one before
+            let length = sr * (30 + (k as u64 % 13) * 7) + t as u64;
             let idx = comp.sources.len();
             let name = format!("Ch{:02}_T{:02}", t + 1, k + 1);
             let mut src = source(
@@ -113,6 +114,7 @@ pub fn live_session(tracks: usize, takes: usize, sample_rate: u32) -> AafComposi
             src.time_reference = Some(sr * 3600 * 20 + start);
             comp.sources.push(src);
             track.clips.push(clip("", start, length, 0, idx));
+            start += sr * 200 + 1000; // gap until the next take
         }
         comp.tracks.push(track);
     }
@@ -227,6 +229,13 @@ pub fn timecode_length(comp: &AafComposition) -> u64 {
     (total_length(comp) * n).div_ceil(u64::from(comp.sample_rate) * d)
 }
 
+/// Marker positions are stored in timecode frames, rounded to the nearest frame.
+pub fn marker_frame(comp: &AafComposition, position: u64) -> u64 {
+    let (n, d) = timecode_rate(comp);
+    let den = u64::from(comp.sample_rate) * d;
+    (position * n + den / 2) / den
+}
+
 /// Compare what pyaaf2 read with what was asked for. Every field of the
 /// input model is checked.
 pub fn assert_matches(comp: &AafComposition, j: &Value) {
@@ -279,6 +288,12 @@ pub fn assert_matches(comp: &AafComposition, j: &Value) {
         j["identification"]["platform"],
         comp.application.platform.as_str()
     );
+    if comp.application.version == "0.1.0-test" {
+        assert_eq!(
+            j["identification"]["product_version"],
+            serde_json::json!({"major": 0, "minor": 1, "tertiary": 0, "patchLevel": 0, "type": "VersionReleased"})
+        );
+    }
     assert_eq!(
         j["identification"]["product_id"],
         "5f0c1f6e-0d1a-4c57-9b1e-4f4c44415721"
@@ -413,10 +428,10 @@ pub fn assert_matches(comp: &AafComposition, j: &Value) {
     assert_eq!(markers.len(), expected.len(), "marker count");
     for (jm, m) in markers.iter().zip(expected) {
         assert_eq!(jm["class"], "DescriptiveMarker");
-        assert_eq!(u(&jm["position"]), m.position);
+        assert_eq!(u(&jm["position"]), marker_frame(comp, m.position));
         assert_eq!(jm["name"], m.name.as_str());
         assert_eq!(jm["comment"], expected_marker_text(m).as_str());
-        assert_eq!(rate(&jm["edit_rate"]), (sr, 1));
+        assert_eq!(rate(&jm["edit_rate"]), timecode_rate(comp));
         assert!(jm["length"].is_null(), "point markers carry no Length");
         assert_eq!(jm["color"], serde_json::json!([41471, 12134, 6564]));
         assert_eq!(jm["datadef"], "DataDef_DescriptiveMetadata");

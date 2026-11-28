@@ -6,6 +6,10 @@
 //! * selected / on states change colours and borders only, never the size (the border is
 //!   always there, transparent when unused);
 //! * state is never carried by colour alone: every state also changes an icon or a word.
+//!
+//! This is the application's component library: a few builder methods are not called by the
+//! views that exist so far, hence the `dead_code` allowance.
+#![allow(dead_code)]
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce,
@@ -589,6 +593,12 @@ impl RenderOnce for StatusItem {
             Urgency::Warning => (Icon::Alert, color::WARNING, color::WARNING),
             Urgency::Critical => (Icon::Critical, color::RECORD_LIVE, color::RECORD_LIVE),
         };
+        // Shortened here by character count: gpui's `truncate()` only adds an ellipsis when
+        // the first measure pass already has a definite width, which is not the case inside
+        // nested flex rows.
+        let text_w = self.width - size::ICON_SM - space::S2;
+        let max_chars = (text_w / (self.text_px * 0.6)).floor() as usize;
+        let shown = SharedString::from(crate::format::ellipsize(&self.text, max_chars));
         div()
             .flex()
             .flex_none()
@@ -601,11 +611,12 @@ impl RenderOnce for StatusItem {
             .child(icon(shown_icon, size::ICON_SM, icon_color))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
+                    .flex_none()
+                    .w(px(text_w))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .when(self.mono, |d| d.font_family(font::MONO))
-                    .child(self.text),
+                    .child(shown),
             )
     }
 }
@@ -739,11 +750,12 @@ pub struct ToastCard {
     tone: Tone,
     text: SharedString,
     action: Option<(SharedString, ClickHandler)>,
+    on_dismiss: Option<ClickHandler>,
 }
 
 impl ToastCard {
     pub fn new(id: impl Into<ElementId>, tone: Tone, text: impl Into<SharedString>) -> Self {
-        ToastCard { id: id.into(), tone, text: text.into(), action: None }
+        ToastCard { id: id.into(), tone, text: text.into(), action: None, on_dismiss: None }
     }
 
     pub fn action(
@@ -752,6 +764,12 @@ impl ToastCard {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.action = Some((label.into(), Box::new(handler)));
+        self
+    }
+
+    /// Called when the toast itself is tapped (toasts also expire on their own).
+    pub fn on_dismiss(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_dismiss = Some(Box::new(handler));
         self
     }
 }
@@ -764,9 +782,11 @@ impl RenderOnce for ToastCard {
             Tone::Play => Icon::Check,
             Tone::Neutral | Tone::Info => Icon::Info,
         };
-        div()
-            .id(self.id)
-            .occlude()
+        let mut card = div().id(self.id);
+        if let Some(handler) = self.on_dismiss {
+            card = card.cursor_pointer().on_click(handler);
+        }
+        card.occlude()
             .flex()
             .flex_row()
             .items_center()

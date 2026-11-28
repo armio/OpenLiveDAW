@@ -85,6 +85,10 @@ pub struct AafSource {
 }
 
 /// A timeline marker.
+///
+/// Markers are written on a marker track that counts in timecode frames
+/// (the convention of Media Composer and Resolve), so the position is
+/// rounded to the nearest frame in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AafMarker {
     /// Position in samples from the composition start.

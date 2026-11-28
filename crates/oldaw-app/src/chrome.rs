@@ -1,0 +1,371 @@
+//! Persistent chrome: the pieces of the top bar, the navigation rail and the transport bar.
+//!
+//! Each piece is its own entity that observes the model, so the shell can show it through
+//! `AnyView::cached`: a piece re-renders only when the model reports a chrome change (or,
+//! for the clock, when a visible character changes), not on every meter frame.
+
+use std::time::Instant;
+
+use gpui::{Context, Entity, FontWeight, IntoElement, Render, Subscription, Window, div, prelude::*, px};
+use oldaw_core::engine_api::{ConsoleState, DeviceState, TransportState};
+
+use crate::assets::Icon;
+use crate::components::{Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, numeric};
+use crate::format::{self, Urgency};
+use crate::model::{AppModel, ViewId};
+use crate::theme::{color, size, space, text};
+
+/// Whether the window is narrow enough for the compact top bar.
+fn is_compact(window: &Window) -> bool {
+    f32::from(window.viewport_size().width) < size::COMPACT_BELOW_W
+}
+
+fn observe_model<T: 'static>(model: &Entity<AppModel>, cx: &mut Context<T>) -> Subscription {
+    cx.observe(model, |_, _, cx| cx.notify())
+}
+
+/// Run `f` on the model with the current time and mark the chrome dirty.
+fn act<T: 'static>(
+    model: &Entity<AppModel>,
+    cx: &mut Context<T>,
+    f: impl FnOnce(&mut AppModel, Instant),
+) {
+    model.update(cx, |m, cx| {
+        f(m, Instant::now());
+        cx.notify();
+    });
+}
+
+// ---------------------------------------------------------------- top bar, left
+
+/// Session name and transport state chip.
+pub struct TopLeft {
+    model: Entity<AppModel>,
+    _observe: Subscription,
+}
+
+impl TopLeft {
+    pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+        let _observe = observe_model(&model, cx);
+        TopLeft { model, _observe }
+    }
+}
+
+impl Render for TopLeft {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let model = self.model.read(cx);
+        let name = model.session.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "No session".into());
+        let chip = match model.status.transport {
+            TransportState::Stopped => Chip::new(format::transport_label(TransportState::Stopped))
+                .icon(Icon::Stop)
+                .tone(Tone::Neutral),
+            TransportState::Playing => Chip::new(format::transport_label(TransportState::Playing))
+                .icon(Icon::Play)
+                .tone(Tone::Play),
+            TransportState::Recording => Chip::new(format::transport_label(TransportState::Recording))
+                .icon(Icon::Record)
+                .tone(Tone::Record),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S3))
+            .overflow_hidden()
+            .child(chip)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(text::LABEL))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+    }
+}
+
+// ---------------------------------------------------------------- top bar, clock
+
+/// The big time display. Notified by the shell only when its text changes.
+pub struct ClockView {
+    model: Entity<AppModel>,
+}
+
+impl ClockView {
+    pub fn new(model: Entity<AppModel>) -> Self {
+        ClockView { model }
+    }
+}
+
+impl Render for ClockView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let model = self.model.read(cx);
+        let face = model.clock.clone();
+        let recording = model.is_recording();
+        let secondary_px = if is_compact(window) { text::TITLE } else { text::TIME_SECONDARY };
+        div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S4))
+            .child(
+                numeric(face.primary)
+                    .text_size(px(text::TIME_PRIMARY))
+                    .line_height(px(size::TOPBAR_H - space::S2))
+                    .font_weight(FontWeight::BOLD),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_size(px(text::BODY))
+                            .line_height(px(text::BODY + space::S1))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if recording { color::RECORD_LIVE } else { color::TEXT_MUTED })
+                            .whitespace_nowrap()
+                            .child(face.caption),
+                    )
+                    .child(
+                        numeric(face.secondary)
+                            .text_size(px(secondary_px))
+                            .line_height(px(secondary_px + space::S1))
+                            .text_color(color::TEXT),
+                    ),
+            )
+    }
+}
+
+// ---------------------------------------------------------------- top bar, status cluster
+
+/// Disk, buffer, dropouts, device, console and engine load.
+pub struct StatusCluster {
+    model: Entity<AppModel>,
+    _observe: Subscription,
+}
+
+impl StatusCluster {
+    pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+        let _observe = observe_model(&model, cx);
+        StatusCluster { model, _observe }
+    }
+
+    /// Width of one item and of the whole cluster for a window.
+    pub fn widths(window: &Window) -> (f32, f32) {
+        let item = if is_compact(window) { 116.0 } else { 156.0 };
+        (item, 3.0 * item + 2.0 * space::S3)
+    }
+}
+
+impl Render for StatusCluster {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let model = self.model.read(cx);
+        let status = &model.status;
+        let compact = is_compact(window);
+        let (item_w, _) = Self::widths(window);
+        let text_px = if compact { text::CAPTION } else { text::BODY };
+        let item = |icon: Icon, value: String| StatusItem::new(icon, value).width(item_w).text_px(text_px);
+
+        let disk = item(Icon::Disk, format::disk_remaining(status.disk_remaining_secs))
+            .mono(true)
+            .urgency(format::disk_urgency(status.disk_remaining_secs));
+        let buffer = item(Icon::Buffer, format!("Buf {}", format::percent(status.capture_fill)))
+            .mono(true)
+            .urgency(format::buffer_urgency(status.capture_fill));
+        let drops = item(Icon::Check, format::dropouts(status.dropouts))
+            .mono(true)
+            .urgency(if status.dropouts > 0 { Urgency::Critical } else { Urgency::Normal });
+        let device = item(
+            Icon::Device,
+            format::device_label(status.device, model.device_name(), status.sample_rate),
+        )
+        .urgency(match status.device {
+            DeviceState::Running => Urgency::Normal,
+            DeviceState::Closed => Urgency::Warning,
+            DeviceState::Reconnecting => Urgency::Critical,
+        });
+        let console = item(Icon::Console, format::console_label(status.console).to_string()).urgency(
+            match status.console {
+                ConsoleState::Lost => Urgency::Warning,
+                _ => Urgency::Normal,
+            },
+        );
+        let load = item(Icon::Load, format!("Load {}", format::percent(status.callback_load))).mono(true);
+
+        let row = || div().flex().flex_row().items_center().gap(px(space::S3));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(space::S2))
+            .child(row().child(disk).child(buffer).child(drops))
+            .child(row().child(device).child(console).child(load))
+    }
+}
+
+// ---------------------------------------------------------------- navigation rail
+
+/// The five destinations. The active one has the accent bar, tint and text.
+pub struct NavRail {
+    model: Entity<AppModel>,
+    _observe: Subscription,
+}
+
+impl NavRail {
+    pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+        let _observe = observe_model(&model, cx);
+        NavRail { model, _observe }
+    }
+}
+
+fn nav_icon(view: ViewId) -> Icon {
+    match view {
+        ViewId::Meters => Icon::Meters,
+        ViewId::Tracks => Icon::Tracks,
+        ViewId::Timeline => Icon::Timeline,
+        ViewId::Session => Icon::Session,
+        ViewId::Setup => Icon::Setup,
+    }
+}
+
+impl Render for NavRail {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.model.read(cx).view;
+        let items = ViewId::ALL.into_iter().map(|view| {
+            let is_active = view == active;
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                // The accent bar marks the active destination (not colour alone: position).
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(space::S1))
+                        .h(px(size::NAV_ITEM_H - space::S4))
+                        .rounded(px(space::S1))
+                        .bg(if is_active { color::ACCENT } else { color::TRANSPARENT }),
+                )
+                .child(
+                    Button::new(("nav", view as usize))
+                        .label(view.label())
+                        .icon(nav_icon(view))
+                        .size(ButtonSize::Nav)
+                        .variant(ButtonVariant::Ghost)
+                        .selected(is_active)
+                        .icon_color(if is_active { color::ACCENT } else { color::TEXT_MUTED })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            act(&this.model, cx, |m, _| m.set_view(view));
+                        })),
+                )
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(space::S2))
+            .py(px(space::S3))
+            .bg(color::SURFACE)
+            .border_r_1()
+            .border_color(color::BORDER)
+            .children(items)
+    }
+}
+
+// ---------------------------------------------------------------- transport bar
+
+/// Prev / Next marker, STOP / PLAY / RECORD, + MARKER and the record lock.
+pub struct TransportBar {
+    model: Entity<AppModel>,
+    _observe: Subscription,
+}
+
+impl TransportBar {
+    pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+        let _observe = observe_model(&model, cx);
+        TransportBar { model, _observe }
+    }
+}
+
+impl Render for TransportBar {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let model = self.model.read(cx);
+        let recording = model.is_recording();
+        let playing = model.is_playing();
+        let locked = model.record_lock;
+        let has_session = model.session.is_some();
+
+        let group = || div().flex().flex_row().items_center().gap(px(space::S3));
+
+        let prev = Button::new("transport-prev")
+            .label("PREV")
+            .icon(Icon::Prev)
+            .size(ButtonSize::TransportWide)
+            .disabled(recording || !has_session)
+            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.locate_prev_marker(now))));
+        let next = Button::new("transport-next")
+            .label("NEXT")
+            .icon(Icon::Next)
+            .size(ButtonSize::TransportWide)
+            .disabled(recording || !has_session)
+            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.locate_next_marker(now))));
+
+        // While the lock is on, STOP looks disabled and only explains itself when tapped.
+        let stop = Button::new("transport-stop")
+            .label("STOP")
+            .icon(if recording && locked { Icon::Lock } else { Icon::Stop })
+            .size(ButtonSize::Transport)
+            .disabled((recording && locked) || (!recording && !playing))
+            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_stop(now))));
+        let play = Button::new("transport-play")
+            .label("PLAY")
+            .icon(Icon::Play)
+            .size(ButtonSize::Transport)
+            .variant(if playing { ButtonVariant::Play } else { ButtonVariant::Neutral })
+            .icon_color(color::PLAY)
+            .selected(playing)
+            .disabled(recording || !has_session)
+            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_play(now))));
+        // The one primary action: the only solid red control.
+        let record = Button::new("transport-record")
+            .label(if recording { "REC" } else { "RECORD" })
+            .icon(Icon::Record)
+            .size(ButtonSize::Record)
+            .variant(ButtonVariant::PrimaryRecord)
+            .selected(recording)
+            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_record(now))));
+
+        let marker = Button::new("transport-marker")
+            .label("+ MARKER")
+            .icon(Icon::MarkerAdd)
+            .size(ButtonSize::TransportWide)
+            .disabled(!has_session)
+            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.add_marker(now))));
+        let lock = Toggle::new("transport-lock", locked)
+            .labels("LOCKED", "LOCK")
+            .icons(Icon::Lock, Icon::Unlock)
+            .size(ButtonSize::TransportWide)
+            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.toggle_record_lock(now))));
+
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .px(px(space::S4))
+            .gap(px(space::S4))
+            .bg(color::SURFACE)
+            .border_t_1()
+            .border_color(color::BORDER)
+            .child(group().flex_1().justify_start().child(prev).child(next))
+            .child(group().flex_none().child(stop).child(play).child(record))
+            .child(group().flex_1().justify_end().child(marker).child(lock))
+    }
+}

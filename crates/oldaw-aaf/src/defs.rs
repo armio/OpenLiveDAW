@@ -104,6 +104,7 @@ pub(crate) const PID_HEADER_OPERATIONALPATTERN: u16 = 0x3b09;
 // Identification
 pub(crate) const PID_IDENT_COMPANYNAME: u16 = 0x3c01;
 pub(crate) const PID_IDENT_PRODUCTNAME: u16 = 0x3c02;
+pub(crate) const PID_IDENT_PRODUCTVERSION: u16 = 0x3c03;
 pub(crate) const PID_IDENT_PRODUCTVERSIONSTRING: u16 = 0x3c04;
 pub(crate) const PID_IDENT_PRODUCTID: u16 = 0x3c05;
 pub(crate) const PID_IDENT_DATE: u16 = 0x3c06;

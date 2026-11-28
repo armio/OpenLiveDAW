@@ -78,7 +78,6 @@ impl Storage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SectorSize {
     /// Version 3 compound file, 512-byte sectors (what Pro Tools and Premiere write).
-    #[allow(dead_code)]
     S512,
     /// Version 4 compound file, 4096-byte sectors (what Media Composer, Resolve and pyaaf2 write).
     S4096,

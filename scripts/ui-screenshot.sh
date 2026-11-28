@@ -132,9 +132,14 @@ for action in ${ACTIONS[@]+"${ACTIONS[@]}"}; do
   arg=${action#*=}
   case "$kind" in
     click)
+      # Press, hold for a few frames, release: like a finger. An instant down+up
+      # (xdotool click) can leave gpui's pressed style stuck, because the listener that
+      # clears it is only registered by the frame painted after the press.
       xdotool mousemove "${arg%,*}" "${arg#*,}"
       sleep 0.15
-      xdotool click 1
+      xdotool mousedown 1
+      sleep 0.12
+      xdotool mouseup 1
       sleep 0.6 ;;
     key) xdotool key "$arg"; sleep 0.6 ;;
     wait) sleep "$arg" ;;

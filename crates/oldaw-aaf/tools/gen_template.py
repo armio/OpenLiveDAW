@@ -14,7 +14,9 @@ Run (from anywhere; needs `pip install pyaaf2==1.7.1`):
     python3 crates/oldaw-aaf/tools/gen_template.py
 
 The output is deterministic for a given pyaaf2 version; the script refuses to
-run with another version unless --any-version is given.
+run with another version unless --any-version is given.  With --check nothing
+is written: the script exits non-zero if the committed asset differs from
+what it would generate (the test suite runs this when pyaaf2 is installed).
 
 Blob layout (all integers little-endian):
 
@@ -135,6 +137,15 @@ def main():
         blob.write(c)
     blob.write(struct.pack("<I", 2))
     blob.write(out.getvalue())
+
+    if "--check" in sys.argv:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        with open(OUT, "rb") as fh:
+            current = fh.read()
+        if current != blob.getvalue():
+            sys.exit("%s is out of date: regenerate it with this script" % os.path.normpath(OUT))
+        print("%s is up to date (%d bytes)" % (os.path.normpath(OUT), len(current)))
+        return
 
     with open(OUT, "wb") as fh:
         fh.write(blob.getvalue())

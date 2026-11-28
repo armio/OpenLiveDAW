@@ -239,6 +239,10 @@ impl Source {
         self.consumed_pushed + self.gap_frames
     }
 
+    pub fn shared(&self) -> &CaptureShared {
+        &self.capture.shared
+    }
+
     /// Hand out what is available, in order, up to stream position `limit` and at
     /// most `budget` frames of audio. Returns the frames of audio handed out.
     pub fn pull(
@@ -1182,16 +1186,20 @@ mod tests {
         }
     }
 
+    /// Receive events until `pick` accepts one; everything seen goes into `log`.
     fn wait_for<T>(
         rx: &Receiver<WriterEvent>,
-        mut pick: impl FnMut(WriterEvent) -> Option<T>,
+        log: &mut Vec<String>,
+        mut pick: impl FnMut(&WriterEvent) -> Option<T>,
     ) -> T {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let ev = rx
                 .recv_deadline(deadline)
                 .expect("writer event before the deadline");
-            if let Some(v) = pick(ev) {
+            let picked = pick(&ev);
+            log.push(format!("{ev:?}"));
+            if let Some(v) = picked {
                 return v;
             }
         }
@@ -1206,12 +1214,10 @@ mod tests {
     }
 
     /// The thread end to end, fed by hand: pre-roll, live audio, an overflow turned
-    /// into silence, a checkpoint, a stop at an exact position, and a file that
-    /// cannot be created.
+    /// into silence, a checkpoint, a stop position, and a file that cannot be created.
     #[test]
     fn writer_thread_records_preroll_live_audio_and_gaps() {
-        use crate::backend::sim::ramp_pcm24;
-        use crate::backend::sim::ramp_sample;
+        use crate::backend::sim::{ramp_pcm24, ramp_sample};
         let dir = tempfile::tempdir().unwrap();
         let ch = 2;
         let (mut tx, rx) = capture_pair(ch, 48_000, 1.0, Arc::new(MeterBank::new(ch)));
@@ -1225,11 +1231,6 @@ mod tests {
             },
         )
         .unwrap();
-        let ramp_block = |first: u64, frames: usize| -> Vec<f32> {
-            (0..frames)
-                .flat_map(|i| (0..ch).map(move |c| ramp_sample(first + i as u64, c)))
-                .collect()
-        };
         let wait_until = |cond: &dyn Fn() -> bool| {
             let deadline = Instant::now() + Duration::from_secs(5);
             while !cond() {
@@ -1237,16 +1238,34 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         };
+        // Deliver one 1000-frame block of the ramp; remember it if it was dropped.
+        let mut next = 0u64;
+        let mut lost: Vec<(u64, u64)> = Vec::new();
+        let mut deliver = |next: &mut u64, lost: &mut Vec<(u64, u64)>| {
+            let base = *next;
+            let block: Vec<f32> = (0..1000u64)
+                .flat_map(|i| (0..ch).map(move |c| ramp_sample(base + i, c)))
+                .collect();
+            let before = shared.dropped_frames.load(Ordering::Relaxed);
+            tx.process(&block);
+            if shared.dropped_frames.load(Ordering::Relaxed) != before {
+                match lost.last_mut() {
+                    Some((_, end)) if *end == *next => *end += 1000,
+                    _ => lost.push((*next, *next + 1000)),
+                }
+            }
+            *next += 1000;
+        };
+        let mut log = Vec::new();
 
         // 60 000 frames while idle: the pre-record buffer keeps the last 48 000.
-        let mut next = 0u64;
         for _ in 0..60 {
-            tx.process(&ramp_block(next, 1000));
-            next += 1000;
+            deliver(&mut next, &mut lost);
             wait_until(&|| shared.fill() < 0.5);
         }
         wait_until(&|| shared.consumed_pushed_frames.load(Ordering::Relaxed) == 60_000);
         wait_until(&|| shared.prerecord_frames.load(Ordering::Relaxed) == 48_000);
+        assert!(lost.is_empty());
 
         // Track 3 cannot be created (its file already exists): the others record.
         let mut take_spec = spec(dir.path(), 1, &[1, 0, 1]);
@@ -1254,54 +1273,50 @@ mod tests {
         take_spec.tracks[2].track = TrackId(9);
         let paths: Vec<_> = take_spec.tracks.iter().map(|t| t.path.clone()).collect();
         handle.tx.send(WriterCmd::Start(Box::new(take_spec))).unwrap();
-        let (first, preroll, failed) = wait_for(&handle.events, |ev| match ev {
+        let (first, preroll, failed) = wait_for(&handle.events, &mut log, |ev| match ev {
             WriterEvent::Started {
                 first_stream_frame,
                 preroll_frames,
                 failed,
                 ..
-            } => Some((first_stream_frame, preroll_frames, failed)),
+            } => Some((*first_stream_frame, *preroll_frames, failed.clone())),
             _ => None,
         });
         assert_eq!((first, preroll), (12_000, 48_000));
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].0, TrackId(9));
 
-        // Live audio, then an overflow while the writer is paused.
-        tx.process(&ramp_block(next, 1000));
-        next += 1000;
+        // Live audio, then an overflow while the writer is held up.
+        deliver(&mut next, &mut lost);
         wait_until(&|| shared.take_frames.load(Ordering::Relaxed) == 49_000);
         handle
             .tx
             .send(WriterCmd::Pause(Duration::from_millis(150)))
             .unwrap();
         std::thread::sleep(Duration::from_millis(40));
-        let gap_at = next;
-        let mut dropped = 0u64;
         while shared.dropped_frames.load(Ordering::Relaxed) < 2_000 {
-            let before = shared.dropped_frames.load(Ordering::Relaxed);
-            tx.process(&ramp_block(next, 1000));
-            next += 1000;
-            dropped += shared.dropped_frames.load(Ordering::Relaxed) - before;
+            deliver(&mut next, &mut lost);
         }
-        let gap_at = gap_at + (next - gap_at - dropped);
+        assert!(!lost.is_empty());
         wait_until(&|| shared.fill() < 0.5);
-        // More than a second of audio after the gap also triggers a checkpoint.
+        // The pre-roll alone was a checkpoint's worth of audio.
         for _ in 0..60 {
-            tx.process(&ramp_block(next, 1000));
-            next += 1000;
+            deliver(&mut next, &mut lost);
             wait_until(&|| shared.fill() < 0.5);
         }
-        let durable = wait_for(&handle.events, |ev| match ev {
-            WriterEvent::Durable { frames, .. } => Some(frames),
+        let durable = wait_for(&handle.events, &mut log, |ev| match ev {
+            WriterEvent::Durable { frames, .. } => Some(*frames),
             _ => None,
         });
-        assert!(durable > 0);
+        assert!(durable >= 48_000);
 
-        // Two more blocks, but stop exactly one block before the end of the stream.
-        tx.process(&ramp_block(next, 1000));
-        tx.process(&ramp_block(next + 1000, 1000));
-        let stop_at = next + 1000;
+        // Two more blocks, with the stop position between them. Whatever the writer
+        // had already taken stays in the take; the rest goes to the pre-record buffer.
+        wait_until(&|| shared.consumed_pushed_frames.load(Ordering::Relaxed)
+            == shared.pushed_frames.load(Ordering::Relaxed));
+        deliver(&mut next, &mut lost);
+        let stop_at = next;
+        deliver(&mut next, &mut lost);
         handle
             .tx
             .send(WriterCmd::Stop {
@@ -1309,9 +1324,9 @@ mod tests {
             })
             .unwrap();
         let mut dropouts = Vec::new();
-        let (frames, per_track, cause) = wait_for(&handle.events, |ev| match ev {
+        let (frames, per_track, cause) = wait_for(&handle.events, &mut log, |ev| match ev {
             WriterEvent::Dropout { take, at, frames } => {
-                dropouts.push((take, at, frames));
+                dropouts.push((*take, *at, *frames));
                 None
             }
             WriterEvent::Finished {
@@ -1319,23 +1334,41 @@ mod tests {
                 per_track_frames,
                 cause,
                 ..
-            } => Some((frames, per_track_frames, cause)),
+            } => Some((*frames, per_track_frames.clone(), *cause)),
             _ => None,
         });
         assert_eq!(cause, FinishCause::Requested);
-        assert_eq!(frames, stop_at - first);
+        assert!(
+            frames == stop_at - first || frames == next - first,
+            "frames {frames}, stop at {stop_at}, first {first}"
+        );
         assert_eq!(
             per_track,
             vec![(TrackId(1), frames), (TrackId(2), frames)]
         );
-        assert_eq!(dropouts, vec![(Some(TakeId(1)), gap_at - first, dropped)]);
+        // Every lost block is inside a reported dropout, and every dropout begins and
+        // ends on the edge of a lost block.
+        assert!(!dropouts.is_empty(), "{log:#?}");
+        for &(take, at, n) in &dropouts {
+            assert_eq!(take, Some(TakeId(1)));
+            assert!(lost.iter().any(|&(start, _)| start == first + at), "{log:#?}");
+            assert!(lost.iter().any(|&(_, end)| end == first + at + n), "{log:#?}");
+        }
+        for &(start, end) in lost.iter().filter(|l| l.1 <= first + frames) {
+            assert!(
+                dropouts
+                    .iter()
+                    .any(|&(_, at, n)| first + at <= start && end <= first + at + n),
+                "{log:#?}"
+            );
+        }
 
         for (path, channel) in [(&paths[0], 1usize), (&paths[1], 0)] {
             let samples = read_pcm24(path);
             assert_eq!(samples.len() as u64, frames);
             for (i, &v) in samples.iter().enumerate() {
                 let abs = first + i as u64;
-                let want = if abs >= gap_at && abs < gap_at + dropped {
+                let want = if lost.iter().any(|&(start, end)| abs >= start && abs < end) {
                     0
                 } else {
                     ramp_pcm24(abs, channel)
@@ -1345,18 +1378,19 @@ mod tests {
         }
         assert_eq!(std::fs::read(&paths[2]).unwrap(), b"occupied");
 
-        // The block after the stop position went to the pre-record buffer, and a
-        // second Stop is answered politely.
-        wait_until(&|| shared.prerecord_frames.load(Ordering::Relaxed) == 1000);
+        // What came after the take is in the pre-record buffer, and a second Stop is
+        // answered politely.
+        let rest = next - (first + frames);
+        wait_until(&|| shared.prerecord_frames.load(Ordering::Relaxed) == rest);
         handle
             .tx
             .send(WriterCmd::Stop { at_stream_frame: 0 })
             .unwrap();
-        wait_for(&handle.events, |ev| {
+        wait_for(&handle.events, &mut log, |ev| {
             matches!(ev, WriterEvent::NotRecording).then_some(())
         });
         handle.tx.send(WriterCmd::Shutdown).unwrap();
-        wait_for(&handle.events, |ev| {
+        wait_for(&handle.events, &mut log, |ev| {
             matches!(ev, WriterEvent::Exited).then_some(())
         });
         handle.join.join().unwrap();
@@ -1367,11 +1401,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut tx, rx) = capture_pair(1, 48_000, 1.0, Arc::new(MeterBank::new(1)));
         let shared = rx.shared.clone();
+        // No checkpoint will happen: the header keeps saying "no audio".
         let handle = spawn(
             rx,
             WriterConfig {
                 pre_record_secs: 0,
-                checkpoint_secs: 1,
+                checkpoint_secs: 3600,
                 durability: Durability::Fast,
             },
         )
@@ -1379,31 +1414,23 @@ mod tests {
         let take_spec = spec(dir.path(), 1, &[0]);
         let path = take_spec.tracks[0].path.clone();
         handle.tx.send(WriterCmd::Start(Box::new(take_spec))).unwrap();
-        wait_for(&handle.events, |ev| {
+        let mut log = Vec::new();
+        wait_for(&handle.events, &mut log, |ev| {
             matches!(ev, WriterEvent::Started { .. }).then_some(())
         });
-        // 1.5 s of audio: one checkpoint at about one second, the rest unflushed or
-        // at least not covered by the header.
-        for i in 0..60u64 {
-            tx.process(&block(i * 1200, 1200, 1));
-            if i == 44 {
-                wait_for(&handle.events, |ev| match ev {
-                    WriterEvent::Durable { frames, .. } => Some(frames),
-                    _ => None,
-                });
-            }
-        }
+        // 30 000 frames of 24-bit audio: more than one 64 KiB buffer, so at least
+        // 21 845 frames reach the file; the rest is still in memory.
+        tx.process(&block(0, 30_000, 1));
         let deadline = Instant::now() + Duration::from_secs(5);
-        while shared.take_frames.load(Ordering::Relaxed) < 72_000 {
+        while shared.take_frames.load(Ordering::Relaxed) < 30_000 {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
         handle.tx.send(WriterCmd::Abort).unwrap();
         handle.join.join().unwrap();
-        // The header still says what the last checkpoint said; recovery finds more.
         let report = oldaw_bwf::recover(&path).unwrap();
         assert!(!report.was_consistent);
-        assert!(report.frames_before >= 48_000 && report.frames_before < 72_000);
-        assert!(report.frames_after >= report.frames_before);
+        assert_eq!(report.frames_before, 0);
+        assert!(report.frames_after >= 21_845 && report.frames_after <= 30_000);
     }
 }

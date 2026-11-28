@@ -281,6 +281,14 @@ fn timecode_variants() {
             name: "A".into(),
             clips: vec![clip("", 0, 480_001, 0, 0)],
         });
+        // markers are stored in timecode frames: exercise the NTSC conversions
+        for position in [0u64, 1, 799, 800, 801, 1_601, 240_000, 480_000] {
+            comp.markers.push(AafMarker {
+                position,
+                name: format!("M{position}"),
+                comment: String::new(),
+            });
+        }
         roundtrip(&comp);
     }
 }
@@ -425,6 +433,8 @@ fn spec_for_reference(comp: &AafComposition, ours: &Value) -> Value {
             urls[c.source] = jc["url"].clone();
         }
     }
+    let (rate_num, rate_den) = timecode_rate(comp);
+    let marker_rate = format!("{rate_num}/{rate_den}");
     json!({
         "name": comp.name,
         "sample_rate": comp.sample_rate,
@@ -444,8 +454,10 @@ fn spec_for_reference(comp: &AafComposition, ours: &Value) -> Value {
                 "source": c.source,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        "marker_rate": marker_rate,
         "markers": comp.markers.iter().map(|m| json!({
-            "position": m.position, "name": m.name, "text": expected_marker_text(m),
+            "position": m.position, "frame": marker_frame(comp, m.position), "name": m.name,
+            "text": expected_marker_text(m),
         })).collect::<Vec<_>>(),
     })
 }
@@ -573,12 +585,14 @@ fn structure_matches_an_aaf2_written_reference() {
     //    definitions and 46 container definitions); we write the two sets our
     //    objects reference, like the SDK-based applications do.
     //  * pyaaf2 always writes Component::Length, also on markers (see above).
+    //  * we add Identification::ProductVersion, which every SDK-written file has.
     let allowed = |d: &str| {
         d.starts_with("Dictionary.") && d.ends_with("only in the aaf2 reference")
             || (d.starts_with("class ")
                 && d.ends_with("only in the aaf2 reference")
                 && d.contains("Definition"))
             || d == "DescriptiveMarker.Length: only in the aaf2 reference"
+            || d == "Identification.ProductVersion: only in our file"
     };
     let unexpected: Vec<&String> = differences.iter().filter(|d| !allowed(d)).collect();
     eprintln!(
@@ -718,11 +732,7 @@ fn large_session_in_both_sector_sizes() {
     let p4k = dir.path().join("big4k.aaf");
     let p512 = dir.path().join("big512.aaf");
     write_aaf(&comp, &p4k).unwrap();
-    std::fs::write(
-        &p512,
-        oldaw_aaf::__test_support::aaf_to_vec_512(&comp).unwrap(),
-    )
-    .unwrap();
+    std::fs::write(&p512, aaf_to_vec_with(&comp, AafSectorSize::S512).unwrap()).unwrap();
     if !aaf2_available() {
         return;
     }
@@ -741,5 +751,29 @@ fn large_session_in_both_sector_sizes() {
     assert!(
         a["biggest_stream"].as_u64().unwrap() > 4096 * 60,
         "Mobs index spans many sectors"
+    );
+}
+
+/// The embedded definition table is exactly what `tools/gen_template.py`
+/// produces with the pinned pyaaf2 version.
+#[test]
+fn embedded_metadictionary_matches_its_generator() {
+    if !aaf2_available() {
+        return;
+    }
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tools")
+        .join("gen_template.py");
+    let python = std::env::var("OLDAW_PYTHON").unwrap_or_else(|_| "python3".to_string());
+    let out = std::process::Command::new(python)
+        .arg(&script)
+        .arg("--check")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "gen_template.py --check failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
 }

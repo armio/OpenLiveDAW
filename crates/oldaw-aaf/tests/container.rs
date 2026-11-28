@@ -197,7 +197,7 @@ fn sector_512_variant_with_difat_chain_is_consistent() {
     // > 7 MB with 512-byte sectors needs more than the 109 FAT sectors the
     // header can list, which exercises the DIFAT chain.
     let comp = live_session(96, 32, 48_000);
-    let bytes = oldaw_aaf::__test_support::aaf_to_vec_512(&comp).unwrap();
+    let bytes = aaf_to_vec_with(&comp, AafSectorSize::S512).unwrap();
     assert_eq!(&bytes[8..24], &CLSID_FILE_512);
     let walk = libaaf_style_walk(&bytes);
     assert_eq!(walk.cfb.major, 3);
@@ -506,12 +506,12 @@ fn independent_strict_cfb_reader_accepts_the_container() {
         ("big 4k", aaf_to_vec(&big).unwrap(), cfb::Version::V4),
         (
             "small 512",
-            oldaw_aaf::__test_support::aaf_to_vec_512(&small).unwrap(),
+            aaf_to_vec_with(&small, AafSectorSize::S512).unwrap(),
             cfb::Version::V3,
         ),
         (
             "big 512",
-            oldaw_aaf::__test_support::aaf_to_vec_512(&big).unwrap(),
+            aaf_to_vec_with(&big, AafSectorSize::S512).unwrap(),
             cfb::Version::V3,
         ),
     ];
@@ -566,4 +566,27 @@ fn independent_strict_cfb_reader_accepts_the_container() {
             "0d010101-0101-2f00-060e-2b3402060101"
         );
     }
+}
+
+/// Not run by default: `cargo test -p oldaw-aaf --release --test container -- --ignored --nocapture`.
+/// 128 tracks x 100 takes = 12 800 sources (25 602 mobs).
+#[test]
+#[ignore = "stress test, prints timing"]
+fn stress_128_tracks_100_takes() {
+    let comp = live_session(128, 100, 48_000);
+    let t = std::time::Instant::now();
+    let bytes = aaf_to_vec(&comp).unwrap();
+    let encode = t.elapsed();
+    let t = std::time::Instant::now();
+    let walk = libaaf_style_walk(&bytes);
+    eprintln!(
+        "128x100: {} bytes, {} directory entries, {} objects, encode {:?}, verify walk {:?}",
+        bytes.len(),
+        walk.cfb.dir.len(),
+        walk.object_count,
+        encode,
+        t.elapsed()
+    );
+    assert_eq!(walk.mobs.len(), 128 * 100 * 2 + 2);
+    cfb::CompoundFile::open_strict(Cursor::new(&bytes)).unwrap();
 }

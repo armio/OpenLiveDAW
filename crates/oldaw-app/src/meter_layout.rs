@@ -21,8 +21,10 @@ pub const ROW_GAP: f32 = space::S3;
 pub const HEADER_H: f32 = 20.0;
 /// Height of the armed badge row under the meter.
 pub const BADGE_H: f32 = 18.0;
-/// Height of the name line.
-pub const NAME_H: f32 = 18.0;
+/// Height of one line of the track name.
+pub const NAME_LINE_H: f32 = 16.0;
+/// Height of the name area: two lines, so two-word names keep their second word.
+pub const NAME_H: f32 = 2.0 * NAME_LINE_H + 2.0;
 /// Gap between the parts of a strip.
 pub const PART_GAP: f32 = space::S1;
 
@@ -158,12 +160,6 @@ impl BridgeLayout {
     }
 }
 
-/// Vertical position (0 = top of the well, 1 = bottom) of a level in dBFS.
-pub fn level_to_fraction_from_top(db: f32, floor_db: f32) -> f32 {
-    let normalized = ((db - floor_db) / -floor_db).clamp(0.0, 1.0);
-    1.0 - normalized
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,7 +235,7 @@ mod tests {
                 assert!(parts.well.bottom() <= parts.badge.y);
                 assert!((parts.badge.bottom() - parts.name.y).abs() < 0.01);
                 assert!((parts.name.bottom() - r.bottom()).abs() < 0.01);
-                assert!(parts.well.h >= 60.0, "well too short: {}", parts.well.h);
+                assert!(parts.well.h >= 80.0, "well too short: {}", parts.well.h);
             }
         }
     }
@@ -261,14 +257,5 @@ mod tests {
         assert_eq!(l.slot_at(100.0, -1.0, 48), None);
         let r = l.strip_rect(47);
         assert_eq!(l.slot_at(r.x + 1.0, r.y + 1.0, 40), None, "slot beyond the page's strips");
-    }
-
-    #[test]
-    fn levels_map_to_well_positions() {
-        assert_eq!(level_to_fraction_from_top(0.0, -60.0), 0.0);
-        assert_eq!(level_to_fraction_from_top(-60.0, -60.0), 1.0);
-        assert_eq!(level_to_fraction_from_top(-30.0, -60.0), 0.5);
-        assert_eq!(level_to_fraction_from_top(6.0, -60.0), 0.0);
-        assert_eq!(level_to_fraction_from_top(-90.0, -60.0), 1.0);
     }
 }

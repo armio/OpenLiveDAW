@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, Corners, Entity, Font, FontWeight, IntoElement, MouseButton,
+    App, Bounds, Context, Corners, Div, Entity, Font, FontWeight, IntoElement, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, Render, Rgba, SharedString, Subscription, TextRun,
     Window, canvas, div, fill, font, point, prelude::*, px, quad, size as gsize,
 };
@@ -24,7 +24,7 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, Chip, Toggle, ToggleTone, Tone, empty_state, numeric,
 };
 use crate::format;
-use crate::meter_layout::{BridgeLayout, Rect, STRIP_GAP};
+use crate::meter_layout::{BridgeLayout, NAME_LINE_H, Rect, STRIP_GAP};
 use crate::model::{AppModel, ViewId};
 use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
 
@@ -52,7 +52,7 @@ struct Geometry {
     count: usize,
 }
 
-type LabelCache = HashMap<(SharedString, u32), SharedString>;
+type LabelCache = HashMap<(SharedString, u32), (SharedString, SharedString)>;
 
 pub struct MetersView {
     model: Entity<AppModel>,
@@ -141,7 +141,21 @@ impl MetersView {
             .collect()
     }
 
-    fn render_header(&self, model: &AppModel, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A click handler that switches to `view`.
+    fn show_view(
+        model: &Entity<AppModel>,
+        view: ViewId,
+    ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static + use<> {
+        let model = model.clone();
+        move |_, _, cx| {
+            model.update(cx, |m, cx| {
+                m.set_view(view);
+                cx.notify();
+            });
+        }
+    }
+
+    fn render_header(&self, model: &AppModel, cx: &Context<Self>) -> Div {
         let tracks = model.tracks().len();
         let armed = model.tracks().iter().filter(|t| t.armed).count();
         let pages = self.pages();
@@ -211,7 +225,7 @@ impl MetersView {
             )
     }
 
-    fn render_detail(&self, model: &AppModel, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_detail(&self, model: &AppModel, cx: &Context<Self>) -> Div {
         let bar = div()
             .flex()
             .flex_none()
@@ -224,7 +238,7 @@ impl MetersView {
             .bg(color::SURFACE)
             .border_1()
             .border_color(color::BORDER);
-        let step = |id: &'static str, icon: Icon, delta: isize, cx: &mut Context<Self>| {
+        let step = |id: &'static str, icon: Icon, delta: isize, cx: &Context<Self>| {
             Button::new(id)
                 .icon(icon)
                 .size(ButtonSize::Compact)
@@ -356,23 +370,15 @@ impl Render for MetersView {
         let page_root = div().size_full().flex().flex_col().gap(px(space::S3)).p(px(space::S4));
 
         if model.session.is_none() {
-            let go = |cx: &mut Context<Self>| {
-                cx.listener(|this, _, _, cx| {
-                    this.model.update(cx, |m, cx| {
-                        m.set_view(ViewId::Session);
-                        cx.notify();
-                    });
-                })
-            };
             return page_root.child(empty_state(
                 "No session open",
                 "Create a session to start recording, or open an existing one for virtual soundcheck.",
                 vec![
-                    Button::new("empty-open-session").label("Open session").on_click(go(cx)).into_any_element(),
+                    Button::new("empty-open-session").label("Open session").on_click(Self::show_view(&self.model, ViewId::Session)).into_any_element(),
                     Button::new("empty-new-session")
                         .label("New session")
                         .variant(ButtonVariant::Accent)
-                        .on_click(go(cx))
+                        .on_click(Self::show_view(&self.model, ViewId::Session))
                         .into_any_element(),
                 ],
             ));
@@ -386,12 +392,7 @@ impl Render for MetersView {
                         .label("Open Setup")
                         .icon(Icon::Setup)
                         .variant(ButtonVariant::Accent)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.model.update(cx, |m, cx| {
-                                m.set_view(ViewId::Setup);
-                                cx.notify();
-                            });
-                        }))
+                        .on_click(Self::show_view(&self.model, ViewId::Setup))
                         .into_any_element(),
                 ],
             ));
@@ -532,53 +533,101 @@ fn paint_text(
     width
 }
 
+/// Width of `candidate` in the given font.
+fn measure(window: &mut Window, candidate: &SharedString, font_value: &Font, size_px: f32) -> f32 {
+    if candidate.is_empty() {
+        return 0.0;
+    }
+    let run = TextRun {
+        len: candidate.len(),
+        font: font_value.clone(),
+        color: color::TEXT.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(window.text_system().shape_line(candidate.clone(), px(size_px), &[run], None).width)
+}
+
 /// Shorten `label` with an ellipsis so that it fits `max_w`, measuring with the real font.
-fn fit_label(
+fn fit_label(window: &mut Window, label: &str, font_value: &Font, size_px: f32, max_w: f32) -> SharedString {
+    let whole = SharedString::from(label.to_string());
+    if measure(window, &whole, font_value, size_px) <= max_w {
+        return whole;
+    }
+    // Largest `low` such that `low - 1` characters plus an ellipsis fit.
+    let (mut low, mut high) = (0usize, label.chars().count().saturating_sub(1));
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let candidate = SharedString::from(format::ellipsize(label, mid));
+        if measure(window, &candidate, font_value, size_px) <= max_w {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    SharedString::from(format::ellipsize(label, low.max(2)))
+}
+
+/// Break `label` into at most two lines that fit `max_w`: as many whole words as fit on the
+/// first line, the rest (shortened if necessary) on the second. Stage names are mostly two
+/// words ("Snare Top", "Snare Bot"), so this keeps the distinguishing word visible.
+fn wrap_label(
     cache: &RefCell<LabelCache>,
     window: &mut Window,
     label: &SharedString,
     font_value: &Font,
     size_px: f32,
     max_w: f32,
-) -> SharedString {
+) -> (SharedString, SharedString) {
     let key = (label.clone(), max_w.max(0.0).round() as u32);
     if let Some(hit) = cache.borrow().get(&key) {
         return hit.clone();
     }
-    let measure = |window: &mut Window, candidate: &SharedString| -> f32 {
-        let run = TextRun {
-            len: candidate.len(),
-            font: font_value.clone(),
-            color: color::TEXT.into(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        f32::from(window.text_system().shape_line(candidate.clone(), px(size_px), &[run], None).width)
-    };
-    let fitted = if measure(window, label) <= max_w {
-        label.clone()
-    } else {
-        let chars = label.chars().count();
-        let (mut low, mut high) = (0usize, chars);
-        // Largest `low` such that the first `low` characters plus an ellipsis fit.
-        while low < high {
-            let mid = (low + high).div_ceil(2);
-            let candidate = SharedString::from(format::ellipsize(label, mid));
-            if mid < chars && measure(window, &candidate) <= max_w {
-                low = mid;
+    let words: Vec<&str> = label.split_whitespace().collect();
+    let mut first_len = 0;
+    for count in 1..=words.len() {
+        let candidate = SharedString::from(words[..count].join(" "));
+        if measure(window, &candidate, font_value, size_px) <= max_w {
+            first_len = count;
+        } else {
+            break;
+        }
+    }
+    let lines = if first_len == words.len() {
+        (label.clone(), SharedString::default())
+    } else if first_len == 0 && words.len() == 1 {
+        // One long word: break it across the two lines.
+        let chars: Vec<char> = label.chars().collect();
+        let mut split = 1;
+        for count in 2..chars.len() {
+            let candidate = SharedString::from(chars[..count].iter().collect::<String>());
+            if measure(window, &candidate, font_value, size_px) <= max_w {
+                split = count;
             } else {
-                high = mid - 1;
+                break;
             }
         }
-        SharedString::from(format::ellipsize(label, low.max(2)))
+        let rest: String = chars[split..].iter().collect();
+        (
+            SharedString::from(chars[..split].iter().collect::<String>()),
+            fit_label(window, &rest, font_value, size_px, max_w),
+        )
+    } else {
+        // The first line takes the words that fit, or a shortened first word.
+        let first_len = first_len.max(1);
+        let rest = words[first_len..].join(" ");
+        (
+            fit_label(window, &words[..first_len].join(" "), font_value, size_px, max_w),
+            fit_label(window, &rest, font_value, size_px, max_w),
+        )
     };
     let mut cache = cache.borrow_mut();
     if cache.len() > 2048 {
         cache.clear();
     }
-    cache.insert(key, fitted.clone());
-    fitted
+    cache.insert(key, lines.clone());
+    lines
 }
 
 impl BridgePaint<'_> {
@@ -656,7 +705,7 @@ impl BridgePaint<'_> {
                 let well = parts.well;
                 window.paint_quad(fill(rect(well), color::SURFACE_SUNKEN));
                 let y_of = |n: f32| well.y + (1.0 - n.clamp(0.0, 1.0)) * well.h;
-                let mut bar = |from: f32, to: f32, x: f32, w: f32, c: Rgba, window: &mut Window| {
+                let bar = |from: f32, to: f32, x: f32, w: f32, c: Rgba, window: &mut Window| {
                     if to > from {
                         let r = Rect { x, y: y_of(to), w, h: y_of(from) - y_of(to) };
                         window.paint_quad(fill(rect(r), c));
@@ -736,7 +785,7 @@ impl BridgePaint<'_> {
             let mut last_label_bottom = f32::MIN;
             for db in meter::TICKS_DB {
                 let n = MeterBallistics::normalized(db);
-                let y = (well.y + (1.0 - n) * well.h - caption_line / 2.0).max(well.y - 2.0);
+                let y = well.y + (1.0 - n) * well.h - caption_line / 2.0;
                 if y < last_label_bottom {
                     continue;
                 }
@@ -778,7 +827,7 @@ impl BridgePaint<'_> {
                 paint_text(
                     window,
                     cx,
-                    &SharedString::new_static("CLIP"),
+                    &SharedString::from("CLIP"),
                     &ui_bold,
                     text::CAPTION,
                     color::ON_METER_CLIP,
@@ -792,7 +841,7 @@ impl BridgePaint<'_> {
                 paint_text(
                     window,
                     cx,
-                    &SharedString::new_static("R"),
+                    &SharedString::from("R"),
                     &ui_bold,
                     text::CAPTION,
                     color::ON_RECORD,
@@ -803,19 +852,22 @@ impl BridgePaint<'_> {
                 );
             }
             let name_color = if self.selected == Some(index) { color::TEXT } else { color::TEXT_MUTED };
-            let fitted = fit_label(label_cache, window, &strip.name, &ui, text::CAPTION, parts.name.w + STRIP_GAP - 2.0);
-            paint_text(
-                window,
-                cx,
-                &fitted,
-                &ui,
-                text::CAPTION,
-                name_color,
-                center,
-                oy + parts.name.y,
-                parts.name.h,
-                Align::Center,
-            );
+            let (line_one, line_two) =
+                wrap_label(label_cache, window, &strip.name, &ui, text::CAPTION, parts.name.w + STRIP_GAP - 2.0);
+            for (line_index, line) in [line_one, line_two].iter().enumerate() {
+                paint_text(
+                    window,
+                    cx,
+                    line,
+                    &ui,
+                    text::CAPTION,
+                    name_color,
+                    center,
+                    oy + parts.name.y + line_index as f32 * NAME_LINE_H,
+                    NAME_LINE_H,
+                    Align::Center,
+                );
+            }
         }
     }
 }
