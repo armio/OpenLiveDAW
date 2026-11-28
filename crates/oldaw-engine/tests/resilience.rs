@@ -94,7 +94,7 @@ fn a_crash_loses_nothing_that_was_checkpointed() {
 
 #[test]
 fn an_overflow_becomes_silence_of_exactly_the_lost_length() {
-    // A one-second ring and a writer that stops serving it for a while, as a
+    // A one-second ring and a writer that stops serving it until it overflows, as a
     // blocked disk would make it.
     let mut rig = Rig::new(EngineConfig {
         pre_record_secs: 0,
@@ -105,13 +105,9 @@ fn an_overflow_becomes_silence_of_exactly_the_lost_length() {
     rig.session_and_device(4);
     rig.record_frames(20_000);
     let dropouts_before = rig.status().dropouts;
-    let delivered = rig.sim.frames_delivered();
-    rig.engine.pause_writer_for_test(Duration::from_millis(800));
-    // The device goes on delivering: far more than the ring holds.
-    let sim = rig.sim.clone();
-    rig.wait_status("the device to outrun the ring", |_| {
-        sim.frames_delivered() > delivered + 4 * 48_000
-    });
+    // The device goes on delivering: the writer stays held up until the ring is
+    // full and blocks have been dropped, however long the device takes for that.
+    rig.engine.pause_writer_until_dropped_for_test(16 * 512);
     rig.wait_status("the overflow to be counted", |s| {
         s.dropouts > dropouts_before
     });

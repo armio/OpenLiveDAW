@@ -84,8 +84,15 @@ pub(crate) enum WriterCmd {
     SetPreRecordSecs(u32),
     /// Close the take if any and exit.
     Shutdown,
-    /// Test hook: stop serving the ring for a while, as a blocked disk write would.
-    Pause(Duration),
+    /// Test hook: stop serving the ring, as a blocked disk write would, until the
+    /// audio thread has dropped `dropped_total` frames in all (or `limit` has
+    /// passed, so that a device that stopped delivering cannot hang the writer).
+    /// Ending on the loss itself, not on a clock, makes the overflow certain
+    /// however fast the device runs.
+    PauseUntilDropped {
+        dropped_total: u64,
+        limit: Duration,
+    },
     /// Test hook: exit without finalizing anything, as a crash would.
     Abort,
 }
@@ -733,7 +740,17 @@ impl Writer {
                     self.pre_record_secs = secs;
                     self.apply_pre_record_size();
                 }
-                Some(WriterCmd::Pause(duration)) => std::thread::sleep(duration),
+                Some(WriterCmd::PauseUntilDropped {
+                    dropped_total,
+                    limit,
+                }) => {
+                    let deadline = Instant::now() + limit;
+                    while self.shared.dropped_frames.load(Ordering::Relaxed) < dropped_total
+                        && Instant::now() < deadline
+                    {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
                 Some(WriterCmd::Shutdown) => {
                     if self.sink.take.is_some() {
                         // Everything the device has delivered so far belongs to the take.
@@ -1415,9 +1432,11 @@ mod tests {
         wait_until(&|| shared.take_frames.load(Ordering::Relaxed) == 49_000);
         handle
             .tx
-            .send(WriterCmd::Pause(Duration::from_millis(150)))
+            .send(WriterCmd::PauseUntilDropped {
+                dropped_total: 2_000,
+                limit: Duration::from_secs(60),
+            })
             .unwrap();
-        std::thread::sleep(Duration::from_millis(40));
         while shared.dropped_frames.load(Ordering::Relaxed) < 2_000 {
             deliver(&mut next, &mut lost);
         }

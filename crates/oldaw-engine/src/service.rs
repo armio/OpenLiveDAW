@@ -73,6 +73,10 @@ struct Reconnect {
     resume: bool,
 }
 
+/// The longest the writer test hook holds the writer up when the loss it waits
+/// for never comes (the device stopped delivering).
+const TEST_PAUSE_LIMIT: Duration = Duration::from_secs(60);
+
 /// The control thread's end of a capture half.
 struct CaptureLink {
     shared: Arc<CaptureShared>,
@@ -239,9 +243,13 @@ impl Service {
                         self.abort();
                         return;
                     }
-                    Ok(Msg::PauseWriter(duration)) => {
+                    Ok(Msg::PauseWriterUntilDropped(frames)) => {
                         if let Some(link) = self.capture() {
-                            let _ = link.tx.send(WriterCmd::Pause(duration));
+                            let dropped = link.shared.dropped_frames.load(Ordering::Relaxed);
+                            let _ = link.tx.send(WriterCmd::PauseUntilDropped {
+                                dropped_total: dropped + frames,
+                                limit: TEST_PAUSE_LIMIT,
+                            });
                         }
                     }
                     Ok(Msg::ReconnectInterval(interval)) => self.reconnect_interval = interval,

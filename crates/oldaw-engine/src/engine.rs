@@ -58,8 +58,8 @@ pub(crate) enum Msg {
     Command(EngineCommand),
     /// The last handle was dropped: same as `EngineCommand::Shutdown`.
     HandlesGone,
-    /// Test hook, see [`Engine::pause_writer_for_test`].
-    PauseWriter(Duration),
+    /// Test hook, see [`Engine::pause_writer_until_dropped_for_test`].
+    PauseWriterUntilDropped(u64),
     /// Test hook, see [`Engine::abort_for_test`].
     Abort,
     /// Test hook, see [`Engine::set_reconnect_interval_for_test`].
@@ -340,11 +340,16 @@ impl Engine {
         true
     }
 
-    /// Test hook: make the writer thread stop serving the capture ring for
-    /// `duration`, as a blocked disk write would.
+    /// Test hook: make the writer thread stop serving the capture ring, as a
+    /// blocked disk write would, until the ring has overflowed and the device has
+    /// had to drop at least `frames` more frames.
+    ///
+    /// The pause ends on the loss, not after a fixed time: how long a ring takes
+    /// to fill depends on how fast the device delivers, which for the simulated
+    /// device is a matter of the machine's timer granularity and load.
     #[doc(hidden)]
-    pub fn pause_writer_for_test(&self, duration: Duration) {
-        let _ = self.inner.tx.send(Msg::PauseWriter(duration));
+    pub fn pause_writer_until_dropped_for_test(&self, frames: u64) {
+        let _ = self.inner.tx.send(Msg::PauseWriterUntilDropped(frames));
     }
 
     /// Test hook: how often a lost device is retried (`None`: never, so a test

@@ -170,7 +170,10 @@ fn silence_in_place_of_dropped_blocks_is_in_the_peaks() {
     rig.session_and_device(2);
     rig.record_frames(20_000);
     let dropouts_before = rig.status().dropouts;
-    rig.engine.pause_writer_for_test(Duration::from_millis(600));
+    // The writer is held up until the full ring has cost several whole peaks of
+    // audio, however long the device takes to get there.
+    rig.engine
+        .pause_writer_until_dropped_for_test(8 * DEFAULT_FRAMES_PER_PEAK as u64);
     rig.wait_status("an overflow", |s| s.dropouts > dropouts_before);
     rig.wait_event("a dropout in the take", |e| {
         matches!(
