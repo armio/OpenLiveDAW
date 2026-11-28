@@ -590,3 +590,177 @@ fn stress_128_tracks_100_takes() {
     assert_eq!(walk.mobs.len(), 128 * 100 * 2 + 2);
     cfb::CompoundFile::open_strict(Cursor::new(&bytes)).unwrap();
 }
+
+/// Emulates LibAAF's `retrieveMetaDictionaryClass()` on the embedded
+/// MetaDictionary: every class definition needs a resolvable parent, an
+/// `IsConcrete` flag and property definitions with a local id, an optional
+/// flag and a type that resolves in the TypeDefinitions set. LibAAF finds
+/// the marker name through the *name* of the extension property.
+#[test]
+fn metadictionary_satisfies_libaaf_class_retrieval() {
+    use std::collections::BTreeMap;
+    let mut comp = two_track_session();
+    comp.markers[0].name = "Find me".into();
+    let bytes = aaf_to_vec(&comp).unwrap();
+    let cfb = Cfb::parse(&bytes);
+    let md = cfb.child(0, "MetaDictionary-1").unwrap();
+    let md_props = cfb.properties(md);
+    let set_name = |pid: u16| -> String {
+        let (_, sf, v) = md_props.iter().find(|p| p.0 == pid).unwrap();
+        assert_eq!(*sf, 0x3A);
+        String::from_utf16(
+            &v.chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|&u| u != 0)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    };
+    // set index -> [(key, storage id)]
+    let members = |parent: usize, base: &str, key_pid: u16| -> Vec<(Vec<u8>, usize)> {
+        let s = cfb.stream(cfb.child(parent, &format!("{base} index")).unwrap());
+        let n = u32::from_le_bytes(s[0..4].try_into().unwrap()) as usize;
+        assert_eq!(
+            u16::from_le_bytes([s[12], s[13]]),
+            key_pid,
+            "{base} key pid"
+        );
+        let ks = s[14] as usize;
+        (0..n)
+            .map(|i| {
+                let e = &s[15 + i * (8 + ks)..15 + (i + 1) * (8 + ks)];
+                let local = u32::from_le_bytes(e[0..4].try_into().unwrap());
+                (
+                    e[8..].to_vec(),
+                    cfb.child(parent, &format!("{base}{{{local:x}}}")).unwrap(),
+                )
+            })
+            .collect()
+    };
+    let classes = members(md, &set_name(0x0003), 0x0005);
+    let types = members(md, &set_name(0x0004), 0x0005);
+    assert_eq!(classes.len(), 118);
+    assert_eq!(types.len(), 188);
+    let type_ids: std::collections::BTreeSet<Vec<u8>> = types.iter().map(|t| t.0.clone()).collect();
+    let class_ids: BTreeMap<Vec<u8>, usize> = classes.iter().cloned().collect();
+    for (key, sid) in &types {
+        let p = cfb.properties(*sid);
+        assert_eq!(
+            &p.iter().find(|p| p.0 == 0x0005).unwrap().2,
+            key,
+            "type Identification equals its set key"
+        );
+    }
+
+    let utf16 = |v: &[u8]| {
+        String::from_utf16(
+            &v.chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|&u| u != 0)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    };
+    let mut parent_of: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    let mut named_props: BTreeMap<String, (u16, Vec<u8>)> = BTreeMap::new(); // name -> (pid, class)
+    let mut all_pids: BTreeMap<u16, String> = BTreeMap::new();
+    for (key, sid) in &classes {
+        let p = cfb.properties(*sid);
+        let get = |pid: u16| p.iter().find(|x| x.0 == pid);
+        assert_eq!(&get(0x0005).expect("Identification").2, key);
+        assert!(get(0x0006).is_some(), "class Name");
+        assert_eq!(get(0x000a).expect("IsConcrete").2.len(), 1);
+        let (_, sf, parent) = get(0x0008).expect("ParentClass");
+        assert_eq!(*sf, 0x02);
+        assert_eq!(
+            &parent[..5],
+            &[0, 0, 0x05, 0x00, 16],
+            "weak ref: tag 0 (ClassDefinitions), key pid 5, 16-byte key"
+        );
+        assert!(
+            class_ids.contains_key(&parent[5..]),
+            "parent class is defined"
+        );
+        parent_of.insert(key.clone(), parent[5..].to_vec());
+        if let Some((_, sf, v)) = get(0x0009) {
+            assert_eq!(*sf, 0x3A);
+            for (pkey, psid) in members(*sid, &utf16(v), 0x0005) {
+                let pp = cfb.properties(psid);
+                let pget = |pid: u16| {
+                    &pp.iter()
+                        .find(|x| x.0 == pid)
+                        .unwrap_or_else(|| panic!("property definition lacks {pid:#x}"))
+                        .2
+                };
+                assert_eq!(pget(0x0005), &pkey);
+                let local = u16::from_le_bytes(pget(0x000d)[..].try_into().unwrap());
+                assert_eq!(pget(0x000c).len(), 1, "IsOptional");
+                let ty = pget(0x000b);
+                assert_eq!(
+                    &ty[..5],
+                    &[1, 0, 0x05, 0x00, 16],
+                    "weak ref: tag 1 (TypeDefinitions)"
+                );
+                assert!(type_ids.contains(&ty[5..]), "property type is defined");
+                let name = utf16(pget(0x0006));
+                assert!(
+                    all_pids.insert(local, name.clone()).is_none(),
+                    "local id {local:#x} defined twice"
+                );
+                named_props.insert(name, (local, key.clone()));
+            }
+        }
+    }
+    // every chain of parents ends at a class that is its own parent
+    for start in parent_of.keys() {
+        let (mut cur, mut steps) = (start, 0);
+        while parent_of[cur] != *cur {
+            cur = &parent_of[cur];
+            steps += 1;
+            assert!(steps < 32, "parent chain loops");
+        }
+    }
+
+    // the marker name: property "CommentMarkerUser" on an ancestor of DescriptiveMarker
+    let (pid, owner) = named_props
+        .get("CommentMarkerUser")
+        .expect("CommentMarkerUser is defined");
+    assert!(*pid >= 0x8000, "extension properties use dynamic local ids");
+    let mut cur = class(0x41).to_vec(); // DescriptiveMarker
+    while cur != *owner {
+        let next = parent_of[&cur].clone();
+        assert_ne!(
+            next, cur,
+            "CommentMarkerUser is not defined on an ancestor of DescriptiveMarker"
+        );
+        cur = next;
+    }
+    // ... and the marker object in the file carries exactly that property id
+    let walk = libaaf_style_walk(&bytes);
+    let marker = (0..walk.cfb.dir.len())
+        .find(|&i| walk.cfb.dir[i].kind == 1 && walk.cfb.dir[i].clsid == class(0x41))
+        .unwrap();
+    let props = walk.cfb.properties(marker);
+    assert_eq!(
+        utf16(&props.iter().find(|p| p.0 == *pid).unwrap().2),
+        "Find me"
+    );
+    // every property written anywhere below Header is defined for its pid
+    let header = walk.cfb.child(0, "Header-2").unwrap();
+    let mut stack = vec![header];
+    while let Some(sid) = stack.pop() {
+        for (pid, _, _) in walk.cfb.properties(sid) {
+            assert!(
+                all_pids.contains_key(&pid),
+                "property {pid:#06x} of {} is not in the MetaDictionary",
+                walk.cfb.dir[sid].name
+            );
+        }
+        stack.extend(
+            walk.cfb
+                .children(sid)
+                .into_iter()
+                .filter(|&c| walk.cfb.dir[c].kind == 1),
+        );
+    }
+}

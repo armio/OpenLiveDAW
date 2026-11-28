@@ -569,6 +569,35 @@ fn fit_label(window: &mut Window, label: &str, font_value: &Font, size_px: f32, 
     SharedString::from(format::ellipsize(label, low.max(2)))
 }
 
+/// Like [`fit_label`], but when the label ends in a short token ("1", "L", "Hi") that token is
+/// kept and the text before it is shortened: "Tom 1" becomes "T…1", not "To…". The short
+/// token is usually what tells two neighbouring channels apart.
+fn fit_label_keep_tail(
+    window: &mut Window,
+    label: &str,
+    font_value: &Font,
+    size_px: f32,
+    max_w: f32,
+) -> SharedString {
+    let whole = SharedString::from(label.to_string());
+    if measure(window, &whole, font_value, size_px) <= max_w {
+        return whole;
+    }
+    if let Some((head, tail)) = label.rsplit_once(char::is_whitespace)
+        && tail.chars().count() <= 3
+    {
+        let head: Vec<char> = head.trim_end().chars().collect();
+        for keep in (1..head.len()).rev() {
+            let candidate =
+                SharedString::from(format!("{}…{tail}", head[..keep].iter().collect::<String>()));
+            if measure(window, &candidate, font_value, size_px) <= max_w {
+                return candidate;
+            }
+        }
+    }
+    fit_label(window, label, font_value, size_px, max_w)
+}
+
 /// Break `label` into at most two lines that fit `max_w`: as many whole words as fit on the
 /// first line, the rest (shortened if necessary) on the second. Stage names are mostly two
 /// words ("Snare Top", "Snare Bot"), so this keeps the distinguishing word visible.
@@ -619,7 +648,7 @@ fn wrap_label(
         let rest = words[first_len..].join(" ");
         (
             fit_label(window, &words[..first_len].join(" "), font_value, size_px, max_w),
-            fit_label(window, &rest, font_value, size_px, max_w),
+            fit_label_keep_tail(window, &rest, font_value, size_px, max_w),
         )
     };
     let mut cache = cache.borrow_mut();
