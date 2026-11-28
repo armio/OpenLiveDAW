@@ -1,8 +1,9 @@
 //! OpenLiveDAW desktop application: a touch-first live multitrack recorder front end.
 //!
-//! The UI talks to the engine only through `oldaw_core::engine_api::EngineControl`. For now
-//! the only engine is the in-memory [`demo_engine::DemoEngine`]; the real one will be chosen
-//! here, behind the same trait.
+//! The UI talks to the engine only through `oldaw_core::engine_api::EngineControl`. Normally
+//! that is the real audio engine (`oldaw_engine::Engine`: real devices plus the simulated
+//! ones); `--demo` selects the in-memory [`demo_engine::DemoEngine`], which needs no audio
+//! hardware and no disk. Both are constructed in [`create_engine`] and nowhere else.
 
 mod assets;
 mod chrome;
@@ -19,13 +20,15 @@ mod theme;
 mod timeline_layout;
 mod views;
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px,
     size,
 };
-use oldaw_core::engine_api::EngineControl;
+use oldaw_core::engine_api::{EngineCommand, EngineControl};
 
 use crate::demo_engine::{DemoConfig, DemoEngine};
 use crate::model::{AppModel, ViewId};
@@ -36,8 +39,14 @@ OpenLiveDAW - live multitrack recorder
 
 Usage: openlivedaw [OPTIONS]
 
+Without --demo the real audio engine runs: open the console's audio device in SETUP, create
+or open a session in SESSION, then RECORD. The simulated devices \"Sim 64\" and \"Sim 128\"
+are always listed, so the whole flow can be tried without hardware.
+
 Options:
-  --demo                Use the in-memory demo engine (currently the only engine)
+  --demo                Use the in-memory demo engine (no audio device, nothing on disk)
+  --session-dir DIR     Folder the New session dialog starts in (default: the folder of
+                        the open session, else ~/OpenLiveDAW Sessions)
   --tracks N            Demo: number of tracks, 1-512 (default 48)
   --empty               Demo: start without the two example takes and their markers
   --demo-alerts         Demo: raise one toast, one warning and one dropout after start
@@ -49,6 +58,7 @@ Options:
 
 Environment:
   OLDAW_LOG=LEVEL       Log to stderr (error, warn, info, debug, trace)
+  OLDAW_SESSION_DIR=DIR Same as --session-dir (the option wins)
 ";
 
 /// Parsed command line.
@@ -62,6 +72,8 @@ struct Options {
     open_device: bool,
     view: ViewId,
     window_size: (f32, f32),
+    /// Folder the New session dialog starts in, when given.
+    session_dir: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -75,6 +87,7 @@ impl Default for Options {
             open_device: true,
             view: ViewId::Meters,
             window_size: (theme::size::WINDOW_W, theme::size::WINDOW_H),
+            session_dir: None,
         }
     }
 }
@@ -122,6 +135,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Invocation, Stri
                 options.window_size = parse_size(&text)
                     .ok_or_else(|| format!("--window-size: expected WxH, got {text:?}"))?;
             }
+            "--session-dir" => {
+                let text = value("--session-dir")?;
+                if text.is_empty() {
+                    return Err("--session-dir: expected a folder".into());
+                }
+                options.session_dir = Some(PathBuf::from(text));
+            }
             other => return Err(format!("unknown option {other:?}")),
         }
     }
@@ -167,35 +187,65 @@ fn init_logging() {
     }
 }
 
+/// How long quitting waits for the real engine to close its files.
+const ENGINE_STOP_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// The engine the UI talks to, and whether it is the in-memory demo (the UI then stubs the
 /// platform file dialogs, because the demo has no disk).
 struct EngineChoice {
     engine: Arc<dyn EngineControl>,
     is_demo: bool,
+    /// The real engine's own handle, kept to wait for its shutdown when the application
+    /// quits. `None` for the demo engine.
+    real: Option<oldaw_engine::Engine>,
 }
 
-/// Create the engine. This is the ONLY place an engine is constructed: the real audio engine
-/// is to be selected here, behind the same trait. `--demo` forces the demo engine; it is
-/// also the only one so far.
+/// Create the engine. This is the ONLY place an engine is constructed. `--demo` selects the
+/// in-memory demo engine; otherwise the real audio engine runs with every backend the build
+/// offers (real devices through cpal, plus the simulated devices).
 fn create_engine(options: &Options) -> EngineChoice {
-    if !options.demo {
-        log::info!("no audio engine is built in yet; using the demo engine");
+    if options.demo {
+        let engine = DemoEngine::start(DemoConfig {
+            tracks: options.tracks,
+            prepopulate: options.prepopulate,
+            script: if options.demo_alerts {
+                DemoConfig::sample_alert_script()
+            } else {
+                Vec::new()
+            },
+            open_session: options.open_session,
+            open_device: options.open_device,
+        });
+        return EngineChoice {
+            engine,
+            is_demo: true,
+            real: None,
+        };
     }
-    let engine = DemoEngine::start(DemoConfig {
-        tracks: options.tracks,
-        prepopulate: options.prepopulate,
-        script: if options.demo_alerts {
-            DemoConfig::sample_alert_script()
-        } else {
-            Vec::new()
-        },
-        open_session: options.open_session,
-        open_device: options.open_device,
-    });
+    let backends = oldaw_engine::default_backends();
+    log::info!(
+        "starting the audio engine with backends: {}",
+        backends
+            .iter()
+            .map(|b| b.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let engine = oldaw_engine::Engine::spawn(oldaw_engine::EngineConfig::default(), backends);
     EngineChoice {
-        engine,
-        is_demo: true,
+        engine: Arc::new(engine.clone()),
+        is_demo: false,
+        real: Some(engine),
     }
+}
+
+/// The folder new sessions start in when the command line or the environment names one.
+fn session_dir_override(options: &Options) -> Option<PathBuf> {
+    options.session_dir.clone().or_else(|| {
+        std::env::var_os("OLDAW_SESSION_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+    })
 }
 
 fn main() {
@@ -211,7 +261,12 @@ fn main() {
         }
     };
     init_logging();
-    let EngineChoice { engine, is_demo } = create_engine(&options);
+    let EngineChoice {
+        engine,
+        is_demo,
+        real,
+    } = create_engine(&options);
+    let session_dir = session_dir_override(&options);
 
     Application::new()
         .with_assets(assets::Assets)
@@ -225,6 +280,23 @@ fn main() {
                 }
             })
             .detach();
+            // Quitting must not cut the engine off while it closes the files of a take: ask
+            // it to shut down (a no-op when the UI already did) and wait until it has.
+            if let Some(real) = real.clone() {
+                cx.on_app_quit(move |_| {
+                    real.send(EngineCommand::Shutdown);
+                    if !real.wait_stopped(ENGINE_STOP_TIMEOUT) {
+                        eprintln!(
+                            "openlivedaw: the audio engine did not stop within {} s; a take \
+                             that was still recording is repaired when its session is opened \
+                             again",
+                            ENGINE_STOP_TIMEOUT.as_secs()
+                        );
+                    }
+                    async {}
+                })
+                .detach();
+            }
 
             let (width, height) = options.window_size;
             let window_size = size(px(width), px(height));
@@ -249,7 +321,10 @@ fn main() {
                 let model = cx.new(|_| {
                     let mut model = AppModel::new(engine);
                     model.demo_mode = is_demo;
+                    model.session_parent_override = session_dir.clone();
                     model.set_view(start_view);
+                    // The real engine lists devices only when asked.
+                    model.refresh_devices();
                     model
                 });
                 cx.new(|cx| Shell::new(model, window, cx))
@@ -297,6 +372,8 @@ mod tests {
             "Tracks",
             "--window-size",
             "1920x1080",
+            "--session-dir",
+            "/tmp/sessions",
         ]);
         assert_eq!(
             parsed,
@@ -309,6 +386,7 @@ mod tests {
                 open_device: false,
                 view: ViewId::Tracks,
                 window_size: (1920.0, 1080.0),
+                session_dir: Some(PathBuf::from("/tmp/sessions")),
             }))
         );
         assert_eq!(parse(&["--help", "--bogus"]), Ok(Invocation::Help));
@@ -322,6 +400,8 @@ mod tests {
         assert!(parse(&["--view", "mixer"]).is_err());
         assert!(parse(&["--window-size", "1440"]).is_err());
         assert!(parse(&["--window-size", "10x10"]).is_err());
+        assert!(parse(&["--session-dir"]).is_err());
+        assert!(parse(&["--session-dir", ""]).is_err());
         assert!(parse(&["--frobnicate"]).is_err());
     }
 }

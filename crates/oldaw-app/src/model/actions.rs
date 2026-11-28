@@ -545,8 +545,12 @@ impl AppModel {
 
     // ------------------------------------------------------------------ session
 
-    /// Folder new sessions are created in: beside the open session, else the home folder.
+    /// Folder new sessions are created in: the one named on the command line, else beside the
+    /// open session, else the home folder.
     pub fn default_session_parent(&self) -> PathBuf {
+        if let Some(dir) = &self.session_parent_override {
+            return dir.clone();
+        }
         self.session_dir
             .as_deref()
             .and_then(Path::parent)

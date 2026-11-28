@@ -198,6 +198,9 @@ pub struct AppModel {
     pub console_draft: ConsoleConfig,
     /// A loop start that was set before any loop end exists.
     pub loop_start_pending: Option<Frames>,
+    /// Folder the New session dialog starts in when the command line or the environment
+    /// names one (`--session-dir`, `OLDAW_SESSION_DIR`); it wins over the usual default.
+    pub session_parent_override: Option<PathBuf>,
 }
 
 impl AppModel {
@@ -230,6 +233,7 @@ impl AppModel {
             pre_record_target: actions::PRE_RECORD_DEFAULT_SECS,
             console_draft: actions::default_console_config(),
             loop_start_pending: None,
+            session_parent_override: None,
         }
     }
 
