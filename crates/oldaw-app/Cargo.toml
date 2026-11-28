@@ -1,0 +1,19 @@
+[package]
+name = "oldaw-app"
+description = "OpenLiveDAW desktop application (GPUI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "openlivedaw"
+path = "src/main.rs"
+
+[dependencies]
+gpui.workspace = true
+# Both are already in gpui 0.2.2's dependency graph (zero extra compile cost).
+# Hoist to [workspace.dependencies] when the workspace settles.
+async-channel = "2"
+unicode-segmentation = "1"
