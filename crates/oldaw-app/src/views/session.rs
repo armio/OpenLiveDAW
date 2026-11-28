@@ -149,7 +149,10 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
                         .truncate()
                         .text_size(px(text::LABEL))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(SharedString::from(take.name.clone())),
+                        .child(SharedString::from(format::take_title(
+                            take.number,
+                            &take.name,
+                        ))),
                 )
                 .child(
                     numeric(format!(

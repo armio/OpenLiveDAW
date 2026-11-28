@@ -63,6 +63,13 @@ fn class(n: u8) -> [u8; 16] {
     ]
 }
 
+/// Meta classes: `0d010101-02nn-0000-060e-2b3402060101`.
+fn meta_class(n: u8) -> Vec<u8> {
+    vec![
+        0x01, 0x01, 0x01, 0x0d, n, 0x02, 0x00, 0x00, 0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01,
+    ]
+}
+
 #[test]
 fn container_header_is_an_aaf_4k_compound_file() {
     let bytes = aaf_to_vec(&two_track_session()).unwrap();
@@ -591,11 +598,32 @@ fn stress_128_tracks_100_takes() {
     cfb::CompoundFile::open_strict(Cursor::new(&bytes)).unwrap();
 }
 
-/// Emulates LibAAF's `retrieveMetaDictionaryClass()` on the embedded
-/// MetaDictionary: every class definition needs a resolvable parent, an
-/// `IsConcrete` flag and property definitions with a local id, an optional
-/// flag and a type that resolves in the TypeDefinitions set. LibAAF finds
-/// the marker name through the *name* of the extension property.
+/// Emulates what LibAAF does with the embedded MetaDictionary
+/// (`retrieveMetaDictionaryClass()` in AAFCore.c) and checks that every
+/// property the writer emits ends up in LibAAF's class table, because LibAAF
+/// silently skips properties it has no definition for (and with them whole
+/// strong-reference subtrees).
+///
+/// * Every class definition needs `Identification`, `IsConcrete` and a
+///   `ParentClass` weak reference that resolves in ClassDefinitions; only
+///   InterchangeObject, MetaDefinition and MetaDictionary may be their own
+///   parent.
+/// * Every property definition needs `LocalIdentification`, `IsOptional` and
+///   `Type`. `Type` is a plain AUID on disk (AAF SDK: `AAF_TYPE(AUID)`,
+///   `OMFixedSizeProperty<aafUID_t>`; pyaaf2 writes the same), but LibAAF
+///   overlays an `aafWeakRef_t` on it: byte 4 of the AUID becomes the key
+///   size. Size 0 matches the first type definition; any other size has to
+///   match a prefix of a type key, which the legacy (non-SMPTE) type ids
+///   never do. On such a failure LibAAF abandons the rest of that class for
+///   this visit; the failing property itself stays attached, and a class is
+///   visited once for itself and once per descendant. So a class is complete
+///   in any iteration order if it has fewer unresolvable types than visits.
+/// * LibAAF finds the marker name through the *name* of the extension
+///   property (`CommentMarkerUser`).
+///
+/// The check assumes LibAAF's built-in table knows nothing, which is stricter
+/// than reality (`tools/libaaf_sim.py` runs the same emulation against the
+/// real table parsed from a LibAAF checkout).
 #[test]
 fn metadictionary_satisfies_libaaf_class_retrieval() {
     use std::collections::BTreeMap;
@@ -661,7 +689,22 @@ fn metadictionary_satisfies_libaaf_class_retrieval() {
         )
         .unwrap()
     };
+    let roots = [
+        class(0x01).to_vec(), // InterchangeObject
+        meta_class(0x24),     // MetaDefinition
+        meta_class(0x25),     // MetaDictionary
+    ];
+    // LibAAF's reading of PropertyDefinition::Type through aafWeakRef_t
+    let libaaf_resolves = |ty: &[u8]| -> bool {
+        let size = ty[4] as usize;
+        size == 0 || (size <= 11 && type_ids.iter().any(|k| k.starts_with(&ty[5..5 + size])))
+    };
+    struct PropDef {
+        pid: u16,
+        resolvable: bool,
+    }
     let mut parent_of: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+    let mut props_of: BTreeMap<Vec<u8>, Vec<PropDef>> = BTreeMap::new();
     let mut named_props: BTreeMap<String, (u16, Vec<u8>)> = BTreeMap::new(); // name -> (pid, class)
     let mut all_pids: BTreeMap<u16, String> = BTreeMap::new();
     for (key, sid) in &classes {
@@ -681,60 +724,80 @@ fn metadictionary_satisfies_libaaf_class_retrieval() {
             class_ids.contains_key(&parent[5..]),
             "parent class is defined"
         );
+        if parent[5..] == key[..] {
+            assert!(
+                roots.contains(key),
+                "LibAAF rejects a self-parented class other than the three roots"
+            );
+        }
         parent_of.insert(key.clone(), parent[5..].to_vec());
+        let mut defs = Vec::new();
         if let Some((_, sf, v)) = get(0x0009) {
             assert_eq!(*sf, 0x3A);
             for (pkey, psid) in members(*sid, &utf16(v), 0x0005) {
                 let pp = cfb.properties(psid);
-                let pget = |pid: u16| {
-                    &pp.iter()
+                let pfind = |pid: u16| {
+                    pp.iter()
                         .find(|x| x.0 == pid)
                         .unwrap_or_else(|| panic!("property definition lacks {pid:#x}"))
-                        .2
                 };
-                assert_eq!(pget(0x0005), &pkey);
-                let local = u16::from_le_bytes(pget(0x000d)[..].try_into().unwrap());
-                assert_eq!(pget(0x000c).len(), 1, "IsOptional");
-                let ty = pget(0x000b);
-                assert_eq!(
-                    &ty[..5],
-                    &[1, 0, 0x05, 0x00, 16],
-                    "weak ref: tag 1 (TypeDefinitions)"
-                );
-                assert!(type_ids.contains(&ty[5..]), "property type is defined");
-                let name = utf16(pget(0x0006));
+                assert_eq!(&pfind(0x0005).2, &pkey);
+                let local = u16::from_le_bytes(pfind(0x000d).2[..].try_into().unwrap());
+                assert_eq!(pfind(0x000c).2.len(), 1, "IsOptional");
+                let (_, sf, ty) = pfind(0x000b);
+                assert_eq!(*sf, 0x82, "Type is stored as plain data");
+                assert_eq!(ty.len(), 16, "Type is an AUID, not a weak reference");
+                assert!(type_ids.contains(ty), "property type is defined");
+                let name = utf16(&pfind(0x0006).2);
                 assert!(
                     all_pids.insert(local, name.clone()).is_none(),
                     "local id {local:#x} defined twice"
                 );
-                named_props.insert(name, (local, key.clone()));
+                // names repeat across classes ("Start", "Length", ...), but the
+                // ones LibAAF looks up by name must be unambiguous
+                assert!(
+                    named_props
+                        .insert(name.clone(), (local, key.clone()))
+                        .is_none()
+                        || !name.starts_with("CommentMarker"),
+                    "property name {name} defined twice"
+                );
+                defs.push(PropDef {
+                    pid: local,
+                    resolvable: libaaf_resolves(ty),
+                });
             }
         }
+        props_of.insert(key.clone(), defs);
     }
     // every chain of parents ends at a class that is its own parent
+    let chain = |start: &[u8]| -> Vec<Vec<u8>> {
+        let mut out = vec![start.to_vec()];
+        while parent_of[out.last().unwrap()] != *out.last().unwrap() {
+            let next = parent_of[out.last().unwrap()].clone();
+            out.push(next);
+            assert!(out.len() < 32, "parent chain loops");
+        }
+        out
+    };
+    // LibAAF visits a class once for itself and once for every descendant
+    let mut visits: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
     for start in parent_of.keys() {
-        let (mut cur, mut steps) = (start, 0);
-        while parent_of[cur] != *cur {
-            cur = &parent_of[cur];
-            steps += 1;
-            assert!(steps < 32, "parent chain loops");
+        for c in chain(start) {
+            *visits.entry(c).or_default() += 1;
         }
     }
-
+    let complete = |c: &[u8]| visits[c] > props_of[c].iter().filter(|p| !p.resolvable).count();
     // the marker name: property "CommentMarkerUser" on an ancestor of DescriptiveMarker
     let (pid, owner) = named_props
         .get("CommentMarkerUser")
         .expect("CommentMarkerUser is defined");
     assert!(*pid >= 0x8000, "extension properties use dynamic local ids");
-    let mut cur = class(0x41).to_vec(); // DescriptiveMarker
-    while cur != *owner {
-        let next = parent_of[&cur].clone();
-        assert_ne!(
-            next, cur,
-            "CommentMarkerUser is not defined on an ancestor of DescriptiveMarker"
-        );
-        cur = next;
-    }
+    assert!(
+        chain(&class(0x41)).contains(owner), // DescriptiveMarker
+        "CommentMarkerUser is not defined on an ancestor of DescriptiveMarker"
+    );
+    assert!(complete(owner), "LibAAF attaches every CommentMarker property");
     // ... and the marker object in the file carries exactly that property id
     let walk = libaaf_style_walk(&bytes);
     let marker = (0..walk.cfb.dir.len())
@@ -745,15 +808,31 @@ fn metadictionary_satisfies_libaaf_class_retrieval() {
         utf16(&props.iter().find(|p| p.0 == *pid).unwrap().2),
         "Find me"
     );
-    // every property written anywhere below Header is defined for its pid
+    // every property written anywhere below Header is defined on the object's
+    // class or one of its ancestors, in a class LibAAF attaches completely
     let header = walk.cfb.child(0, "Header-2").unwrap();
     let mut stack = vec![header];
     while let Some(sid) = stack.pop() {
+        let ent = &walk.cfb.dir[sid];
+        assert!(
+            parent_of.contains_key(&ent.clsid[..]),
+            "class of {} is not in the MetaDictionary",
+            ent.name
+        );
         for (pid, _, _) in walk.cfb.properties(sid) {
+            let owner = chain(&ent.clsid)
+                .into_iter()
+                .find(|c| props_of[c].iter().any(|p| p.pid == pid))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "property {pid:#06x} of {} is not defined for its class",
+                        ent.name
+                    )
+                });
             assert!(
-                all_pids.contains_key(&pid),
-                "property {pid:#06x} of {} is not in the MetaDictionary",
-                walk.cfb.dir[sid].name
+                complete(&owner),
+                "property {pid:#06x} of {} belongs to a class LibAAF may not finish reading",
+                ent.name
             );
         }
         stack.extend(

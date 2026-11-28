@@ -114,7 +114,10 @@ impl TimelineData {
                 TakeBlock {
                     start: take.timeline_start,
                     frames,
-                    label: format!("{}  {}", take.number, take.name),
+                    label: match take.name.trim() {
+                        "" => format::take_title(take.number, ""),
+                        name => format!("{}  {name}", take.number),
+                    },
                     detail: if live {
                         format!("REC {}", format::clock_hms(frames, sr)).into()
                     } else {

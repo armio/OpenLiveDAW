@@ -172,6 +172,15 @@ pub fn ellipsize(text: &str, max_chars: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
+/// What a take is called on screen: its name, or "Take N" while it has none (the engine
+/// starts takes unnamed).
+pub fn take_title(number: u32, name: &str) -> String {
+    match name.trim() {
+        "" => format!("Take {number}"),
+        name => name.to_string(),
+    }
+}
+
 /// Inclusive 1-based range label for a page of tracks: `"1–64"`.
 pub fn track_range(first_index: usize, count: usize) -> String {
     if count == 0 {
@@ -186,6 +195,13 @@ mod tests {
     use super::*;
 
     const SR: SampleRate = SampleRate::SR_48000;
+
+    #[test]
+    fn unnamed_takes_are_called_by_their_number() {
+        assert_eq!(take_title(3, ""), "Take 3");
+        assert_eq!(take_title(3, "  "), "Take 3");
+        assert_eq!(take_title(3, "Soundcheck"), "Soundcheck");
+    }
 
     #[test]
     fn clocks() {

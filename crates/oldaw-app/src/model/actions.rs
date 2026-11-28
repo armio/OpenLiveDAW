@@ -24,6 +24,9 @@ pub const PRE_RECORD_MAX_SECS: u32 = 120;
 pub const PRE_RECORD_STEP_SECS: u32 = 5;
 /// One tap of the track-count stepper in the New session dialog.
 pub const NEW_SESSION_TRACK_STEP: u16 = 8;
+/// Track count the New session dialog starts with when neither a session nor an audio device
+/// is open to take it from.
+pub const NEW_SESSION_DEFAULT_TRACKS: u16 = 48;
 /// Largest track count offered in the New session dialog.
 pub const NEW_SESSION_MAX_TRACKS: u16 = 128;
 /// Sample rates offered for a new session.
@@ -568,9 +571,12 @@ impl AppModel {
         if self.is_recording() {
             return self.warn("Stop recording before creating a new session.", now);
         }
-        let tracks = match self.tracks().len() {
-            0 => self.status.input_channels.clamp(2, NEW_SESSION_MAX_TRACKS),
-            n => (n as u16).min(NEW_SESSION_MAX_TRACKS),
+        // As many tracks as the open session has, else one per input of the open device,
+        // else a common console size (the device is often opened after the session).
+        let tracks = match (self.tracks().len(), self.status.input_channels) {
+            (0, 0) => NEW_SESSION_DEFAULT_TRACKS,
+            (0, inputs) => inputs.clamp(2, NEW_SESSION_MAX_TRACKS),
+            (n, _) => (n as u16).min(NEW_SESSION_MAX_TRACKS),
         };
         let device_rate = self
             .status

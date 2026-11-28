@@ -78,6 +78,21 @@ pub fn rates_label(rates: &[u32]) -> String {
     format!("{} kHz", list.join(" / "))
 }
 
+/// The sample rate offered for a device before the operator picks one: an explicit pick (or
+/// the rate the device is open at), else the session's rate (the engine refuses a device that
+/// runs at another rate than the open session), else the rate the device runs at right now
+/// (an AoIP device follows its network clock), else 48 kHz, else the first one it supports.
+/// A candidate the device does not support is skipped.
+pub fn default_rate(picked: Option<u32>, session_rate: Option<u32>, info: &DeviceInfo) -> u32 {
+    let supported = |hz: &u32| info.sample_rates.is_empty() || info.sample_rates.contains(hz);
+    [picked, session_rate, info.current_sample_rate, Some(48_000)]
+        .into_iter()
+        .flatten()
+        .find(supported)
+        .or(info.sample_rates.first().copied())
+        .unwrap_or(48_000)
+}
+
 pub struct SetupView {
     model: Entity<AppModel>,
     scroll: ScrollHandle,
@@ -126,13 +141,8 @@ impl SetupView {
             .clone();
         let is_open = open.is_some_and(|c| c.device == info.id);
         let open_rate = open.filter(|_| is_open).map(|c| c.sample_rate.hz());
-        let rate = self
-            .rate
-            .or(open_rate)
-            .or(info.current_sample_rate)
-            .filter(|hz| info.sample_rates.is_empty() || info.sample_rates.contains(hz))
-            .or(info.sample_rates.first().copied())
-            .unwrap_or(48_000);
+        let session_rate = model.session.as_ref().map(|s| s.sample_rate.hz());
+        let rate = default_rate(self.rate.or(open_rate), session_rate, &info);
         let options = buffer_options(info.buffer_frames_range);
         let open_buffer = open.filter(|_| is_open).and_then(|c| c.buffer_frames);
         let buffer = nearest_buffer(
@@ -727,5 +737,43 @@ mod tests {
         assert_eq!(latency_label(64, 96_000), "0.7 ms");
         assert_eq!(rates_label(&[44_100, 48_000, 96_000]), "44.1 / 48 / 96 kHz");
         assert_eq!(rates_label(&[]), "unknown rates");
+    }
+
+    #[test]
+    fn default_rate_follows_pick_session_device_then_48k() {
+        let info = |rates: &[u32], current: Option<u32>| DeviceInfo {
+            id: DeviceId {
+                backend: "sim".into(),
+                name: "Sim 64".into(),
+            },
+            max_inputs: 64,
+            max_outputs: 64,
+            sample_rates: rates.to_vec(),
+            current_sample_rate: current,
+            buffer_frames_range: None,
+            is_default_input: false,
+            is_default_output: false,
+        };
+        let all = [44_100, 48_000, 88_200, 96_000];
+        // Nothing known: 48 kHz, not the first rate in the list.
+        assert_eq!(default_rate(None, None, &info(&all, None)), 48_000);
+        // The device's running rate wins over 48 kHz, the session's over the device's,
+        // an explicit pick over everything.
+        assert_eq!(default_rate(None, None, &info(&all, Some(96_000))), 96_000);
+        assert_eq!(
+            default_rate(None, Some(44_100), &info(&all, Some(96_000))),
+            44_100
+        );
+        assert_eq!(
+            default_rate(Some(88_200), Some(44_100), &info(&all, Some(96_000))),
+            88_200
+        );
+        // Unsupported candidates are skipped.
+        assert_eq!(
+            default_rate(Some(192_000), Some(176_400), &info(&all, None)),
+            48_000
+        );
+        assert_eq!(default_rate(None, None, &info(&[44_100], None)), 44_100);
+        assert_eq!(default_rate(None, Some(96_000), &info(&[], None)), 96_000);
     }
 }

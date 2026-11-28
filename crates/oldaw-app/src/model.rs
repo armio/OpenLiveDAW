@@ -12,8 +12,8 @@ use std::time::Instant;
 
 use chrono::{Local, Timelike};
 use oldaw_core::engine_api::{
-    Alert, AlertKind, ConsoleState, DeviceConfig, DeviceInfo, EngineCommand, EngineControl,
-    EngineEvent, EngineStatus, PreflightCheck, Severity, TransportState,
+    Alert, AlertKind, ConsoleState, DeviceConfig, DeviceInfo, DeviceState, EngineCommand,
+    EngineControl, EngineEvent, EngineStatus, PreflightCheck, Severity, TransportState,
 };
 use oldaw_core::meter::MeterBallistics;
 use oldaw_core::session::ConsoleConfig;
@@ -593,13 +593,50 @@ impl AppModel {
 
     // -------------------------------------------------------------- transport
 
-    /// RECORD was tapped.
+    /// RECORD was tapped. When something the operator has to do first is missing, say what and
+    /// where instead of sending a command the engine would refuse; anything else the engine
+    /// refuses comes back as an alert.
     pub fn press_record(&mut self, now: Instant) {
         if self.is_recording() {
             self.push_toast(ToastTone::Info, "Already recording.".into(), None, now);
+        } else if let Some(reason) = self.record_blocker() {
+            self.push_toast(ToastTone::Warning, reason.into(), None, now);
         } else {
             self.engine.send(EngineCommand::Record);
         }
+    }
+
+    /// Why RECORD cannot start a take right now, with the step that fixes it. `None` when
+    /// nothing the UI can see stands in the way.
+    pub fn record_blocker(&self) -> Option<&'static str> {
+        let Some(session) = self.session.as_ref() else {
+            return Some(
+                "Cannot record: no session is open. Go to SESSION and tap New session (or \
+                 Open session).",
+            );
+        };
+        match self.status.device {
+            DeviceState::Closed => {
+                return Some(
+                    "Cannot record: no audio device is open. Go to SETUP, pick the console's \
+                     audio device and tap Open device.",
+                );
+            }
+            DeviceState::Reconnecting => {
+                return Some(
+                    "Cannot record: the audio device is not delivering audio. Check its \
+                     connection, then go to SETUP and open it again.",
+                );
+            }
+            DeviceState::Running => {}
+        }
+        if !session.tracks.iter().any(|t| t.armed && t.input.is_some()) {
+            return Some(
+                "Cannot record: no track is armed. Go to TRACKS and arm the tracks to record \
+                 (Arm all).",
+            );
+        }
+        None
     }
 
     /// PLAY was tapped.
@@ -875,7 +912,7 @@ impl AppModel {
             Some(take) => format!(
                 "{} has been recording for {} on {} tracks. Stopping ends the take and \
                  finalizes its files.",
-                take.name,
+                format::take_title(take.number, &take.name),
                 format::clock_hms(self.status.take_frames, sr),
                 take.files.len()
             ),
@@ -1532,6 +1569,47 @@ mod tests {
     }
 
     #[test]
+    fn record_says_what_is_missing_instead_of_sending_a_refused_command() {
+        // No session, no device: the session comes first.
+        let (engine, mut model, now) = setup(DemoConfig {
+            open_session: false,
+            open_device: false,
+            ..DemoConfig::default()
+        });
+        model.press_record(now);
+        let text = model.toasts.back().unwrap().text.clone();
+        assert!(text.contains("no session is open") && text.contains("SESSION"));
+        assert!(engine.sent().is_empty());
+
+        // A session but no device.
+        let (engine, mut model, now) = setup(DemoConfig {
+            open_device: false,
+            ..plain()
+        });
+        model.press_record(now);
+        let text = model.toasts.back().unwrap().text.clone();
+        assert!(text.contains("no audio device is open") && text.contains("SETUP"));
+        assert!(engine.sent().is_empty());
+
+        // Session and device, nothing armed.
+        let (engine, mut model, now) = setup(plain());
+        assert_eq!(model.record_blocker(), None);
+        model.arm_all(false, now);
+        model.tick(now);
+        engine.sent();
+        model.press_record(now);
+        let text = model.toasts.back().unwrap().text.clone();
+        assert!(text.contains("no track is armed") && text.contains("TRACKS"));
+        assert!(engine.sent().is_empty());
+
+        // Everything in place: the command goes out.
+        model.arm_all(true, now);
+        model.tick(now);
+        model.press_record(now);
+        assert_eq!(engine.sent().last(), Some(&EngineCommand::Record));
+    }
+
+    #[test]
     fn demo_can_start_without_session_or_device() {
         let (_engine, mut model, now) = setup(DemoConfig {
             open_session: false,
@@ -1544,7 +1622,7 @@ mod tests {
         model.open_new_session_dialog(now);
         assert!(matches!(
             model.dialog,
-            Some(Dialog::NewSession { tracks: 2, .. })
+            Some(Dialog::NewSession { tracks: 48, .. })
         ));
         model.add_marker(now);
         assert!(model.toasts.back().unwrap().text.contains("No session"));
