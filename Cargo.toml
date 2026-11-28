@@ -16,6 +16,8 @@ oldaw-core = { path = "crates/oldaw-core" }
 oldaw-bwf = { path = "crates/oldaw-bwf" }
 oldaw-aaf = { path = "crates/oldaw-aaf" }
 oldaw-console = { path = "crates/oldaw-console" }
+oldaw-engine = { path = "crates/oldaw-engine" }
+oldaw-export = { path = "crates/oldaw-export" }
 
 # UI
 gpui = "0.2.2"

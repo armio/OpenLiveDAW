@@ -1,0 +1,14 @@
+[package]
+name = "oldaw-aaf"
+description = "Pure-Rust AAF (Advanced Authoring Format) writer for audio sessions with linked Broadcast WAV media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
