@@ -1,8 +1,39 @@
-"""Simulate LibAAF's class-table construction (aafclass_setDefaultClasses +
-retrieveMetaDictionaryClass) on an AAF file and report properties LibAAF
-would skip. Reads LibAAF sources as text only."""
-import sys, re, struct, uuid, json
+#!/usr/bin/env python3
+"""Check an AAF file against LibAAF's class table (LibAAF is the reader Ardour uses).
+
+LibAAF only keeps the properties it has a definition for: its built-in table
+(aafclass_setDefaultClasses() in src/AAFCore/AAFClass.c) plus whatever
+retrieveMetaDictionaryClass() (src/AAFCore/AAFCore.c) accepts from the file's
+MetaDictionary. A property without a definition is skipped with a warning,
+and with it the whole strong-reference subtree below it.
+
+This script rebuilds that table without running any LibAAF code: it parses
+the three source files as text (property ids, class ids, built-in table),
+replays retrieveMetaDictionaryClass() on the file's MetaDictionary and then
+walks every object below Header. It prints
+
+    ERR ...            class retrievals LibAAF abandons (see below)
+    UNKNOWN PROP ...   properties LibAAF would skip      <- must be empty
+    UNKNOWN CLASS ...  objects whose class LibAAF cannot find  <- must be empty
+
+Six ERR lines are expected for every file with the standard MetaDictionary
+(pyaaf2's and the AAF SDK's included): PropertyDefinition::Type is an AUID on
+disk, LibAAF overlays an aafWeakRef_t on it (byte 4 = key size), and the six
+properties with a legacy, non-SMPTE type id cannot be looked up that way.
+The failing property stays attached and the class is revisited once per
+subclass, which is why nothing the writer emits is lost.
+
+Usage (needs pyaaf2 for its compound-file reader):
+
+    python3 crates/oldaw-aaf/tools/libaaf_sim.py /path/to/LibAAF/LibAAF file.aaf [more.aaf ...]
+
+where the first argument is the directory of a LibAAF checkout that contains
+include/libaaf/ and src/AAFCore/. Exit status 1 if anything is unknown.
+"""
+import copy, re, struct, sys, uuid
 from aaf2.cfb import CompoundFileBinary
+if len(sys.argv) < 3:
+    sys.exit(__doc__)
 L = sys.argv[1]           # LibAAF dir
 pids = {}
 for m in re.finditer(r'#define\s+(PID_\w+)\s+(0x[0-9A-Fa-f]+)', open(L+'/include/libaaf/AAFDefs/AAFPropertyIDs.h').read()):
@@ -114,9 +145,11 @@ def run(path):
     for k, n in sorted(unknown.items()): print('  UNKNOWN PROP', k[0], hex(k[1]), 'x', n)
     for k in sorted(noclass): print('  UNKNOWN CLASS', k)
     return errs, unknown, noclass
-print('default table: %d classes, %d props' % (len(table), ndefault))
-import copy
+print('LibAAF built-in table: %d classes, %d properties' % (len(table), ndefault))
 base = copy.deepcopy(table)
+bad = False
 for f in sys.argv[2:]:
     table = copy.deepcopy(base)
-    run(f)
+    errs, unknown, noclass = run(f)
+    bad = bad or bool(unknown) or bool(noclass)
+sys.exit(1 if bad else 0)

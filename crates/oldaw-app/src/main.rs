@@ -9,6 +9,8 @@ mod assets;
 mod chrome;
 mod components;
 mod demo_engine;
+#[cfg(test)]
+mod engine_tests;
 mod file_dialog;
 mod format;
 mod gesture;
@@ -22,7 +24,7 @@ mod views;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px,
@@ -45,6 +47,7 @@ are always listed, so the whole flow can be tried without hardware.
 
 Options:
   --demo                Use the in-memory demo engine (no audio device, nothing on disk)
+  --session FILE        Open this session file (*.oldaw) at start-up
   --session-dir DIR     Folder the New session dialog starts in (default: the folder of
                         the open session, else ~/OpenLiveDAW Sessions)
   --tracks N            Demo: number of tracks, 1-512 (default 48)
@@ -74,6 +77,8 @@ struct Options {
     window_size: (f32, f32),
     /// Folder the New session dialog starts in, when given.
     session_dir: Option<PathBuf>,
+    /// Session file to open at start-up.
+    session: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -88,6 +93,7 @@ impl Default for Options {
             view: ViewId::Meters,
             window_size: (theme::size::WINDOW_W, theme::size::WINDOW_H),
             session_dir: None,
+            session: None,
         }
     }
 }
@@ -134,6 +140,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Invocation, Stri
                 let text = value("--window-size")?;
                 options.window_size = parse_size(&text)
                     .ok_or_else(|| format!("--window-size: expected WxH, got {text:?}"))?;
+            }
+            "--session" => {
+                let text = value("--session")?;
+                if text.is_empty() {
+                    return Err("--session: expected a session file".into());
+                }
+                options.session = Some(PathBuf::from(text));
             }
             "--session-dir" => {
                 let text = value("--session-dir")?;
@@ -267,6 +280,7 @@ fn main() {
         real,
     } = create_engine(&options);
     let session_dir = session_dir_override(&options);
+    let session_file = options.session.clone();
 
     Application::new()
         .with_assets(assets::Assets)
@@ -325,6 +339,9 @@ fn main() {
                     model.set_view(start_view);
                     // The real engine lists devices only when asked.
                     model.refresh_devices();
+                    if let Some(file) = session_file.clone() {
+                        model.open_session_file(file, Instant::now());
+                    }
                     model
                 });
                 cx.new(|cx| Shell::new(model, window, cx))
@@ -374,6 +391,8 @@ mod tests {
             "1920x1080",
             "--session-dir",
             "/tmp/sessions",
+            "--session",
+            "/tmp/sessions/Show/Show.oldaw",
         ]);
         assert_eq!(
             parsed,
@@ -387,6 +406,7 @@ mod tests {
                 view: ViewId::Tracks,
                 window_size: (1920.0, 1080.0),
                 session_dir: Some(PathBuf::from("/tmp/sessions")),
+                session: Some(PathBuf::from("/tmp/sessions/Show/Show.oldaw")),
             }))
         );
         assert_eq!(parse(&["--help", "--bogus"]), Ok(Invocation::Help));
@@ -400,6 +420,7 @@ mod tests {
         assert!(parse(&["--view", "mixer"]).is_err());
         assert!(parse(&["--window-size", "1440"]).is_err());
         assert!(parse(&["--window-size", "10x10"]).is_err());
+        assert!(parse(&["--session"]).is_err());
         assert!(parse(&["--session-dir"]).is_err());
         assert!(parse(&["--session-dir", ""]).is_err());
         assert!(parse(&["--frobnicate"]).is_err());

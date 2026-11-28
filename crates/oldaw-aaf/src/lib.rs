@@ -122,6 +122,20 @@
 //! * Each file descriptor has exactly one `NetworkLocator`.
 //! * Objects only carry properties their class defines in the embedded
 //!   MetaDictionary (the SDK looks every property up by id).
+//! * LibAAF keeps only the properties it has a definition for: a built-in
+//!   table plus what it accepts from the file's MetaDictionary; anything else
+//!   is skipped together with the objects below it. Extension properties
+//!   (the marker name and colour) are found by their *name* in the
+//!   MetaDictionary. `PropertyDefinition::Type` is a plain AUID on disk (AAF
+//!   SDK and pyaaf2 agree), which LibAAF reads through a weak-reference
+//!   overlay: the lookup fails for the six properties with a legacy type id,
+//!   which costs the rest of that class for one visit only, because the
+//!   class is visited again for every subclass. `tests/container.rs`
+//!   emulates this; `tools/libaaf_sim.py` replays it against a LibAAF
+//!   checkout and lists any property LibAAF would skip (none).
+//! * LibAAF takes channel count, sample size and sample count from the
+//!   `WAVEDescriptor` summary, so the summary is a complete 44-byte header
+//!   including the `data` chunk size (clamped to 4 GiB for RF64 files).
 //!
 //! # Guarantees
 //!

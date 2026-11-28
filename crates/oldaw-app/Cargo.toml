@@ -28,6 +28,9 @@ unicode-segmentation = "1.12"
 # (alsa 0.11 needs >= 0.2.178). Remove it when gpui no longer pulls xattr 0.2.x.
 libc = ">=0.2.178, <0.2.190"
 
+[dev-dependencies]
+tempfile.workspace = true
+
 # On macOS compile the Metal shaders at run time. Without this gpui's build script
 # calls `xcrun metal`, which needs full Xcode plus the separately downloaded Metal
 # toolchain; with it the Xcode Command Line Tools are enough.

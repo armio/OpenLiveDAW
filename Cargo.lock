@@ -3729,6 +3729,7 @@ dependencies = [
  "log",
  "oldaw-core",
  "oldaw-engine",
+ "tempfile",
  "unicode-segmentation",
  "uuid",
 ]

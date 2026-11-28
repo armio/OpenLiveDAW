@@ -244,6 +244,39 @@ fn output_is_deterministic_with_a_seed() {
     assert_eq!(aaf_to_vec(&big).unwrap(), aaf_to_vec(&big).unwrap());
 }
 
+/// FNV-1a, enough to pin a file's content without a hashing dependency.
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// The in-process comparison above cannot see differences between runs
+/// (per-process hasher seeds, addresses, the clock) or between platforms.
+/// This pins the seeded output itself. If the writer's output changes on
+/// purpose, update the constants with the values the failure prints.
+#[cfg(unix)]
+#[test]
+fn seeded_output_is_stable_across_processes_and_platforms() {
+    const SMALL_4K: (usize, u64) = (0x6_7000, 0xe235_f75d_95a2_5079);
+    const SMALL_512: (usize, u64) = (0x6_3400, 0x7693_df0b_60fc_6972);
+    const LIVE_64X3: (usize, u64) = (0x14_d000, 0x0f3d_cff4_aac9_50a6);
+    let small = two_track_session();
+    let a = aaf_to_vec(&small).unwrap();
+    let b = aaf_to_vec_with(&small, AafSectorSize::S512).unwrap();
+    let c = aaf_to_vec(&live_session(64, 3, 48_000)).unwrap();
+    let got = [
+        (a.len(), fnv1a64(&a)),
+        (b.len(), fnv1a64(&b)),
+        (c.len(), fnv1a64(&c)),
+    ];
+    assert_eq!(
+        got,
+        [SMALL_4K, SMALL_512, LIVE_64X3],
+        "seeded output changed: {got:#x?}"
+    );
+}
+
 #[test]
 fn write_aaf_to_and_write_aaf_produce_the_same_file() {
     let comp = two_track_session();
@@ -797,7 +830,10 @@ fn metadictionary_satisfies_libaaf_class_retrieval() {
         chain(&class(0x41)).contains(owner), // DescriptiveMarker
         "CommentMarkerUser is not defined on an ancestor of DescriptiveMarker"
     );
-    assert!(complete(owner), "LibAAF attaches every CommentMarker property");
+    assert!(
+        complete(owner),
+        "LibAAF attaches every CommentMarker property"
+    );
     // ... and the marker object in the file carries exactly that property id
     let walk = libaaf_style_walk(&bytes);
     let marker = (0..walk.cfb.dir.len())
