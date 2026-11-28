@@ -334,3 +334,15 @@ pub fn assert_ramp_with_gaps(
     }
     (first, silent)
 }
+
+/// Assert that a session file holds exactly the session the front end built from
+/// the engine's events. Only the journal position differs: it is bookkeeping of
+/// the store and not part of what events describe.
+pub fn assert_saved_matches(saved: &Session, mirror: &Session) {
+    let mut saved = saved.clone();
+    saved.journal_seq = mirror.journal_seq;
+    assert_eq!(saved.tracks, mirror.tracks);
+    assert_eq!(saved.takes, mirror.takes);
+    assert_eq!(saved.markers, mirror.markers);
+    assert_eq!(&saved, mirror, "the saved session differs from the mirror");
+}

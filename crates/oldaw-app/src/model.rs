@@ -16,10 +16,15 @@ use oldaw_core::engine_api::{
     EngineEvent, EngineStatus, PreflightCheck, Severity, TransportState,
 };
 use oldaw_core::meter::MeterBallistics;
-use oldaw_core::{Frames, MarkerKind, SampleRate, Session, SessionEvent, Track, TrackId};
+use oldaw_core::session::ConsoleConfig;
+use oldaw_core::{
+    Frames, MarkerId, MarkerKind, SampleRate, Session, SessionEvent, Track, TrackId,
+};
 
 use crate::format;
 use crate::theme::timing;
+
+mod actions;
 
 /// The five destinations of the navigation rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -67,6 +72,8 @@ pub struct Toast {
     pub text: String,
     /// Command that reverses the action this toast reports.
     pub undo: Option<EngineCommand>,
+    /// Marker this toast reports; the toast then offers Rename.
+    pub rename_marker: Option<MarkerId>,
     pub expires: Instant,
 }
 
@@ -86,6 +93,23 @@ pub enum Dialog {
     ConfirmStop,
     /// The window was asked to close while recording.
     ConfirmQuitWhileRecording,
+    /// Text entry: new name of a track.
+    RenameTrack { id: TrackId },
+    /// Text entry: new name of a marker, with a Delete button.
+    EditMarker { id: MarkerId },
+    /// Text entry: new name of the session.
+    RenameSession,
+    /// Text entry: host name or address of the console.
+    ConsoleHost,
+    /// Text entry (session name) plus track count, sample rate and parent folder.
+    NewSession { tracks: u16, sample_rate: SampleRate, folder: PathBuf },
+}
+
+impl Dialog {
+    /// Whether the dialog contains the text field (and therefore owns the keyboard).
+    pub fn has_text_field(&self) -> bool {
+        !matches!(self, Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording)
+    }
 }
 
 /// What the time display in the top bar shows. Compared between ticks so the display is
@@ -149,6 +173,15 @@ pub struct AppModel {
     next_id: u64,
     /// `AddMarker` commands sent and not yet echoed; their markers get an Undo toast.
     pending_marker_toasts: u32,
+    /// The engine is the in-memory demo: platform file dialogs are stubbed.
+    pub demo_mode: bool,
+    /// Requested pre-record length in seconds (the status only reports what is held).
+    pub pre_record_target: u32,
+    /// Console settings as edited in Setup. Mirrors the session's configuration while one
+    /// is set and keeps the host and options while the console link is off.
+    pub console_draft: ConsoleConfig,
+    /// A loop start that was set before any loop end exists.
+    pub loop_start_pending: Option<Frames>,
 }
 
 impl AppModel {
@@ -177,6 +210,10 @@ impl AppModel {
             events: Vec::new(),
             next_id: 1,
             pending_marker_toasts: 0,
+            demo_mode: false,
+            pre_record_target: actions::PRE_RECORD_DEFAULT_SECS,
+            console_draft: actions::default_console_config(),
+            loop_start_pending: None,
         }
     }
 
@@ -335,9 +372,16 @@ impl AppModel {
             EngineEvent::DeviceOpened { config, .. } => self.device_config = Some(config),
             EngineEvent::DeviceClosed => self.device_config = None,
             EngineEvent::SessionOpened { session, dir, report } => {
+                if let Some(console) = session.console.clone() {
+                    self.console_draft = console;
+                }
                 self.session = Some(*session);
                 self.session_dir = Some(dir);
                 self.selected_track = None;
+                self.loop_start_pending = None;
+                if self.dialog.as_ref().is_some_and(Dialog::has_text_field) {
+                    self.dialog = None;
+                }
                 if report.replayed > 0 || !report.interrupted_takes.is_empty() {
                     self.push_toast(
                         ToastTone::Info,
@@ -351,6 +395,12 @@ impl AppModel {
                 self.session = None;
                 self.session_dir = None;
                 self.selected_track = None;
+                self.loop_start_pending = None;
+                if self.dialog.as_ref().is_some_and(|d| {
+                    d.has_text_field() && !matches!(d, Dialog::NewSession { .. })
+                }) {
+                    self.dialog = None;
+                }
             }
             EngineEvent::Session { event, .. } => return self.apply_session_event(event, now),
             EngineEvent::Transport { state } => {
@@ -392,13 +442,33 @@ impl AppModel {
                     let undo = EngineCommand::Edit {
                         event: SessionEvent::MarkerRemoved { id: marker.id },
                     };
+                    let id = marker.id;
                     self.push_toast(ToastTone::Success, text, Some(undo), now);
+                    if let Some(toast) = self.toasts.back_mut() {
+                        toast.rename_marker = Some(id);
+                    }
                 }
+                true
+            }
+            SessionEvent::MarkerRemoved { id } => {
+                if self.dialog == Some(Dialog::EditMarker { id: *id }) {
+                    self.dialog = None;
+                }
+                self.toasts.iter_mut().filter(|t| t.rename_marker == Some(*id)).for_each(|t| {
+                    t.rename_marker = None;
+                });
+                true
+            }
+            SessionEvent::ConsoleConfigChanged { console: Some(console) } => {
+                self.console_draft = console.clone();
                 true
             }
             SessionEvent::TrackRemoved { id } => {
                 if self.selected_track == Some(*id) {
                     self.selected_track = None;
+                }
+                if self.dialog == Some(Dialog::RenameTrack { id: *id }) {
+                    self.dialog = None;
                 }
                 true
             }
@@ -438,7 +508,14 @@ impl AppModel {
         self.toasts.retain(|t| t.text != text);
         let lifetime = if tone == ToastTone::Warning { timing::TOAST_LONG } else { timing::TOAST };
         let id = self.next_id();
-        self.toasts.push_back(Toast { id, tone, text, undo, expires: now + lifetime });
+        self.toasts.push_back(Toast {
+            id,
+            tone,
+            text,
+            undo,
+            rename_marker: None,
+            expires: now + lifetime,
+        });
         while self.toasts.len() > timing::TOAST_MAX_VISIBLE {
             self.toasts.pop_front();
         }
@@ -785,7 +862,7 @@ mod tests {
     }
 
     fn plain() -> DemoConfig {
-        DemoConfig { tracks: 48, prepopulate: false, script: Vec::new() }
+        DemoConfig { tracks: 48, prepopulate: false, ..DemoConfig::default() }
     }
 
     #[test]
@@ -943,6 +1020,7 @@ mod tests {
             tracks: 8,
             prepopulate: false,
             script: DemoConfig::sample_alert_script(),
+            ..DemoConfig::default()
         });
         engine.advance(3.0);
         model.tick(now + Duration::from_secs(3));

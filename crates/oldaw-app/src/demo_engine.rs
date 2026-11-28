@@ -144,11 +144,21 @@ pub struct DemoConfig {
     pub prepopulate: bool,
     /// `(seconds after start, action)` pairs, ascending.
     pub script: Vec<(f64, DemoAction)>,
+    /// Start with the demo session open (off shows the "No session open" state).
+    pub open_session: bool,
+    /// Start with the audio device open (off shows the "Choose an audio device" state).
+    pub open_device: bool,
 }
 
 impl Default for DemoConfig {
     fn default() -> Self {
-        DemoConfig { tracks: 48, prepopulate: true, script: Vec::new() }
+        DemoConfig {
+            tracks: 48,
+            prepopulate: true,
+            script: Vec::new(),
+            open_session: true,
+            open_device: true,
+        }
     }
 }
 
@@ -261,14 +271,18 @@ impl DemoCore {
             stopped: false,
         };
         core.events.push(EngineEvent::Devices { devices: core.devices.clone() });
-        core.open_device(device);
-        let session = demo_session(tracks, config.prepopulate);
-        core.events.push(EngineEvent::SessionOpened {
-            session: Box::new(session.clone()),
-            dir: core.session_dir.clone(),
-            report: Default::default(),
-        });
-        core.session = Some(session);
+        if config.open_device {
+            core.open_device(device);
+        }
+        if config.open_session {
+            let session = demo_session(tracks, config.prepopulate);
+            core.events.push(EngineEvent::SessionOpened {
+                session: Box::new(session.clone()),
+                dir: core.session_dir.clone(),
+                report: Default::default(),
+            });
+            core.session = Some(session);
+        }
         core.status.console = ConsoleState::Connected;
         core.events.push(EngineEvent::ConsoleChanged {
             state: ConsoleState::Connected,
@@ -519,7 +533,25 @@ impl DemoCore {
             self.reject("Edit refused: takes are created by recording.");
             return;
         }
-        self.commit(event);
+        let console = match &event {
+            SessionEvent::ConsoleConfigChanged { console } => Some(console.clone()),
+            _ => None,
+        };
+        if self.commit(event)
+            && let Some(console) = console
+        {
+            // The demo console link follows the configuration at once.
+            let (state, description) = match console {
+                Some(config) if !config.host.trim().is_empty() => (
+                    ConsoleState::Connected,
+                    format!("Yamaha DM5 Compact at {}:{} (demo)", config.host.trim(), config.port),
+                ),
+                Some(_) => (ConsoleState::Connecting, "No console host set".to_string()),
+                None => (ConsoleState::Disabled, "Console link off".to_string()),
+            };
+            self.status.console = state;
+            self.events.push(EngineEvent::ConsoleChanged { state, description });
+        }
     }
 
     fn record(&mut self) {
@@ -863,6 +895,15 @@ fn demo_session(tracks: u16, prepopulate: bool) -> Session {
     let sr = SampleRate::SR_48000;
     let name = format!("Demo Show {}", Local::now().format("%Y-%m-%d"));
     let mut session = Session::new(name, sr, SampleFormat::Pcm24);
+    session.console = Some(oldaw_core::session::ConsoleConfig {
+        protocol: "yamaha-rcp".into(),
+        host: "192.168.1.50".into(),
+        port: 49280,
+        sync_names: true,
+        sync_colors: true,
+        scene_markers: true,
+        first_channel: 0,
+    });
     let base = session.next_track_id().0;
     let list: Vec<Track> = (0..tracks as usize)
         .map(|i| {
@@ -1079,7 +1120,7 @@ mod tests {
     use super::*;
 
     fn core(tracks: u16) -> (DemoCore, Vec<EngineEvent>) {
-        let mut core = DemoCore::new(DemoConfig { tracks, prepopulate: false, script: Vec::new() });
+        let mut core = DemoCore::new(DemoConfig { tracks, prepopulate: false, ..DemoConfig::default() });
         let mut events = Vec::new();
         core.drain_events(&mut events);
         (core, events)
@@ -1424,6 +1465,7 @@ mod tests {
             tracks: 8,
             prepopulate: false,
             script: DemoConfig::sample_alert_script(),
+            ..DemoConfig::default()
         });
         drain(&mut core);
         core.handle(EngineCommand::Record);
@@ -1508,7 +1550,7 @@ mod tests {
     #[test]
     fn threaded_engine_answers_through_the_trait() {
         let engine: Arc<dyn EngineControl> =
-            DemoEngine::start(DemoConfig { tracks: 16, prepopulate: false, script: Vec::new() });
+            DemoEngine::start(DemoConfig { tracks: 16, prepopulate: false, ..DemoConfig::default() });
         let mut events = Vec::new();
         engine.poll_events(&mut events);
         assert!(events.iter().any(|e| matches!(e, EngineEvent::SessionOpened { .. })));
