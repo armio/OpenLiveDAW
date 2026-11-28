@@ -13,6 +13,7 @@ use chrono::{DateTime, Utc};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use oldaw_bwf::ixml::{IxmlInfo, IxmlTrack};
 use oldaw_bwf::{BextInfo, BwfError, BwfWriter, SyncMode, WavSpec, WriterOptions};
+use oldaw_core::peaks::{DEFAULT_FRAMES_PER_PEAK, PeakWriter};
 use oldaw_core::{SampleRate, TakeId, TrackId};
 use std::collections::VecDeque;
 use std::fs::OpenOptions;
@@ -40,6 +41,9 @@ const MAX_IDLE_GAPS: usize = 64;
 
 const ORIGINATOR: &str = "OpenLiveDAW";
 
+/// Silence for the peak files when dropped blocks are replaced.
+static SILENT_FRAMES: [f32; CHUNK_FRAMES] = [0.0; CHUNK_FRAMES];
+
 /// One file of a take to be recorded.
 #[derive(Clone, Debug)]
 pub(crate) struct TrackSpec {
@@ -51,6 +55,9 @@ pub(crate) struct TrackSpec {
     pub channel: usize,
     /// Absolute path of the file to create.
     pub path: PathBuf,
+    /// Absolute path of the waveform peak file written next to it, if any. Peak
+    /// files are a cache: failing to write one never affects the audio file.
+    pub peak_path: Option<PathBuf>,
 }
 
 /// Everything the writer needs to start a take.
@@ -348,10 +355,40 @@ pub(crate) fn encode_channel(
     oldaw_bwf::encode_from_f32(format, scratch, out);
 }
 
+/// Feed the peak file of a track with the samples just encoded into `encoded`.
+///
+/// The peaks are computed from the samples as the file stores them (quantized and
+/// clipped by the encoding), not from the device's floats: that way a peak file
+/// rebuilt from the audio later is identical to the one written while recording.
+/// `samples` holds the device's floats on entry and is used as scratch.
+fn feed_peaks(
+    peaks: &mut PeakWriter,
+    format: oldaw_bwf::SampleFormat,
+    encoded: &[u8],
+    samples: &mut [f32],
+) {
+    if format != oldaw_bwf::SampleFormat::Float32 {
+        oldaw_bwf::decode_to_f32(format, encoded, samples);
+    }
+    peaks.write(samples);
+}
+
+/// Create the peak file of one track. `Err` carries the text for the log.
+fn create_peak_writer(path: &std::path::Path, sample_rate: u32) -> Result<PeakWriter, String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    PeakWriter::create(path, sample_rate, DEFAULT_FRAMES_PER_PEAK)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 struct TrackFile {
     track: TrackId,
     channel: usize,
     writer: Option<BwfWriter>,
+    /// The waveform cache of this file; `None` when it could not be written.
+    peaks: Option<PeakWriter>,
+    peak_path: Option<PathBuf>,
     pending: Vec<u8>,
     pending_since: Option<Instant>,
     /// Set once the file is closed.
@@ -372,9 +409,32 @@ struct ActiveTake {
     /// A dropout still open for merging: `(at, end)` in take frames.
     open_dropout: Option<(u64, u64)>,
     disk_full: bool,
+    /// A peak file problem was already logged for this take.
+    peak_error_logged: bool,
 }
 
 impl ActiveTake {
+    /// Give up on the peak file of a track: it is a cache and is rebuilt from the
+    /// audio later. Logged once per take, never reported as a recording problem.
+    fn drop_peaks(&mut self, index: usize, error: &dyn std::fmt::Display) {
+        let t = &mut self.tracks[index];
+        if t.peaks.take().is_none() {
+            return;
+        }
+        if let Some(path) = &t.peak_path {
+            // A partial file would be mistaken for a short take: remove it.
+            let _ = std::fs::remove_file(path);
+        }
+        if !self.peak_error_logged {
+            self.peak_error_logged = true;
+            log::warn!(
+                "waveform peaks are not being written for take {:?} ({error}); the audio is \
+                 not affected and the peaks are rebuilt later",
+                self.id
+            );
+        }
+    }
+
     fn live_tracks(&self) -> usize {
         self.tracks.iter().filter(|t| t.writer.is_some()).count()
     }
@@ -391,6 +451,13 @@ impl ActiveTake {
         let t = &mut self.tracks[index];
         t.pending.clear();
         t.pending_since = None;
+        // The peaks already cover audio that never reached the file: discard them,
+        // they are rebuilt from the file after the take.
+        if t.peaks.take().is_some()
+            && let Some(path) = &t.peak_path
+        {
+            let _ = std::fs::remove_file(path);
+        }
         let mut frames = 0;
         if let Some(w) = t.writer.take() {
             let checkpointed = w.checkpointed_frames();
@@ -422,6 +489,10 @@ impl ActiveTake {
             Ok(()) => {
                 t.pending.clear();
                 t.pending_since = None;
+                // Let the waveform grow with the file (no sync: it is a cache).
+                if let Some(Err(e)) = t.peaks.as_mut().map(PeakWriter::flush) {
+                    self.drop_peaks(index, &e);
+                }
             }
             Err(e) => self.fail_track(index, &e, events),
         }
@@ -459,6 +530,7 @@ impl ActiveTake {
             if t.writer.is_none() {
                 continue;
             }
+            let before = t.pending.len();
             encode_channel(
                 self.format,
                 interleaved,
@@ -467,6 +539,9 @@ impl ActiveTake {
                 scratch,
                 &mut t.pending,
             );
+            if let Some(peaks) = t.peaks.as_mut() {
+                feed_peaks(peaks, self.format, &t.pending[before..], scratch);
+            }
             t.pending_since.get_or_insert(now);
             if t.pending.len() >= FLUSH_BYTES {
                 self.flush_track(i, events);
@@ -490,6 +565,9 @@ impl ActiveTake {
                 // All-zero bytes are silence in every supported encoding.
                 let len = t.pending.len() + n * bytes_per_frame;
                 t.pending.resize(len, 0);
+                if let Some(peaks) = t.peaks.as_mut() {
+                    peaks.write(&SILENT_FRAMES[..n]);
+                }
                 t.pending_since.get_or_insert(now);
                 if t.pending.len() >= FLUSH_BYTES {
                     self.flush_track(i, events);
@@ -567,6 +645,8 @@ impl ActiveTake {
             if let Some(w) = t.writer.take() {
                 w.abandon();
             }
+            // Dropped without `finish`: what was flushed stays, as after a crash.
+            t.peaks = None;
         }
     }
 }
@@ -749,8 +829,9 @@ impl Writer {
             });
             return;
         }
-        // One audio file plus one sync handle per track, and room for everything else.
-        let _ = oldaw_bwf::sys::raise_open_file_limit(spec.tracks.len() as u64 * 2 + 128);
+        // One audio file, one sync handle and one peak file per track, and room for
+        // everything else.
+        let _ = oldaw_bwf::sys::raise_open_file_limit(spec.tracks.len() as u64 * 3 + 128);
 
         // The take begins with the oldest frame of the pre-record buffer. Work out
         // when that frame was captured: the device has delivered `lead` frames since.
@@ -775,6 +856,7 @@ impl Writer {
         let mut failed = Vec::new();
         let mut disk_full = false;
         let mut sync_files = Vec::new();
+        let mut peak_error_logged = false;
         for (i, t) in spec.tracks.iter().enumerate() {
             let bext = BextInfo {
                 description: t.name.clone(),
@@ -824,10 +906,28 @@ impl Writer {
                             ),
                         }
                     }
+                    // The audio file exists; its waveform cache is optional.
+                    let peaks = match t.peak_path.as_deref().map(|p| create_peak_writer(p, rate)) {
+                        Some(Ok(peaks)) => Some(peaks),
+                        Some(Err(e)) => {
+                            if !peak_error_logged {
+                                peak_error_logged = true;
+                                log::warn!(
+                                    "waveform peaks are not being written for take {:?} ({e}); \
+                                     the audio is not affected and the peaks are rebuilt later",
+                                    spec.take
+                                );
+                            }
+                            None
+                        }
+                        None => None,
+                    };
                     tracks.push(TrackFile {
                         track: t.track,
                         channel: t.channel,
                         writer: Some(writer),
+                        peaks,
+                        peak_path: t.peak_path.clone(),
                         pending: Vec::with_capacity(
                             FLUSH_BYTES + CHUNK_FRAMES * spec.format.bytes(),
                         ),
@@ -870,6 +970,7 @@ impl Writer {
             dropouts: 0,
             open_dropout: None,
             disk_full: false,
+            peak_error_logged,
         };
         // Reply before the pre-roll is written: creating the files is what can fail,
         // and the control thread should not wait for a large buffer to be encoded.
@@ -955,8 +1056,22 @@ impl Writer {
             if let Some(w) = take.tracks[i].writer.take() {
                 let checkpointed = w.checkpointed_frames();
                 match w.finalize(SyncMode::Full) {
-                    Ok(frames) => take.tracks[i].final_frames = Some(frames),
+                    Ok(frames) => {
+                        take.tracks[i].final_frames = Some(frames);
+                        // The audio is safe; now complete its waveform cache.
+                        if let Some(Err(e)) = take.tracks[i].peaks.take().map(PeakWriter::finish) {
+                            log::warn!("waveform peaks of take {:?} are incomplete ({e})", take.id);
+                            if let Some(path) = &take.tracks[i].peak_path {
+                                let _ = std::fs::remove_file(path);
+                            }
+                        }
+                    }
                     Err(e) => {
+                        if take.tracks[i].peaks.take().is_some()
+                            && let Some(path) = &take.tracks[i].peak_path
+                        {
+                            let _ = std::fs::remove_file(path);
+                        }
                         take.tracks[i].final_frames = Some(checkpointed);
                         if !take.disk_full {
                             let _ = events.send(WriterEvent::TrackFailed {
@@ -1186,6 +1301,7 @@ mod tests {
                     number: i as u32 + 1,
                     channel,
                     path: dir.join(format!("t{take}_{i}.wav")),
+                    peak_path: Some(dir.join(format!("Peaks/t{take}_{i}.olpk"))),
                 })
                 .collect(),
         }
