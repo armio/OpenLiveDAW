@@ -493,14 +493,15 @@ struct BridgePaint<'a> {
 
 /// Horizontal alignment of painted text.
 #[derive(Clone, Copy)]
-enum Align {
+pub(crate) enum Align {
+    Left,
     Center,
     Right,
 }
 
 /// Shape and paint one line of text; returns its width.
 #[allow(clippy::too_many_arguments)]
-fn paint_text(
+pub(crate) fn paint_text(
     window: &mut Window,
     cx: &mut App,
     text_value: &SharedString,
@@ -526,6 +527,7 @@ fn paint_text(
     let line = window.text_system().shape_line(text_value.clone(), px(size_px), &[run], None);
     let width = f32::from(line.width);
     let x = match align {
+        Align::Left => anchor_x,
         Align::Center => anchor_x - width / 2.0,
         Align::Right => anchor_x - width,
     };
@@ -534,7 +536,7 @@ fn paint_text(
 }
 
 /// Width of `candidate` in the given font.
-fn measure(window: &mut Window, candidate: &SharedString, font_value: &Font, size_px: f32) -> f32 {
+pub(crate) fn measure(window: &mut Window, candidate: &SharedString, font_value: &Font, size_px: f32) -> f32 {
     if candidate.is_empty() {
         return 0.0;
     }
@@ -550,7 +552,7 @@ fn measure(window: &mut Window, candidate: &SharedString, font_value: &Font, siz
 }
 
 /// Shorten `label` with an ellipsis so that it fits `max_w`, measuring with the real font.
-fn fit_label(window: &mut Window, label: &str, font_value: &Font, size_px: f32, max_w: f32) -> SharedString {
+pub(crate) fn fit_label(window: &mut Window, label: &str, font_value: &Font, size_px: f32, max_w: f32) -> SharedString {
     let whole = SharedString::from(label.to_string());
     if measure(window, &whole, font_value, size_px) <= max_w {
         return whole;

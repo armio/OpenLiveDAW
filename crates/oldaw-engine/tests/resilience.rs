@@ -14,6 +14,7 @@ use oldaw_core::engine_api::{
 use oldaw_core::journal::load_snapshot;
 use oldaw_core::session::TakeStatus;
 use oldaw_core::{SessionEvent, TakeId};
+use oldaw_engine::backend::sim::ramp_pcm24;
 use oldaw_engine::{Durability, EngineConfig};
 use std::time::Duration;
 
@@ -150,10 +151,25 @@ fn an_overflow_becomes_silence_of_exactly_the_lost_length() {
         // audio after a gap is exactly as late as the gap is long.
         let (first, silent) = assert_ramp_with_gaps(&samples, channel, &gaps, &file.path);
         assert_eq!(*first_frame.get_or_insert(first), first);
-        // (The ramp itself passes through zero once per period.)
+        // The device drops whole blocks of 512 frames, so that is what the
+        // silence is made of (the ramp itself passes through zero once per
+        // period, which can hide one silent frame). Dropouts close together are
+        // reported as one affected span, so `lost` is an upper bound.
         assert!(
-            silent <= lost && silent + gaps.len() as u64 >= lost,
-            "{}: {silent} silent frames for {lost} lost ones",
+            silent >= 511 && silent <= lost && (silent % 512 == 0 || silent % 512 == 511),
+            "{}: {silent} silent frames, {lost} reported as affected",
+            file.path
+        );
+        // There is audio after the gap, at its absolute position.
+        let resume = gaps[0].1 as usize;
+        let aligned = samples[resume..]
+            .iter()
+            .enumerate()
+            .filter(|&(i, &v)| v == ramp_pcm24(first + (resume + i) as u64, channel))
+            .count();
+        assert!(
+            aligned >= 20_000,
+            "{}: {aligned} frames after the gap",
             file.path
         );
     }

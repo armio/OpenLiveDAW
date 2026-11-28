@@ -10,6 +10,7 @@ mod components;
 mod demo_engine;
 mod file_dialog;
 mod format;
+mod gesture;
 mod meter_layout;
 mod model;
 mod shell;

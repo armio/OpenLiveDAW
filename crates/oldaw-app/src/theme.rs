@@ -151,6 +151,19 @@ pub mod size {
     pub const STEPPER_VALUE_W: f32 = 88.0;
     /// Width of the marker list beside the timeline.
     pub const SIDE_LIST_W: f32 = 340.0;
+    /// Track row: width of the MUTE and SOLO toggles.
+    pub const ROW_TOGGLE_W: f32 = 80.0;
+    /// Track row: width of the ARM toggle.
+    pub const ARM_TOGGLE_W: f32 = 88.0;
+    /// Track row: width of the track number.
+    pub const ROW_NUMBER_W: f32 = 36.0;
+    /// Track row: width of the input column.
+    pub const ROW_INPUT_W: f32 = 84.0;
+    /// Track row: width of the mini meter (regular and compact windows).
+    pub const ROW_METER_W: f32 = 200.0;
+    pub const ROW_METER_COMPACT_W: f32 = 96.0;
+    /// Track row: height of the mini meter bar.
+    pub const ROW_METER_H: f32 = 14.0;
     /// Width of the column of page buttons beside a list.
     pub const PAGE_COLUMN_W: f32 = 96.0;
     pub const FOCUS_RING: f32 = 2.0;

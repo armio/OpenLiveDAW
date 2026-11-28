@@ -340,3 +340,78 @@ fn a_full_console_of_128_tracks_records_in_one_take() {
     assert_eq!(rig.status().dropouts, 0);
     rig.shutdown();
 }
+
+#[test]
+fn an_existing_file_is_never_overwritten() {
+    let mut rig = Rig::new(config(0));
+    rig.session_and_device(2);
+    // Somebody's audio already sits where take 1 of track 1 would go.
+    let name = take_file_name(1, &rig.mirror().tracks[0].name, 1);
+    let audio = rig.dir().join("Audio");
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(audio.join(&name), b"precious").unwrap();
+
+    rig.record_frames(10_000);
+    rig.stop();
+
+    assert_eq!(std::fs::read(audio.join(&name)).unwrap(), b"precious");
+    let session = rig.mirror().clone();
+    let take = &session.takes[0];
+    assert_eq!(take.status, TakeStatus::Complete);
+    assert_eq!(take.files.len(), 2);
+    let renamed = format!("Audio/{}", name.replace(".wav", "_2.wav"));
+    assert_eq!(take.files[0].path, renamed);
+    assert_eq!(
+        take.files[1].path,
+        format!("Audio/{}", take_file_name(2, &session.tracks[1].name, 1))
+    );
+    check_take_files(&mut rig, 0);
+    assert_eq!(rig.audio_files().len(), 3);
+    rig.shutdown();
+}
+
+/// A file that cannot be created costs that track only: the others record, and
+/// the operator is told which track is missing.
+#[cfg(unix)]
+#[test]
+fn a_track_whose_file_cannot_be_created_does_not_stop_the_others() {
+    let mut rig = Rig::new(config(0));
+    rig.session_and_device(4);
+    let session = rig.mirror().clone();
+    // A dangling link where track 3's file belongs: the path does not "exist",
+    // yet nothing can be created there.
+    let audio = rig.dir().join("Audio");
+    std::fs::create_dir_all(&audio).unwrap();
+    let blocked = audio.join(take_file_name(3, &session.tracks[2].name, 1));
+    std::os::unix::fs::symlink(rig.tmp.path().join("nowhere").join("x.wav"), &blocked).unwrap();
+
+    rig.record_frames(10_000);
+    let alert = rig.wait_alert(AlertKind::WriteError);
+    assert!(
+        alert.message.contains(&session.tracks[2].name) && alert.message.contains("NOT"),
+        "{alert:?}"
+    );
+    rig.stop();
+
+    let after = rig.mirror().clone();
+    let take = &after.takes[0];
+    assert_eq!(take.status, TakeStatus::Complete);
+    let recorded: Vec<TrackId> = take.files.iter().map(|f| f.track).collect();
+    assert_eq!(
+        recorded,
+        vec![
+            session.tracks[0].id,
+            session.tracks[1].id,
+            session.tracks[3].id
+        ]
+    );
+    check_take_files(&mut rig, 0);
+    assert!(
+        std::fs::symlink_metadata(&blocked)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    rig.assert_alerts_are_helpful();
+    rig.shutdown();
+}
