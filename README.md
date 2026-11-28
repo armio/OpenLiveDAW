@@ -168,11 +168,12 @@ cargo test --workspace
 | --- | --- |
 | `oldaw-core` | Implemented, 61 tests |
 | `oldaw-bwf` | Implemented, 35 tests (simulated crashes, RF64, cross-check with Python's `wave`) |
-| `oldaw-engine` | Record path implemented, 47 tests on a simulated device. Playback not yet. Never run against real audio hardware. |
+| `oldaw-engine` | Recording, waveform peak files, playback with locate/loop/mute/solo, device-loss recovery, export. Tested on a simulated device; recording confirmed on a Mac through a CoreAudio loopback device. |
 | `oldaw-aaf` | Implemented; every written file is read back with the `aaf2` library in tests. Not yet opened in a DAW. |
-| `oldaw-export` | Reaper project and markers CSV implemented; not yet reachable from the app |
-| `oldaw-app` | All views implemented and wired to the engine, 78 tests; records on the simulated device |
-| `oldaw-console`, `oldaw-cli` | Not started |
+| `oldaw-export` | AAF, Reaper project and markers CSV, reachable from the Session view. No DAW has imported an export yet. |
+| `oldaw-app` | Meters, combined Tracks view with waveforms, Session and Setup, wired to the engine |
+| `oldaw-cli` | Headless devices / record / play / recover / info |
+| `oldaw-console` | Not started |
 
 See [docs/install-macos.md](docs/install-macos.md) for installing on a Mac.
 

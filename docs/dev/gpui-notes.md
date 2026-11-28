@@ -189,7 +189,7 @@ in demo mode.
 - One set of mouse handlers on the arrange box (`on_mouse_down` / `on_mouse_move` /
   `on_mouse_up` / `on_mouse_up_out`) dispatches by zone (`Geometry::zone_at`: ruler, loop
   strip, lanes). All decisions are pure functions or small state machines in
-  `arrange_layout.rs` (`LoopDrag`, axis lock, follow paging, scrub throttle): test them
+  `arrange_layout.rs` (`LoopDrag`, axis lock, follow modes (Off, Page, Continuous), scrub throttle): test them
   there, not through a window.
 - A gesture that ends as a drag sets `swallow_click`, so the `on_click` of a child under
   the pointer (track name, toggle) does not fire as well.
