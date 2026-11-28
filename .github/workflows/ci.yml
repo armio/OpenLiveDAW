@@ -17,7 +17,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # Crates that are complete and must stay green. Extended as the others land.
-  CHECKED: -p oldaw-core -p oldaw-bwf -p oldaw-export -p oldaw-engine -p oldaw-app
+  CHECKED: -p oldaw-core -p oldaw-bwf -p oldaw-export -p oldaw-engine -p oldaw-aaf -p oldaw-app
   # The toolchain the code is developed and linted with. Pinned so that a new stable
   # release (and its new clippy lints) cannot turn CI red without a code change.
   RUST_VERSION: "1.97.0"
@@ -42,6 +42,11 @@ jobs:
           rustup default "$RUST_VERSION"
           cargo --version
       - uses: Swatinem/rust-cache@v2
+      - name: AAF test oracle
+        # The AAF tests read every written file back with the aaf2 Python library.
+        run: |
+          python3 -m pip install --user --break-system-packages pyaaf2
+          echo "OLDAW_REQUIRE_AAF2=1" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check $CHECKED
       - name: Clippy
@@ -92,6 +97,21 @@ jobs:
           kill "$pid" || true
           echo "--- last lines of the app log"
           tail -n 40 launch.log || true
+      - name: Launch the app with the real engine
+        # Without --demo the app starts the audio engine and asks CoreAudio for its
+        # devices. No device is opened and nothing is recorded.
+        run: |
+          dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw > launch-engine.log 2>&1 &
+          pid=$!
+          sleep 12
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::OpenLiveDAW (real engine) exited within 12 seconds of launch"
+            cat launch-engine.log
+            exit 1
+          fi
+          screencapture -x launch-engine.png || true
+          kill "$pid" || true
+          tail -n 40 launch-engine.log || true
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -99,6 +119,8 @@ jobs:
           path: |
             launch.png
             launch.log
+            launch-engine.png
+            launch-engine.log
           retention-days: 14
           if-no-files-found: ignore
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

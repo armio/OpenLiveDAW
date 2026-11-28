@@ -41,20 +41,47 @@ macOS asks twice. Both are needed.
 
 ## 4. Try it without any hardware
 
-Start the app in demo mode to explore the interface with a simulated 48-track
-show. Nothing is recorded in demo mode.
+Two ways, neither needs an audio interface:
 
-```sh
-/Applications/OpenLiveDAW.app/Contents/MacOS/openlivedaw --demo
-```
+- **Demo mode** shows the whole interface on a simulated 48-track show. Nothing is
+  written to disk.
 
-## 5. Before a real recording
+  ```sh
+  /Applications/OpenLiveDAW.app/Contents/MacOS/openlivedaw --demo
+  ```
 
-- Audio device: Dante Virtual Soundcard, or the console's USB connection.
-- Sample rate: the same as the console. OpenLiveDAW never resamples and will not
-  change the rate of a network audio device for you.
-- Recording folder: a fast internal or external SSD formatted as APFS.
-- Keep the Mac on mains power and close other audio applications.
+- **Simulated device.** Start the app normally and choose the device **Sim 64** in
+  Setup. It delivers test tones on 64 channels and records real files, so you can
+  rehearse the whole routine below.
+
+## 5. First recording
+
+1. **Setup**: pick your audio device (Dante Virtual Soundcard, or the console's USB
+   connection), check that the sample rate matches the console, then **Open
+   device**. The meters should move.
+2. **Session**: **New session**, choose a folder on a fast APFS drive, set the
+   number of tracks, **Create**.
+3. **RECORD**. Use **+ MARKER** during the show and **LOCK** to make it impossible
+   to stop by accident.
+4. **STOP** and confirm. The session folder now holds one WAV file per track in
+   `Audio/`.
+
+OpenLiveDAW never resamples and will not change the sample rate of a network audio
+device for you: set the session to the rate the console runs at. Keep the Mac on
+mains power and close other audio applications.
+
+### What does not work yet
+
+- Playback (virtual soundcheck), locating and looping: the transport refuses them
+  with a message.
+- Console sync (track names, colours, scene markers).
+- Export from inside the app, and waveforms on the timeline.
+
+### What has not been tried on real hardware
+
+Recording has been tested end to end on the simulated device only. If you record
+through a real device, please report what happens: whether the device appears in
+Setup, whether the meters move, and whether the files play back in another DAW.
 
 ## Building from source
 

@@ -244,7 +244,12 @@ fn create_engine(options: &Options) -> EngineChoice {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let engine = oldaw_engine::Engine::spawn(oldaw_engine::EngineConfig::default(), backends);
+    let config = oldaw_engine::EngineConfig {
+        // The Setup view shows this length until the operator changes it.
+        pre_record_secs: model::actions::PRE_RECORD_DEFAULT_SECS,
+        ..oldaw_engine::EngineConfig::default()
+    };
+    let engine = oldaw_engine::Engine::spawn(config, backends);
     EngineChoice {
         engine: Arc::new(engine.clone()),
         is_demo: false,

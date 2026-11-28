@@ -166,9 +166,15 @@ cargo test --workspace
 
 | Crate | State |
 | --- | --- |
-| `oldaw-core` | Implemented, 53 tests |
+| `oldaw-core` | Implemented, 61 tests |
 | `oldaw-bwf` | Implemented, 35 tests (simulated crashes, RF64, cross-check with Python's `wave`) |
-| everything else | In progress |
+| `oldaw-engine` | Record path implemented, 47 tests on a simulated device. Playback not yet. Never run against real audio hardware. |
+| `oldaw-aaf` | Implemented; every written file is read back with the `aaf2` library in tests. Not yet opened in a DAW. |
+| `oldaw-export` | Reaper project and markers CSV implemented; not yet reachable from the app |
+| `oldaw-app` | All views implemented and wired to the engine, 78 tests; records on the simulated device |
+| `oldaw-console`, `oldaw-cli` | Not started |
+
+See [docs/install-macos.md](docs/install-macos.md) for installing on a Mac.
 
 ## Licence
 
