@@ -452,6 +452,14 @@ impl AppModel {
         }
     }
 
+    /// The Follow button of the Tracks view: remember the mode for the next start.
+    pub fn set_follow_mode(&mut self, mode: crate::arrange_layout::FollowMode) {
+        if mode != self.prefs.follow {
+            self.prefs.follow = mode;
+            self.save_prefs();
+        }
+    }
+
     /// One step of a scrub (drag in the ruler): like [`AppModel::locate`] without the
     /// explanation, because the view has already said why a scrub cannot start.
     pub fn locate_scrub(&mut self, position: Frames) {

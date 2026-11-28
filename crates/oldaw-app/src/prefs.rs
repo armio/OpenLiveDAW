@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::arrange_layout::{DEFAULT_ROW_STEP, ROW_HEIGHTS};
+use crate::arrange_layout::{DEFAULT_ROW_STEP, FollowMode, ROW_HEIGHTS};
 use crate::meter_layout::{DEFAULT_STRIP_STEP, STRIP_WIDTHS};
 
 /// Environment variable that overrides the directory of the preferences file.
@@ -18,6 +18,8 @@ pub struct Prefs {
     pub meter_step: usize,
     /// Index into [`ROW_HEIGHTS`]: the row height chosen in the Tracks view.
     pub row_step: usize,
+    /// How the Tracks view follows the playhead (the Follow button).
+    pub follow: FollowMode,
 }
 
 impl Default for Prefs {
@@ -25,6 +27,7 @@ impl Default for Prefs {
         Prefs {
             meter_step: DEFAULT_STRIP_STEP,
             row_step: DEFAULT_ROW_STEP,
+            follow: FollowMode::default(),
         }
     }
 }
@@ -38,12 +41,14 @@ impl Prefs {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
-            let Ok(number) = value.trim().parse::<usize>() else {
-                continue;
-            };
+            let value = value.trim();
+            let step = |count: usize| value.parse::<usize>().ok().filter(|n| *n < count);
             match key.trim() {
-                "meter_step" if number < STRIP_WIDTHS.len() => prefs.meter_step = number,
-                "row_step" if number < ROW_HEIGHTS.len() => prefs.row_step = number,
+                "meter_step" => {
+                    prefs.meter_step = step(STRIP_WIDTHS.len()).unwrap_or(prefs.meter_step)
+                }
+                "row_step" => prefs.row_step = step(ROW_HEIGHTS.len()).unwrap_or(prefs.row_step),
+                "follow" => prefs.follow = FollowMode::from_key(value).unwrap_or(prefs.follow),
                 _ => {}
             }
         }
@@ -52,8 +57,10 @@ impl Prefs {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# OpenLiveDAW preferences (this computer)\nmeter_step={}\nrow_step={}\n",
-            self.meter_step, self.row_step
+            "# OpenLiveDAW preferences (this computer)\nmeter_step={}\nrow_step={}\nfollow={}\n",
+            self.meter_step,
+            self.row_step,
+            self.follow.key()
         )
     }
 
@@ -120,8 +127,24 @@ mod tests {
         let prefs = Prefs {
             meter_step: 0,
             row_step: ROW_HEIGHTS.len() - 1,
+            follow: FollowMode::Continuous,
         };
         assert_eq!(Prefs::parse(&prefs.serialize()), prefs);
+        for follow in FollowMode::ALL {
+            let prefs = Prefs {
+                follow,
+                ..Prefs::default()
+            };
+            assert_eq!(Prefs::parse(&prefs.serialize()).follow, follow);
+        }
+        assert_eq!(Prefs::default().follow, FollowMode::Page);
+        // A file written before the follow modes existed keeps the default.
+        assert_eq!(
+            Prefs::parse("meter_step=1\nrow_step=1\n").follow,
+            FollowMode::Page
+        );
+        assert_eq!(Prefs::parse("follow=sideways\n").follow, FollowMode::Page);
+        assert_eq!(Prefs::parse(" follow = off \n").follow, FollowMode::Off);
         assert_eq!(
             Prefs::parse(&Prefs::default().serialize()),
             Prefs::default()
@@ -150,6 +173,7 @@ mod tests {
         let prefs = Prefs {
             meter_step: 1,
             row_step: 0,
+            follow: FollowMode::Off,
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);

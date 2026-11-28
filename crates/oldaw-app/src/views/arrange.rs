@@ -31,7 +31,7 @@ use oldaw_core::{
 };
 
 use crate::arrange_layout::{
-    self as arrange, Axis, Bar, Geometry, LoopDrag, Throttle, WheelAction, Zone,
+    self as arrange, Axis, Bar, FollowMode, Geometry, LoopDrag, Throttle, WheelAction, Zone,
 };
 use crate::assets::Icon;
 use crate::components::{Button, ButtonSize, arm_badge, field_label, icon, numeric, view_header};
@@ -48,6 +48,8 @@ use crate::waveform::{
 };
 
 /// Height of the meter along the bottom edge of a header cell.
+/// Width of the Follow button: its longest label fits, so cycling never moves its neighbours.
+const FOLLOW_BUTTON_W: f32 = 212.0;
 const HEAD_METER_H: f32 = 6.0;
 /// Space between a clip and the edges of its lane.
 const CLIP_INSET: f32 = 3.0;
@@ -251,8 +253,9 @@ pub struct ArrangeView {
     scale: Rc<Cell<Option<TimeScale>>>,
     /// Show the whole session and keep doing so while it grows (until zoom or pan).
     fit: Rc<Cell<bool>>,
-    /// Page forward with the playhead while the transport runs.
-    follow: Rc<Cell<bool>>,
+    /// How the view keeps up with the playhead while the transport runs. Starts as the
+    /// saved preference; panning by hand sets it to Off without touching the preference.
+    follow: Rc<Cell<FollowMode>>,
     /// Bounds of the arrange box as painted last, for hit testing.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Playhead painted last: the view reveals the playhead when it jumps out of sight.
@@ -290,6 +293,7 @@ impl ArrangeView {
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         let _observe = cx.observe(&model, |_, _, cx| cx.notify());
         let demo = model.read(cx).demo_mode;
+        let follow = model.read(cx).prefs.follow;
         let (source, _service): (Arc<dyn WaveformSource>, Option<Task<()>>) = if demo {
             (Arc::new(SyntheticWaveforms::new()), None)
         } else {
@@ -321,7 +325,7 @@ impl ArrangeView {
             source,
             scale: Rc::new(Cell::new(None)),
             fit: Rc::new(Cell::new(true)),
-            follow: Rc::new(Cell::new(true)),
+            follow: Rc::new(Cell::new(follow)),
             bounds: Rc::new(Cell::new(None)),
             last_playhead: Rc::new(Cell::new(None)),
             bars: Rc::new(RefCell::new(BarCache::default())),
@@ -574,7 +578,7 @@ impl ArrangeView {
                 match axis {
                     Axis::Horizontal => {
                         // Panning by hand turns Follow off.
-                        self.follow.set(false);
+                        self.follow.set(FollowMode::Off);
                         self.set_scale(scale.panned(dx), &geometry, cx);
                     }
                     Axis::Vertical => self.scroll_y = geometry.clamp_scroll(scroll - dy, count),
@@ -676,7 +680,7 @@ impl ArrangeView {
             }
             WheelAction::Pan(dx) if over_time => {
                 if let Some(scale) = self.scale.get() {
-                    self.follow.set(false);
+                    self.follow.set(FollowMode::Off);
                     self.set_scale(scale.panned(dx), &geometry, cx);
                 }
             }
@@ -807,12 +811,16 @@ impl ArrangeView {
                     })),
             )
             .child(
+                // One tap per step: Off, Page, Continuous. The label names the mode, so the
+                // state never depends on the colour; the width fits the longest label.
                 Button::new("arrange-follow")
-                    .label("Follow")
-                    .icon(check(follow))
-                    .selected(follow)
+                    .label(follow.label())
+                    .selected(follow != FollowMode::Off)
+                    .min_width(FOLLOW_BUTTON_W)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.follow.set(!this.follow.get());
+                        let mode = this.follow.get().next();
+                        this.follow.set(mode);
+                        this.model.update(cx, |m, _| m.set_follow_mode(mode));
                         // Turning it on brings the playhead back at once.
                         this.last_playhead.set(None);
                         cx.notify();
@@ -1996,7 +2004,7 @@ impl Render for ArrangeView {
             self.source.set_session_dir(model.session_dir.as_deref());
             self.scale.set(None);
             self.fit.set(true);
-            self.follow.set(true);
+            self.follow.set(model.prefs.follow);
             self.scroll_y = 0.0;
         }
         self.row_h
@@ -2122,12 +2130,11 @@ impl Render for ArrangeView {
                         };
                         if !hands_on && !fitted && last_playhead.get() != Some(playhead) {
                             if paint_data.running {
-                                // Follow: turn the page when the playhead nears the edge.
-                                if follow.get()
-                                    && let Some(paged) =
-                                        arrange::follow_page(&scale, playhead, width)
+                                // Follow: turn the page at the edge, or hold the playhead
+                                // and move the waveforms, as the Follow button says.
+                                if let Some(followed) = follow.get().apply(&scale, playhead, width)
                                 {
-                                    scale = paged;
+                                    scale = followed;
                                 }
                             } else {
                                 // A located playhead is brought into view.

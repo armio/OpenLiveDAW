@@ -34,6 +34,8 @@ pub const SCRUB_INTERVAL: Duration = Duration::from_millis(50);
 pub const FOLLOW_EDGE: f32 = 0.9;
 /// After turning the page the playhead sits this fraction from the left edge.
 pub const FOLLOW_LANDING: f32 = 0.1;
+/// Continuous follow holds the playhead this fraction of the lane width from the left edge.
+pub const FOLLOW_ANCHOR: f32 = 1.0 / 3.0;
 /// A preview is kept this long after its command was sent, until the engine confirms.
 pub const CONFIRM_TIMEOUT: Duration = Duration::from_millis(300);
 
@@ -278,6 +280,75 @@ pub fn follow_page(scale: &TimeScale, playhead: Frames, lane_w: f32) -> Option<T
     })
 }
 
+/// Continuous follow: the scale that holds the playhead at [`FOLLOW_ANCHOR`], with the
+/// waveforms moving under it. The view never starts before 0, so at the beginning of the
+/// timeline the playhead first travels to the anchor and the page moves from there on.
+pub fn follow_continuous(scale: &TimeScale, playhead: Frames, lane_w: f32) -> TimeScale {
+    let lead = (FOLLOW_ANCHOR * lane_w) as f64 * scale.frames_per_px;
+    TimeScale {
+        origin: (playhead as f64 - lead).max(0.0),
+        ..*scale
+    }
+}
+
+/// How the Tracks view keeps the playhead in sight while the transport runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FollowMode {
+    /// The view stays where the operator left it.
+    Off,
+    /// Turn the page when the playhead reaches the right edge ([`follow_page`]).
+    #[default]
+    Page,
+    /// Hold the playhead still and move the waveforms ([`follow_continuous`]).
+    Continuous,
+}
+
+impl FollowMode {
+    pub const ALL: [FollowMode; 3] = [FollowMode::Off, FollowMode::Page, FollowMode::Continuous];
+
+    /// The next mode of the Follow button: Off, Page, Continuous, Off ...
+    pub fn next(self) -> FollowMode {
+        match self {
+            FollowMode::Off => FollowMode::Page,
+            FollowMode::Page => FollowMode::Continuous,
+            FollowMode::Continuous => FollowMode::Off,
+        }
+    }
+
+    /// Text of the Follow button: the mode is always spelled out.
+    pub fn label(self) -> &'static str {
+        match self {
+            FollowMode::Off => "Follow: Off",
+            FollowMode::Page => "Follow: Page",
+            FollowMode::Continuous => "Follow: Continuous",
+        }
+    }
+
+    /// Value in the preferences file.
+    pub fn key(self) -> &'static str {
+        match self {
+            FollowMode::Off => "off",
+            FollowMode::Page => "page",
+            FollowMode::Continuous => "continuous",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<FollowMode> {
+        FollowMode::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+
+    /// The scale to show while the transport runs with the playhead at `playhead`, or
+    /// `None` when the view stays as it is.
+    pub fn apply(self, scale: &TimeScale, playhead: Frames, lane_w: f32) -> Option<TimeScale> {
+        match self {
+            FollowMode::Off => None,
+            FollowMode::Page => follow_page(scale, playhead, lane_w),
+            FollowMode::Continuous => Some(follow_continuous(scale, playhead, lane_w))
+                .filter(|followed| followed.origin != scale.origin),
+        }
+    }
+}
+
 /// Lets something happen at most once per interval.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Throttle {
@@ -514,6 +585,86 @@ mod tests {
         assert!((back.x_of(48_000) - 100.0).abs() < 0.01);
         // Paging again right after a flip changes nothing.
         assert_eq!(follow_page(&paged, 48_000 * 9 + 4_800, 1000.0), None);
+    }
+
+    #[test]
+    fn continuous_follow_holds_the_playhead_at_a_third() {
+        let scale = TimeScale {
+            origin: 0.0,
+            frames_per_px: 480.0,
+        };
+        // 900 px wide: the anchor is at 300 px = 3 s at this zoom.
+        // At the start of the timeline the view stays at 0 and the playhead travels.
+        for secs in [0, 1, 3] {
+            let followed = follow_continuous(&scale, 48_000 * secs, 900.0);
+            assert_eq!(followed.origin, 0.0, "{secs} s");
+        }
+        assert_eq!(
+            FollowMode::Continuous.apply(&scale, 48_000 * 2, 900.0),
+            None
+        );
+        // From the anchor on the playhead stands still and the content moves.
+        let mut current = scale;
+        for tenths in 31..200 {
+            let playhead = 4_800 * tenths;
+            let followed = follow_continuous(&current, playhead, 900.0);
+            assert!((followed.x_of(playhead) - 300.0).abs() < 0.01, "{tenths}");
+            assert!(
+                followed.origin > current.origin,
+                "the view only moves forward"
+            );
+            assert_eq!(followed.frames_per_px, 480.0, "following keeps the zoom");
+            current = followed;
+        }
+        // Wherever the view was (panned away, playhead located backwards) it comes back.
+        let away = TimeScale {
+            origin: 9_600_000.0,
+            ..scale
+        };
+        let back = FollowMode::Continuous
+            .apply(&away, 48_000 * 10, 900.0)
+            .unwrap();
+        assert!((back.x_of(48_000 * 10) - 300.0).abs() < 0.01);
+        assert_eq!(
+            FollowMode::Continuous.apply(&back, 48_000 * 10, 900.0),
+            None
+        );
+        // Another zoom, another width: still a third.
+        let wide = TimeScale {
+            origin: 0.0,
+            frames_per_px: 48.0,
+        };
+        let followed = follow_continuous(&wide, 48_000 * 60, 1200.0);
+        assert!((followed.x_of(48_000 * 60) - 400.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn follow_modes_cycle_and_apply() {
+        assert_eq!(FollowMode::default(), FollowMode::Page);
+        assert_eq!(FollowMode::Off.next(), FollowMode::Page);
+        assert_eq!(FollowMode::Page.next(), FollowMode::Continuous);
+        assert_eq!(FollowMode::Continuous.next(), FollowMode::Off);
+        for mode in FollowMode::ALL {
+            assert_eq!(FollowMode::from_key(mode.key()), Some(mode));
+            assert!(
+                mode.label().starts_with("Follow: "),
+                "the mode is in the text"
+            );
+        }
+        assert_eq!(FollowMode::from_key("sideways"), None);
+        let scale = TimeScale {
+            origin: 0.0,
+            frames_per_px: 480.0,
+        };
+        let far = 48_000 * 30;
+        assert_eq!(FollowMode::Off.apply(&scale, far, 1000.0), None);
+        assert_eq!(
+            FollowMode::Page.apply(&scale, far, 1000.0),
+            follow_page(&scale, far, 1000.0)
+        );
+        assert_eq!(FollowMode::Page.apply(&scale, 48_000 * 5, 1000.0), None);
+        let scrolled = FollowMode::Continuous.apply(&scale, far, 1000.0).unwrap();
+        assert!((scrolled.x_of(far) - 1000.0 * FOLLOW_ANCHOR).abs() < 0.01);
     }
 
     #[test]
