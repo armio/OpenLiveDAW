@@ -126,7 +126,7 @@ pub fn export_rpp(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::Utc;
     use oldaw_core::session::{MarkerKind, Region, Take, TakeFile, TakeStatus};

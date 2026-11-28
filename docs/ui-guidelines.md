@@ -76,8 +76,10 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
   preview and sends ONE command on release (a scrub sends Locate at most 20 times a second);
   what stays on screen afterwards is what the engine reports, never the preview. If the
   engine refuses, the explanation is one toast, not one per drag step. Row height and time
-  zoom are steppers; panning by hand turns Follow off and the Follow toggle turns it on.
-- **Per-machine view settings** (meter strip width, row height) are steppers whose step is
+  zoom are steppers.
+- **Follow** (Tracks) is one button that cycles Off, Page, Continuous and always spells the mode ("Follow: Page"): Page turns the page when the playhead passes 90 % of the lanes, Continuous holds the playhead at one third and moves the waveforms under it (the view stays at 0 until the playhead gets there).
+  Following only acts while playing or recording and when zoomed in (at Fit everything is on screen); panning by hand shows "Follow: Off" until the button is tapped, and the chosen mode is stored in `preferences.txt` (default Page).
+- **Per-machine view settings** (meter strip width, row height, follow mode) are steppers or cycle buttons whose value is
   stored in `preferences.txt` in the platform config directory, never in the session.
 - **A header bar that does not fit** wraps into a second row or shortens labels below
   1280 px; it never shrinks targets. A status text that matters (device, disk time) gets the

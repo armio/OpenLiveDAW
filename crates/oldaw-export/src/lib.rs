@@ -2,11 +2,15 @@
 //!
 //! * [`rpp`] writes a Reaper project that references the session's audio files in
 //!   place (nothing is copied).
+//! * [`aaf`] writes an AAF that links to the same files, for Pro Tools, Nuendo,
+//!   Resolve, Logic and other DAWs that import AAF.
 //! * [`markers_csv`] writes the marker list as CSV for spreadsheets and show reports.
 //!
-//! All exporters are pure functions of a [`Session`](oldaw_core::Session) and the
-//! session folder; they never touch the audio files.
+//! All exporters are functions of a [`Session`](oldaw_core::Session) and the session
+//! folder; they never modify the audio files (the AAF exporter only checks that they
+//! exist).
 
+pub mod aaf;
 pub mod markers_csv;
 pub mod rpp;
 
@@ -24,6 +28,10 @@ pub enum ExportError {
 
     #[error("nothing to export: {0}")]
     Empty(String),
+
+    /// The session cannot be represented as AAF.
+    #[error("could not build the AAF: {0}")]
+    Aaf(#[source] oldaw_aaf::AafError),
 }
 
 /// Write `text` to `path` atomically (temporary file, sync, rename).

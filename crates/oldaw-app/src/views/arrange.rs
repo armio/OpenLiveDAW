@@ -50,6 +50,7 @@ use crate::waveform::{
 /// Height of the meter along the bottom edge of a header cell.
 /// Width of the Follow button: its longest label fits, so cycling never moves its neighbours.
 const FOLLOW_BUTTON_W: f32 = 212.0;
+const FOLLOW_BUTTON_COMPACT_W: f32 = 160.0;
 const HEAD_METER_H: f32 = 6.0;
 /// Space between a clip and the edges of its lane.
 const CLIP_INSET: f32 = 3.0;
@@ -789,7 +790,8 @@ impl ArrangeView {
             )
             .child(
                 Button::new("tracks-disarm-all")
-                    .label("Disarm all")
+                    // Shortened in a narrow window to make room for the Follow mode.
+                    .label(if compact { "Disarm" } else { "Disarm all" })
                     .on_click(act(&self.model, |m, now| m.arm_all(false, now))),
             )
             .child(
@@ -814,9 +816,17 @@ impl ArrangeView {
                 // One tap per step: Off, Page, Continuous. The label names the mode, so the
                 // state never depends on the colour; the width fits the longest label.
                 Button::new("arrange-follow")
-                    .label(follow.label())
+                    .label(if compact {
+                        follow.short_label()
+                    } else {
+                        follow.label()
+                    })
                     .selected(follow != FollowMode::Off)
-                    .min_width(FOLLOW_BUTTON_W)
+                    .min_width(if compact {
+                        FOLLOW_BUTTON_COMPACT_W
+                    } else {
+                        FOLLOW_BUTTON_W
+                    })
                     .on_click(cx.listener(|this, _, _, cx| {
                         let mode = this.follow.get().next();
                         this.follow.set(mode);

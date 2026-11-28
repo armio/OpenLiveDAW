@@ -324,6 +324,14 @@ impl FollowMode {
         }
     }
 
+    /// The label for a narrow window: still the mode in words, with the longest one cut.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            FollowMode::Continuous => "Follow: Cont.",
+            other => other.label(),
+        }
+    }
+
     /// Value in the preferences file.
     pub fn key(self) -> &'static str {
         match self {

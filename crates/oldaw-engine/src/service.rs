@@ -53,6 +53,7 @@ const XRUN_COMMIT_INTERVAL: Duration = Duration::from_secs(1);
 /// How often a lost device is tried again.
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
 
+mod export;
 mod preflight;
 mod transport;
 
@@ -171,6 +172,7 @@ pub(crate) fn run(
                 None
             }
         },
+        exports: Vec::new(),
     };
     service.main_loop();
 }
@@ -206,6 +208,8 @@ struct Service {
     /// Background thread that regenerates waveform peak files; `None` when it
     /// could not be started (peaks are a cache, the engine works without).
     rebuilder: Option<PeakRebuilder>,
+    /// Export worker threads that may still be running.
+    exports: Vec<JoinHandle<()>>,
 }
 
 impl Service {
@@ -304,12 +308,7 @@ impl Service {
             EngineCommand::Locate { position } => self.locate(position),
             EngineCommand::SetLoop { range } => self.set_loop(range),
             EngineCommand::RunPreflight => self.run_preflight(),
-            EngineCommand::Export { .. } => self.alert(
-                Severity::Warning,
-                AlertKind::ExportFailed,
-                "Export is provided by the oldaw-export crate and is not wired into this engine \
-                 build. Use the application's export function.",
-            ),
+            EngineCommand::Export { request } => self.export(request),
             // Handled by the main loop.
             EngineCommand::Shutdown => {}
         }
@@ -1802,6 +1801,7 @@ impl Service {
             self.save_session();
         }
         self.close_device();
+        self.reap_exports(true);
         self.store = None;
         self.emit(EngineEvent::Stopped);
     }

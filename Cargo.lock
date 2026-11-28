@@ -3786,6 +3786,7 @@ dependencies = [
  "log",
  "oldaw-bwf",
  "oldaw-core",
+ "oldaw-export",
  "rtrb",
  "tempfile",
  "thiserror 2.0.17",
@@ -3797,7 +3798,9 @@ name = "oldaw-export"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "oldaw-aaf",
  "oldaw-core",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.17",
  "uuid",

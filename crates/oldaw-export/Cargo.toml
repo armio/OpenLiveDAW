@@ -9,9 +9,11 @@ repository.workspace = true
 
 [dependencies]
 oldaw-core.workspace = true
+oldaw-aaf.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+serde_json.workspace = true

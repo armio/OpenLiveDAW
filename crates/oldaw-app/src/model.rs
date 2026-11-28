@@ -1728,4 +1728,33 @@ mod tests {
         model.add_marker(now);
         assert!(model.toasts.back().unwrap().text.contains("No session"));
     }
+
+    #[test]
+    fn the_follow_mode_is_saved_with_the_other_preferences() {
+        use crate::arrange_layout::FollowMode;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.txt");
+        let (_, mut model, _) = setup(plain());
+        // Nothing saved yet: Page, and choosing a mode without a file is harmless.
+        assert_eq!(model.prefs.follow, FollowMode::Page);
+        model.set_follow_mode(FollowMode::Off);
+        assert!(!path.exists());
+
+        model.load_prefs(path.clone());
+        assert_eq!(model.prefs.follow, FollowMode::Page);
+        // Three taps on the Follow button, each one saved.
+        for expected in [FollowMode::Continuous, FollowMode::Off, FollowMode::Page] {
+            let mode = model.prefs.follow.next();
+            model.set_follow_mode(mode);
+            assert_eq!(mode, expected);
+            assert_eq!(Prefs::load(&path).follow, expected);
+        }
+        // The other preferences stay as they were, and the next start reads the mode back.
+        model.set_follow_mode(FollowMode::Continuous);
+        model.step_row_height(true);
+        let (_, mut restarted, _) = setup(plain());
+        restarted.load_prefs(path);
+        assert_eq!(restarted.prefs, model.prefs);
+        assert_eq!(restarted.prefs.follow, FollowMode::Continuous);
+    }
 }
