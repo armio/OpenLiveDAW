@@ -111,7 +111,9 @@ fn an_overflow_becomes_silence_of_exactly_the_lost_length() {
     rig.wait_status("the device to outrun the ring", |_| {
         sim.frames_delivered() > delivered + 4 * 48_000
     });
-    rig.wait_status("the overflow to be counted", |s| s.dropouts > dropouts_before);
+    rig.wait_status("the overflow to be counted", |s| {
+        s.dropouts > dropouts_before
+    });
     let dropout = rig.wait_event("a dropout in the take", |e| match e {
         EngineEvent::Session {
             event: SessionEvent::TakeDropout { dropout, .. },
@@ -138,7 +140,10 @@ fn an_overflow_becomes_silence_of_exactly_the_lost_length() {
         .collect();
     let lost: u64 = take.dropouts.iter().map(|d| d.frames).sum();
     assert!(lost >= 48_000, "only {lost} frames lost");
-    assert!(gaps.iter().all(|&(start, end)| start >= 20_000 && end < take.frames));
+    assert!(
+        gaps.iter()
+            .all(|&(start, end)| start >= 20_000 && end < take.frames)
+    );
     let mut first_frame = None;
     for file in &take.files {
         let channel = session.track(file.track).unwrap().input.unwrap() as usize;
@@ -155,7 +160,12 @@ fn an_overflow_becomes_silence_of_exactly_the_lost_length() {
             file.path
         );
     }
-    assert!(session.markers.iter().any(|m| m.kind == oldaw_core::session::MarkerKind::Dropout));
+    assert!(
+        session
+            .markers
+            .iter()
+            .any(|m| m.kind == oldaw_core::session::MarkerKind::Dropout)
+    );
     assert!(rig.status().dropouts > dropouts_before);
     rig.assert_alerts_are_helpful();
     rig.shutdown();
@@ -270,7 +280,9 @@ fn dropping_the_last_handle_finalizes_the_take_and_saves() {
         let path = file
             .path
             .split('/')
-            .fold(session_file.parent().unwrap().to_path_buf(), |p, part| p.join(part));
+            .fold(session_file.parent().unwrap().to_path_buf(), |p, part| {
+                p.join(part)
+            });
         let reader = BwfReader::open(&path).unwrap();
         assert!(!reader.length_inferred());
         assert_eq!(reader.frames(), take.frames);

@@ -158,7 +158,10 @@ pub(crate) struct WriterHandle {
 }
 
 /// Start the writer thread (and its sync thread) for one capture half.
-pub(crate) fn spawn(consumer: CaptureConsumer, config: WriterConfig) -> std::io::Result<WriterHandle> {
+pub(crate) fn spawn(
+    consumer: CaptureConsumer,
+    config: WriterConfig,
+) -> std::io::Result<WriterHandle> {
     let (tx, cmd_rx) = crossbeam_channel::unbounded();
     let (evt_tx, events) = crossbeam_channel::unbounded();
     let mode = match config.durability {
@@ -701,7 +704,9 @@ impl Writer {
                     });
                 }
             }
-            self.shared.take_frames.store(take.frames, Ordering::Release);
+            self.shared
+                .take_frames
+                .store(take.frames, Ordering::Release);
             if take.ended() {
                 ended = Some(if take.disk_full {
                     FinishCause::DiskFull
@@ -823,7 +828,9 @@ impl Writer {
                         track: t.track,
                         channel: t.channel,
                         writer: Some(writer),
-                        pending: Vec::with_capacity(FLUSH_BYTES + CHUNK_FRAMES * spec.format.bytes()),
+                        pending: Vec::with_capacity(
+                            FLUSH_BYTES + CHUNK_FRAMES * spec.format.bytes(),
+                        ),
                         pending_since: None,
                         final_frames: None,
                     });
@@ -897,7 +904,9 @@ impl Writer {
                 }
             }
         }
-        self.shared.take_frames.store(take.frames, Ordering::Release);
+        self.shared
+            .take_frames
+            .store(take.frames, Ordering::Release);
         self.sink.take = Some(take);
         self.publish_prerecord();
     }
@@ -970,11 +979,7 @@ impl Writer {
                 self.pump(u64::MAX, PULL_BUDGET_FRAMES);
             }
         }
-        let frames = per_track_frames
-            .iter()
-            .map(|(_, n)| *n)
-            .max()
-            .unwrap_or(0);
+        let frames = per_track_frames.iter().map(|(_, n)| *n).max().unwrap_or(0);
         let _ = self.sync_tx.send(SyncJob::End { take: take.id });
         self.shared.take_frames.store(0, Ordering::Release);
         self.apply_pre_record_size();
@@ -1272,7 +1277,10 @@ mod tests {
         std::fs::write(&take_spec.tracks[2].path, b"occupied").unwrap();
         take_spec.tracks[2].track = TrackId(9);
         let paths: Vec<_> = take_spec.tracks.iter().map(|t| t.path.clone()).collect();
-        handle.tx.send(WriterCmd::Start(Box::new(take_spec))).unwrap();
+        handle
+            .tx
+            .send(WriterCmd::Start(Box::new(take_spec)))
+            .unwrap();
         let (first, preroll, failed) = wait_for(&handle.events, &mut log, |ev| match ev {
             WriterEvent::Started {
                 first_stream_frame,
@@ -1312,8 +1320,10 @@ mod tests {
 
         // Two more blocks, with the stop position between them. Whatever the writer
         // had already taken stays in the take; the rest goes to the pre-record buffer.
-        wait_until(&|| shared.consumed_pushed_frames.load(Ordering::Relaxed)
-            == shared.pushed_frames.load(Ordering::Relaxed));
+        wait_until(&|| {
+            shared.consumed_pushed_frames.load(Ordering::Relaxed)
+                == shared.pushed_frames.load(Ordering::Relaxed)
+        });
         deliver(&mut next, &mut lost);
         let stop_at = next;
         deliver(&mut next, &mut lost);
@@ -1342,17 +1352,20 @@ mod tests {
             frames == stop_at - first || frames == next - first,
             "frames {frames}, stop at {stop_at}, first {first}"
         );
-        assert_eq!(
-            per_track,
-            vec![(TrackId(1), frames), (TrackId(2), frames)]
-        );
+        assert_eq!(per_track, vec![(TrackId(1), frames), (TrackId(2), frames)]);
         // Every lost block is inside a reported dropout, and every dropout begins and
         // ends on the edge of a lost block.
         assert!(!dropouts.is_empty(), "{log:#?}");
         for &(take, at, n) in &dropouts {
             assert_eq!(take, Some(TakeId(1)));
-            assert!(lost.iter().any(|&(start, _)| start == first + at), "{log:#?}");
-            assert!(lost.iter().any(|&(_, end)| end == first + at + n), "{log:#?}");
+            assert!(
+                lost.iter().any(|&(start, _)| start == first + at),
+                "{log:#?}"
+            );
+            assert!(
+                lost.iter().any(|&(_, end)| end == first + at + n),
+                "{log:#?}"
+            );
         }
         for &(start, end) in lost.iter().filter(|l| l.1 <= first + frames) {
             assert!(
@@ -1413,7 +1426,10 @@ mod tests {
         .unwrap();
         let take_spec = spec(dir.path(), 1, &[0]);
         let path = take_spec.tracks[0].path.clone();
-        handle.tx.send(WriterCmd::Start(Box::new(take_spec))).unwrap();
+        handle
+            .tx
+            .send(WriterCmd::Start(Box::new(take_spec)))
+            .unwrap();
         let mut log = Vec::new();
         wait_for(&handle.events, &mut log, |ev| {
             matches!(ev, WriterEvent::Started { .. }).then_some(())

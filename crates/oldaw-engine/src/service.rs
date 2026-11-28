@@ -9,9 +9,7 @@
 use crate::backend::{AudioBackend, AudioStream, StreamCallbacks, StreamError};
 use crate::capture::{CaptureShared, capture_pair};
 use crate::engine::{DeviceSlots, EngineConfig, Msg, Shared};
-use crate::writer::{
-    self, FinishCause, TakeSpec, TrackSpec, WriterCmd, WriterConfig, WriterEvent,
-};
+use crate::writer::{self, FinishCause, TakeSpec, TrackSpec, WriterCmd, WriterConfig, WriterEvent};
 use crossbeam_channel::{Receiver, Sender, bounded, never, select};
 use oldaw_core::engine_api::{
     Alert, AlertKind, DeviceConfig, DeviceState, EngineCommand, EngineEvent, NewSession, Severity,
@@ -19,7 +17,9 @@ use oldaw_core::engine_api::{
 };
 use oldaw_core::journal::{OpenReport, SessionStore};
 use oldaw_core::meter::MeterBank;
-use oldaw_core::session::{AUDIO_DIR, Dropout, DropoutKind, MarkerKind, Take, TakeFile, TakeStatus};
+use oldaw_core::session::{
+    AUDIO_DIR, Dropout, DropoutKind, MarkerKind, Take, TakeFile, TakeStatus,
+};
 use oldaw_core::time::{bytes_per_second, format_duration_coarse};
 use oldaw_core::{Session, SessionEvent, TakeId, TrackId};
 use std::collections::HashSet;
@@ -1553,7 +1553,11 @@ impl Service {
         let count = std::mem::take(&mut self.dropouts_pending);
         let frames = std::mem::take(&mut self.dropout_frames_pending);
         self.dropout_alert_at = Some(Instant::now());
-        let rate = self.device.as_ref().map(|d| d.sample_rate).unwrap_or(48_000);
+        let rate = self
+            .device
+            .as_ref()
+            .map(|d| d.sample_rate)
+            .unwrap_or(48_000);
         let message = if frames > 0 {
             format!(
                 "{count} dropout(s): {} ms of input were lost and replaced by silence because \

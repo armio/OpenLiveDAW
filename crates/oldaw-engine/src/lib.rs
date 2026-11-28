@@ -50,9 +50,13 @@ use std::sync::Arc;
 /// `cpal-backend` feature is enabled) plus the simulated device in real-time tone
 /// mode, which is useful for demos and for trying the application without hardware.
 pub fn default_backends() -> Vec<Arc<dyn AudioBackend>> {
-    let mut backends: Vec<Arc<dyn AudioBackend>> = Vec::new();
+    let sim: Arc<dyn AudioBackend> = Arc::new(SimBackend::new(SimOptions::realtime_tone()));
     #[cfg(feature = "cpal-backend")]
-    backends.push(Arc::new(CpalBackend::new()));
-    backends.push(Arc::new(SimBackend::new(SimOptions::realtime_tone())));
+    let backends = {
+        let real: Arc<dyn AudioBackend> = Arc::new(CpalBackend::new());
+        vec![real, sim]
+    };
+    #[cfg(not(feature = "cpal-backend"))]
+    let backends = vec![sim];
     backends
 }

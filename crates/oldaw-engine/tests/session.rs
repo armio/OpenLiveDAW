@@ -4,8 +4,7 @@ mod common;
 
 use common::{Rig, assert_saved_matches, config};
 use oldaw_core::engine_api::{
-    AlertKind, DeviceConfig, DeviceState, EngineCommand, EngineControl, EngineEvent,
-    TransportState,
+    AlertKind, DeviceConfig, DeviceState, EngineCommand, EngineControl, EngineEvent, TransportState,
 };
 use oldaw_core::journal::load_snapshot;
 use oldaw_core::session::TakeStatus;
@@ -166,7 +165,11 @@ fn commands_that_cannot_be_carried_out_say_why() {
     let mut rig = Rig::new(config(0));
     // Nothing is open yet.
     rig.send(EngineCommand::Record);
-    assert!(rig.wait_alert(AlertKind::CommandRejected).message.contains("session"));
+    assert!(
+        rig.wait_alert(AlertKind::CommandRejected)
+            .message
+            .contains("session")
+    );
     rig.send(EngineCommand::AddMarker { name: None });
     rig.wait_alert(AlertKind::CommandRejected);
     rig.send(EngineCommand::OpenSession {
@@ -177,7 +180,11 @@ fn commands_that_cannot_be_carried_out_say_why() {
     // A session but no device.
     rig.new_session("Show", 2, SampleRate::SR_48000);
     rig.send(EngineCommand::Record);
-    assert!(rig.wait_alert(AlertKind::CommandRejected).message.contains("device"));
+    assert!(
+        rig.wait_alert(AlertKind::CommandRejected)
+            .message
+            .contains("device")
+    );
 
     // Playback belongs to the other half of the engine.
     rig.send(EngineCommand::Play);
@@ -219,6 +226,10 @@ fn pre_record_length_can_be_changed_while_idle() {
     assert_eq!((inputs.len(), outputs.len()), (2, 2));
     assert!(inputs.blocks() > 0);
     assert!(inputs.peek(0).peak > 0.0 && inputs.peek(1).peak > 0.0);
-    assert_eq!(outputs.peek(0).peak, 0.0, "nothing plays, the outputs are silent");
+    assert_eq!(
+        outputs.peek(0).peak,
+        0.0,
+        "nothing plays, the outputs are silent"
+    );
     rig.shutdown();
 }

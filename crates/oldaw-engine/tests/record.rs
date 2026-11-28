@@ -26,7 +26,12 @@ fn check_take_files(rig: &mut Rig, index: usize) -> (u64, u64) {
         let samples = read_pcm24(&path);
         let first = assert_ramp(&samples, channel, &file.path);
         let this = (first, samples.len() as u64);
-        assert_eq!(*span.get_or_insert(this), this, "{} is not aligned", file.path);
+        assert_eq!(
+            *span.get_or_insert(this),
+            this,
+            "{} is not aligned",
+            file.path
+        );
         assert_eq!(file.frames, take.frames, "{}", file.path);
     }
     span.unwrap()
@@ -53,7 +58,9 @@ fn records_sample_exact_files_for_every_armed_track() {
     assert_eq!(frames, take.frames);
 
     for (i, track) in session.tracks.iter().enumerate() {
-        let file = take.file_for(track.id).expect("every armed track has a file");
+        let file = take
+            .file_for(track.id)
+            .expect("every armed track has a file");
         let expected = format!("Audio/{}", take_file_name(i + 1, &track.name, 1));
         assert_eq!(file.path, expected);
         let reader = BwfReader::open(&rig.audio_path(&file.path)).unwrap();
@@ -115,7 +122,12 @@ fn two_takes_in_a_row_do_not_touch_each_other() {
         a.timeline_start,
         a.end()
     );
-    let paths: HashSet<&str> = a.files.iter().chain(&b.files).map(|f| f.path.as_str()).collect();
+    let paths: HashSet<&str> = a
+        .files
+        .iter()
+        .chain(&b.files)
+        .map(|f| f.path.as_str())
+        .collect();
     assert_eq!(paths.len(), 8, "file names must be distinct");
     assert_eq!(rig.audio_files().len(), 8);
     for (path, bytes) in &first_files {
@@ -127,7 +139,10 @@ fn two_takes_in_a_row_do_not_touch_each_other() {
     }
     let (first_a, frames_a) = check_take_files(&mut rig, 0);
     let (first_b, _) = check_take_files(&mut rig, 1);
-    assert!(first_b >= first_a + frames_a, "take 2 holds later audio than take 1");
+    assert!(
+        first_b >= first_a + frames_a,
+        "take 2 holds later audio than take 1"
+    );
     rig.shutdown();
 }
 

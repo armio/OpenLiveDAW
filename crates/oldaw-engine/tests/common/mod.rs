@@ -88,7 +88,10 @@ impl Rig {
                     self.session_dir = None;
                 }
                 EngineEvent::Session { event, .. } => {
-                    let mirror = self.mirror.as_mut().expect("session event without a session");
+                    let mirror = self
+                        .mirror
+                        .as_mut()
+                        .expect("session event without a session");
                     mirror
                         .apply(event)
                         .unwrap_or_else(|e| panic!("mirror rejected {event:?}: {e}"));
@@ -101,7 +104,11 @@ impl Rig {
 
     /// Wait for the next event (after the ones already consumed) that `pick`
     /// accepts.
-    pub fn wait_event<T>(&mut self, what: &str, mut pick: impl FnMut(&EngineEvent) -> Option<T>) -> T {
+    pub fn wait_event<T>(
+        &mut self,
+        what: &str,
+        mut pick: impl FnMut(&EngineEvent) -> Option<T>,
+    ) -> T {
         let deadline = Instant::now() + PATIENCE;
         loop {
             self.pump();
@@ -121,7 +128,11 @@ impl Rig {
         }
     }
 
-    pub fn wait_status(&mut self, what: &str, done: impl Fn(&EngineStatus) -> bool) -> EngineStatus {
+    pub fn wait_status(
+        &mut self,
+        what: &str,
+        done: impl Fn(&EngineStatus) -> bool,
+    ) -> EngineStatus {
         let deadline = Instant::now() + PATIENCE;
         loop {
             self.pump();
@@ -289,7 +300,10 @@ pub fn read_pcm24(path: &Path) -> Vec<i32> {
     let mut samples = vec![0f32; reader.frames() as usize];
     let read = reader.read_f32(0, &mut samples).unwrap();
     assert_eq!(read, samples.len());
-    samples.iter().map(|&s| oldaw_bwf::f32_to_pcm24(s)).collect()
+    samples
+        .iter()
+        .map(|&s| oldaw_bwf::f32_to_pcm24(s))
+        .collect()
 }
 
 /// Assert that `samples` is the ramp of `channel` over a contiguous range of

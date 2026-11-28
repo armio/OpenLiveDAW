@@ -15,12 +15,20 @@ use std::thread::JoinHandle;
 
 pub(crate) enum SyncJob {
     /// A take started; these are second handles to its files.
-    Begin { take: TakeId, files: Vec<File> },
+    Begin {
+        take: TakeId,
+        files: Vec<File>,
+    },
     /// Every file of `take` has a header covering `frames` frames and the audio has
     /// been handed to the operating system: make it durable.
-    Sync { take: TakeId, frames: u64 },
+    Sync {
+        take: TakeId,
+        frames: u64,
+    },
     /// The take was finalized by the writer; forget its files.
-    End { take: TakeId },
+    End {
+        take: TakeId,
+    },
     Exit,
 }
 

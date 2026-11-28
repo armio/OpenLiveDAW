@@ -66,10 +66,11 @@ impl CaptureRig {
         let channels = self.source_shared().channels;
         loop {
             let before = self.source.position();
-            self.source.pull(u64::MAX, usize::MAX, |_, piece| match piece {
-                Piece::Audio(a) => audio += (a.len() / channels) as u64,
-                Piece::Silence(n) => silent += n,
-            });
+            self.source
+                .pull(u64::MAX, usize::MAX, |_, piece| match piece {
+                    Piece::Audio(a) => audio += (a.len() / channels) as u64,
+                    Piece::Silence(n) => silent += n,
+                });
             if self.source.position() == before {
                 return (audio, silent);
             }

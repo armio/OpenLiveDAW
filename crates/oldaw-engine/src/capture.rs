@@ -333,9 +333,6 @@ mod tests {
         assert_eq!(g.frames, 144 * 480);
         assert_eq!(rx.shared.pushed_frames.load(Ordering::Relaxed), 48_480);
         assert_eq!(rx.shared.dropped_frames.load(Ordering::Relaxed), 400 * 480);
-        assert_eq!(
-            rx.shared.stream_frames.load(Ordering::Relaxed),
-            501 * 480
-        );
+        assert_eq!(rx.shared.stream_frames.load(Ordering::Relaxed), 501 * 480);
     }
 }

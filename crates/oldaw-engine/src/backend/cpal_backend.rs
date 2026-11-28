@@ -6,9 +6,7 @@
 //! one `f32` output stream on the named device. Every decision (which rate to run
 //! at, what to do when the device disappears) is taken by the engine.
 
-use super::{
-    AudioBackend, AudioStream, BackendError, ErrorCallback, StreamCallbacks, StreamError,
-};
+use super::{AudioBackend, AudioStream, BackendError, ErrorCallback, StreamCallbacks, StreamError};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     BufferSize, ErrorKind, SampleFormat, StreamConfig, SupportedBufferSize,
@@ -76,7 +74,9 @@ impl Direction {
     /// Whether an `f32` stream of `channels` channels at `rate` can be asked for.
     fn supports(&self, channels: u16, rate: u32) -> bool {
         self.ranges.iter().any(|r| {
-            r.sample_format() == SampleFormat::F32 && r.channels() >= channels && r.contains_rate(rate)
+            r.sample_format() == SampleFormat::F32
+                && r.channels() >= channels
+                && r.contains_rate(rate)
         })
     }
 

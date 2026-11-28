@@ -211,8 +211,8 @@ impl Shared {
                 // The record head: where the next frame the device delivers will land.
                 let delivered = capture.stream_frames.load(Ordering::Acquire);
                 let first = self.rec_first_stream_frame.load(Ordering::Acquire);
-                status.position =
-                    self.rec_timeline_start.load(Ordering::Acquire) + delivered.saturating_sub(first);
+                status.position = self.rec_timeline_start.load(Ordering::Acquire)
+                    + delivered.saturating_sub(first);
                 status.take_frames = capture.take_frames.load(Ordering::Acquire);
             }
             status.capture_fill = capture.fill();
@@ -239,12 +239,7 @@ impl Drop for Inner {
         // session, and wait until that is done so a process that exits right after
         // dropping the engine cannot cut a recording short.
         let _ = self.tx.send(Msg::HandlesGone);
-        if let Some(thread) = self
-            .thread
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
+        if let Some(thread) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = thread.join();
         }
     }

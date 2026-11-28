@@ -22,7 +22,9 @@ impl PreRecord {
     pub fn frames_for(channels: usize, sample_rate: u32, secs: u32) -> usize {
         let channels = channels.max(1);
         let max = MAX_PRERECORD_BYTES / std::mem::size_of::<f32>() / channels;
-        (secs as usize).saturating_mul(sample_rate as usize).min(max)
+        (secs as usize)
+            .saturating_mul(sample_rate as usize)
+            .min(max)
     }
 
     pub fn new(channels: usize, sample_rate: u32, secs: u32) -> Self {
