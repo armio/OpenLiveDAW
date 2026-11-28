@@ -626,9 +626,21 @@ fn values_are_byte_identical_to_the_aaf2_reference() {
     let spec_path = dir.path().join("spec.json");
     write_aaf(&comp, &ours).unwrap();
     let described = readback(&ours);
-    std::fs::write(&spec_path, serde_json::to_vec(&spec_for_reference(&comp, &described)).unwrap()).unwrap();
-    run_script(&[OsStr::new("--reference"), spec_path.as_os_str(), reference.as_os_str()]);
-    let diff = run_script(&[OsStr::new("--rawdiff"), ours.as_os_str(), reference.as_os_str()]);
+    std::fs::write(
+        &spec_path,
+        serde_json::to_vec(&spec_for_reference(&comp, &described)).unwrap(),
+    )
+    .unwrap();
+    run_script(&[
+        OsStr::new("--reference"),
+        spec_path.as_os_str(),
+        reference.as_os_str(),
+    ]);
+    let diff = run_script(&[
+        OsStr::new("--rawdiff"),
+        ours.as_os_str(),
+        reference.as_os_str(),
+    ]);
 
     let mut unexpected = Vec::new();
     let mut seen = std::collections::BTreeMap::<String, usize>::new();
@@ -636,19 +648,29 @@ fn values_are_byte_identical_to_the_aaf2_reference() {
         let path = d["path"].as_str().unwrap();
         let kind = d["kind"].as_str().unwrap();
         let pid = d["pid"].as_u64().unwrap_or(0);
-        let reason = if path.starts_with("/MetaDictionary-1") || path == "/referenced properties" || path == "/properties" {
+        let reason = if path.starts_with("/MetaDictionary-1")
+            || path == "/referenced properties"
+            || path == "/properties"
+        {
             None // must be identical
         } else if path.starts_with("/Header-2/Dictionary-3b04") {
             Some("Dictionary content (pyaaf2 registers every definition it knows)")
         } else if path.starts_with("/Header-2/Identifi-ionList-3b06{0}/") {
             Some("Identification (application name, ids, date)")
-        } else if path == "/Header-2/properties" && kind == "prop-value" && matches!(pid, 0x3b02 | 0x3b05) {
+        } else if path == "/Header-2/properties"
+            && kind == "prop-value"
+            && matches!(pid, 0x3b02 | 0x3b05)
+        {
             Some("Header::LastModified / Header::Version (1.1 like Pro Tools, pyaaf2 writes 1.2)")
         } else if path == "/Header-2/Content-3b03/Mobs-1901 index" && kind == "stream" {
             Some("Mobs index (keys are the random mob ids)")
         } else if kind == "prop-value" && matches!(pid, 0x4401 | 0x4404 | 0x4405 | 0x1101) {
             Some("mob ids and timestamps")
-        } else if kind == "prop-only-in-reference" && pid == 0x0202 && path.contains("/Components-1001{") && path.contains("Slots-4403{6}") {
+        } else if kind == "prop-only-in-reference"
+            && pid == 0x0202
+            && path.contains("/Components-1001{")
+            && path.contains("Slots-4403{6}")
+        {
             Some("Component::Length on point markers (pyaaf2 writes 0, we write none)")
         } else {
             None
@@ -662,8 +684,14 @@ fn values_are_byte_identical_to_the_aaf2_reference() {
     for (r, n) in &seen {
         eprintln!("  {n:4} x {r}");
     }
-    assert!(unexpected.is_empty(), "unexpected byte-level differences: {unexpected:#?}");
-    assert!(seen.len() >= 4, "the comparison should at least see ids and timestamps differ");
+    assert!(
+        unexpected.is_empty(),
+        "unexpected byte-level differences: {unexpected:#?}"
+    );
+    assert!(
+        seen.len() >= 4,
+        "the comparison should at least see ids and timestamps differ"
+    );
 }
 
 /// Remove fields that legitimately differ between two writers (ids, names

@@ -182,13 +182,13 @@ fn add_children<'a>(
 
     let base = entries.len();
     let n = order.len();
-    for (units, node) in order {
+    for (units, node) in &order {
         let (kind, clsid, data) = match node {
             Node::Storage(s) => (TYPE_STORAGE, s.clsid, None),
             Node::Stream(d) => (TYPE_STREAM, [0u8; 16], Some(d.as_slice())),
         };
         entries.push(DirEntry {
-            name: units,
+            name: units.clone(),
             kind,
             color: COLOR_BLACK,
             left: NOSTREAM,
@@ -228,28 +228,13 @@ fn add_children<'a>(
     }
     entries[parent].child = root;
 
-    // Recurse into sub-storages (children keep the sorted order in `entries`).
-    let mut sorted_nodes: Vec<&'a Node> = storage.children.iter().map(|(_, n)| n).collect();
-    sorted_nodes.sort_by(|a, b| {
-        let na = name_of(storage, a);
-        let nb = name_of(storage, b);
-        cfb_name_cmp(&na, &nb)
-    });
-    for (i, node) in sorted_nodes.into_iter().enumerate() {
+    // Recurse into sub-storages; entry `base + i` is the i-th child in sorted order.
+    for (i, (_, node)) in order.iter().enumerate() {
         if let Node::Storage(s) = node {
             add_children(s, base + i, entries)?;
         }
     }
     Ok(())
-}
-
-fn name_of(storage: &Storage, node: &Node) -> Vec<u16> {
-    storage
-        .children
-        .iter()
-        .find(|(_, n)| std::ptr::eq(n, node))
-        .map(|(name, _)| name.encode_utf16().collect())
-        .unwrap_or_default()
 }
 
 fn div_ceil(a: u64, b: u64) -> u64 {

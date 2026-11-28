@@ -1,0 +1,821 @@
+//! View 1, METERS: a meter bridge of every track painted in one `canvas` element.
+//!
+//! Per frame the view copies one small `Strip` per track out of the model and the canvas
+//! paints quads and a few shaped text lines for the visible page. No element tree is built
+//! per meter. The view asks for an animation frame while it is on screen, so it repaints at
+//! display rate and stops when another view is shown.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui::{
+    App, Bounds, Context, Corners, Entity, Font, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, Render, Rgba, SharedString, Subscription, TextRun,
+    Window, canvas, div, fill, font, point, prelude::*, px, quad, size as gsize,
+};
+use oldaw_core::engine_api::DeviceState;
+use oldaw_core::meter::MeterBallistics;
+
+use crate::assets::Icon;
+use crate::components::{
+    Button, ButtonSize, ButtonVariant, Chip, Toggle, ToggleTone, Tone, empty_state, numeric,
+};
+use crate::format;
+use crate::meter_layout::{BridgeLayout, Rect, STRIP_GAP};
+use crate::model::{AppModel, ViewId};
+use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
+
+/// What the canvas needs to know about one track.
+#[derive(Clone)]
+struct Strip {
+    number: SharedString,
+    name: SharedString,
+    color: Rgba,
+    on_color: Rgba,
+    armed: bool,
+    clip: bool,
+    /// Peak, RMS and peak-hold as fractions of the scale (0 = floor, 1 = 0 dBFS).
+    level: f32,
+    rms: f32,
+    hold: f32,
+}
+
+/// Geometry of the bridge as painted last, for hit testing and the page indicator.
+#[derive(Clone, Copy)]
+struct Geometry {
+    origin: Point<Pixels>,
+    layout: BridgeLayout,
+    first: usize,
+    count: usize,
+}
+
+type LabelCache = HashMap<(SharedString, u32), SharedString>;
+
+pub struct MetersView {
+    model: Entity<AppModel>,
+    page: usize,
+    pressed: Option<usize>,
+    last_selected: Option<usize>,
+    /// Track numbers and names as shared strings, rebuilt when the session changes.
+    labels: Vec<(SharedString, SharedString)>,
+    geometry: Rc<Cell<Option<Geometry>>>,
+    label_cache: Rc<RefCell<LabelCache>>,
+    _observe_model: Subscription,
+}
+
+impl MetersView {
+    pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
+        let observe = cx.observe(&model, |this, _, cx| {
+            this.rebuild_labels(cx);
+            cx.notify();
+        });
+        let mut view = MetersView {
+            model,
+            page: 0,
+            pressed: None,
+            last_selected: None,
+            labels: Vec::new(),
+            geometry: Rc::new(Cell::new(None)),
+            label_cache: Rc::new(RefCell::new(HashMap::new())),
+            _observe_model: observe,
+        };
+        view.rebuild_labels(cx);
+        view
+    }
+
+    fn rebuild_labels(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let tracks = model.tracks();
+        let unchanged = self.labels.len() == tracks.len()
+            && self.labels.iter().zip(tracks).all(|((_, name), t)| name.as_ref() == t.name);
+        if !unchanged {
+            self.labels = tracks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (SharedString::from((i + 1).to_string()), SharedString::from(t.name.clone())))
+                .collect();
+            self.label_cache.borrow_mut().clear();
+        }
+    }
+
+    /// Track index under a window position, from the geometry painted last.
+    fn index_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let g = self.geometry.get()?;
+        let x = f32::from(position.x - g.origin.x);
+        let y = f32::from(position.y - g.origin.y);
+        g.layout.slot_at(x, y, g.count).map(|slot| g.first + slot)
+    }
+
+    fn pages(&self) -> usize {
+        self.geometry.get().map(|g| g.layout.pages).unwrap_or(1)
+    }
+
+    fn turn_page(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let last = self.pages().saturating_sub(1) as isize;
+        self.page = (self.page as isize + delta).clamp(0, last) as usize;
+        cx.notify();
+    }
+
+    fn strips(&self, model: &AppModel) -> Vec<Strip> {
+        model
+            .tracks()
+            .iter()
+            .zip(&self.labels)
+            .map(|(track, (number, name))| {
+                let ballistics = model.track_meter(track).copied().unwrap_or_default();
+                Strip {
+                    number: number.clone(),
+                    name: name.clone(),
+                    color: theme::from_rgb(track.color),
+                    on_color: theme::readable_on(track.color),
+                    armed: track.armed,
+                    clip: model.track_clipped(track),
+                    level: MeterBallistics::normalized(ballistics.level_db),
+                    rms: MeterBallistics::normalized(ballistics.rms_db),
+                    hold: MeterBallistics::normalized(ballistics.hold_db),
+                }
+            })
+            .collect()
+    }
+
+    fn render_header(&self, model: &AppModel, cx: &mut Context<Self>) -> impl IntoElement {
+        let tracks = model.tracks().len();
+        let armed = model.tracks().iter().filter(|t| t.armed).count();
+        let pages = self.pages();
+        let summary = format!("{tracks} tracks · {armed} armed");
+        let paging = (pages > 1).then(|| {
+            let range = self
+                .geometry
+                .get()
+                .map(|g| format::track_range(g.first, g.count))
+                .unwrap_or_default();
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(space::S3))
+                .child(
+                    Button::new("meters-page-prev")
+                        .icon(Icon::ChevronLeft)
+                        .min_width(size::CONTROL_H)
+                        .disabled(self.page == 0)
+                        .on_click(cx.listener(|this, _, _, cx| this.turn_page(-1, cx))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .min_w(px(150.0))
+                        .child(numeric(format!("Tracks {range}")).text_size(px(text::LABEL)))
+                        .child(
+                            numeric(format!("Page {} of {pages}", self.page + 1))
+                                .text_size(px(text::CAPTION))
+                                .text_color(color::TEXT_MUTED),
+                        ),
+                )
+                .child(
+                    Button::new("meters-page-next")
+                        .icon(Icon::ChevronRight)
+                        .min_width(size::CONTROL_H)
+                        .disabled(self.page + 1 >= pages)
+                        .on_click(cx.listener(|this, _, _, cx| this.turn_page(1, cx))),
+                )
+        });
+        let any_clip = model.any_clip();
+        div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S4))
+            .h(px(size::CONTROL_H))
+            .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::BOLD).child("Meters"))
+            .child(div().text_size(px(text::BODY)).text_color(color::TEXT_MUTED).child(summary))
+            .child(div().flex_1())
+            .children(paging)
+            .child(
+                Button::new("meters-clear-clips")
+                    .label("Clear clips")
+                    .icon(Icon::Close)
+                    .disabled(!any_clip)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.model.update(cx, |m, cx| {
+                            m.clear_all_clips();
+                            cx.notify();
+                        });
+                    })),
+            )
+    }
+
+    fn render_detail(&self, model: &AppModel, cx: &mut Context<Self>) -> impl IntoElement {
+        let bar = div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S3))
+            .h(px(size::TRANSPORT_BTN))
+            .px(px(space::S3))
+            .rounded(px(radius::CARD))
+            .bg(color::SURFACE)
+            .border_1()
+            .border_color(color::BORDER);
+        let step = |id: &'static str, icon: Icon, delta: isize, cx: &mut Context<Self>| {
+            Button::new(id)
+                .icon(icon)
+                .size(ButtonSize::Compact)
+                .min_width(size::CONTROL_H)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.model.update(cx, |m, cx| {
+                        m.select_neighbour(delta);
+                        cx.notify();
+                    });
+                }))
+        };
+        let Some((index, track)) = model.selected_index().and_then(|i| Some((i, model.tracks().get(i)?)))
+        else {
+            return bar
+                .child(step("meters-select-prev", Icon::ChevronLeft, -1, cx))
+                .child(step("meters-select-next", Icon::ChevronRight, 1, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(text::BODY))
+                        .text_color(color::TEXT_MUTED)
+                        .child("Tap a meter to select its track, or step through tracks with the arrows."),
+                );
+        };
+        let id = track.id;
+        let ballistics = model.track_meter(track).copied().unwrap_or_default();
+        let clipped = model.track_clipped(track);
+        let input = match track.input {
+            Some(channel) => format!("Input {}", channel + 1),
+            None => "No input".to_string(),
+        };
+        bar.child(step("meters-select-prev", Icon::ChevronLeft, -1, cx))
+            .child(step("meters-select-next", Icon::ChevronRight, 1, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(space::S3))
+                    .h(px(size::HIT_MIN))
+                    .rounded(px(space::S1))
+                    .bg(theme::from_rgb(track.color)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::S2))
+                            .text_size(px(text::LABEL))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(numeric(format!("{:02}", index + 1)).text_color(color::TEXT_MUTED))
+                            .child(div().min_w_0().truncate().child(SharedString::from(track.name.clone()))),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(text::CAPTION))
+                            .text_color(color::TEXT_MUTED)
+                            .child(input),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .items_end()
+                    .child(
+                        numeric(format::db(ballistics.hold_db, MeterBallistics::FLOOR_DB))
+                            .text_size(px(text::LABEL)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(text::CAPTION))
+                            .text_color(color::TEXT_MUTED)
+                            .child("peak hold"),
+                    ),
+            )
+            .children(clipped.then(|| Chip::new("CLIP").icon(Icon::Alert).tone(Tone::Critical)))
+            .child(
+                Toggle::new("meters-arm", track.armed)
+                    .tone(ToggleTone::Arm)
+                    .labels("Armed", "Arm")
+                    .disabled(model.is_recording())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.model.update(cx, |m, cx| {
+                            m.toggle_arm(id, Instant::now());
+                            cx.notify();
+                        });
+                    })),
+            )
+            .child(
+                Button::new("meters-clear-clip")
+                    .label("Clear clip")
+                    .disabled(!clipped)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.model.update(cx, |m, cx| {
+                            m.clear_track_clip(id);
+                            cx.notify();
+                        });
+                    })),
+            )
+            .child(
+                Button::new("meters-deselect")
+                    .icon(Icon::Close)
+                    .variant(ButtonVariant::Ghost)
+                    .min_width(size::CONTROL_H)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.model.update(cx, |m, cx| {
+                            m.select_track(None);
+                            cx.notify();
+                        });
+                    })),
+            )
+    }
+}
+
+impl Render for MetersView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Repaint at display rate while this view is on screen.
+        window.request_animation_frame();
+
+        let model_entity = self.model.clone();
+        let model = model_entity.read(cx);
+        let page_root = div().size_full().flex().flex_col().gap(px(space::S3)).p(px(space::S4));
+
+        if model.session.is_none() {
+            let go = |cx: &mut Context<Self>| {
+                cx.listener(|this, _, _, cx| {
+                    this.model.update(cx, |m, cx| {
+                        m.set_view(ViewId::Session);
+                        cx.notify();
+                    });
+                })
+            };
+            return page_root.child(empty_state(
+                "No session open",
+                "Create a session to start recording, or open an existing one for virtual soundcheck.",
+                vec![
+                    Button::new("empty-open-session").label("Open session").on_click(go(cx)).into_any_element(),
+                    Button::new("empty-new-session")
+                        .label("New session")
+                        .variant(ButtonVariant::Accent)
+                        .on_click(go(cx))
+                        .into_any_element(),
+                ],
+            ));
+        }
+        if model.status.device == DeviceState::Closed {
+            return page_root.child(empty_state(
+                "Choose an audio device",
+                "No audio device is open, so there is nothing to meter or record.",
+                vec![
+                    Button::new("empty-open-setup")
+                        .label("Open Setup")
+                        .icon(Icon::Setup)
+                        .variant(ButtonVariant::Accent)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.update(cx, |m, cx| {
+                                m.set_view(ViewId::Setup);
+                                cx.notify();
+                            });
+                        }))
+                        .into_any_element(),
+                ],
+            ));
+        }
+
+        // Follow the selection to its page when it changes (arrow buttons, other views).
+        let selected = model.selected_index();
+        if selected != self.last_selected {
+            self.last_selected = selected;
+            if let (Some(index), Some(g)) = (selected, self.geometry.get()) {
+                self.page = g.layout.page_of(index);
+            }
+        }
+        self.page = self.page.min(self.pages().saturating_sub(1));
+
+        let strips = self.strips(model);
+        let (page, pressed) = (self.page, self.pressed);
+        let geometry = self.geometry.clone();
+        let label_cache = self.label_cache.clone();
+
+        let bridge = div()
+            .id("meter-bridge")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.pressed = this.index_at(event.position);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.pressed = None;
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                let hit = this.index_at(event.position());
+                if hit.is_some() && hit == this.pressed {
+                    this.model.update(cx, |m, cx| {
+                        if let Some(id) = hit.and_then(|i| m.tracks().get(i)).map(|t| t.id) {
+                            m.select_track(Some(id));
+                            // Tapping a meter clears its clip latch.
+                            m.clear_track_clip(id);
+                        }
+                        cx.notify();
+                    });
+                }
+                this.pressed = None;
+                cx.notify();
+            }))
+            .child(
+                canvas(
+                    move |bounds: Bounds<Pixels>, _window: &mut Window, _cx: &mut App| {
+                        let layout = BridgeLayout::compute(
+                            strips.len(),
+                            f32::from(bounds.size.width),
+                            f32::from(bounds.size.height),
+                        );
+                        let range = layout.page_range(page, strips.len());
+                        geometry.set(Some(Geometry {
+                            origin: bounds.origin,
+                            layout,
+                            first: range.start,
+                            count: range.len(),
+                        }));
+                        (layout, range, strips)
+                    },
+                    move |bounds: Bounds<Pixels>,
+                          (layout, range, strips): (BridgeLayout, Range<usize>, Vec<Strip>),
+                          window: &mut Window,
+                          cx: &mut App| {
+                        let paint = BridgePaint { layout, range, strips: &strips, selected, pressed };
+                        paint.paint(bounds, &label_cache, window, cx);
+                    },
+                )
+                .size_full(),
+            );
+
+        page_root
+            .child(self.render_header(model, cx))
+            .child(bridge)
+            .child(self.render_detail(model, cx))
+    }
+}
+
+struct BridgePaint<'a> {
+    layout: BridgeLayout,
+    range: Range<usize>,
+    strips: &'a [Strip],
+    selected: Option<usize>,
+    pressed: Option<usize>,
+}
+
+/// Horizontal alignment of painted text.
+#[derive(Clone, Copy)]
+enum Align {
+    Center,
+    Right,
+}
+
+/// Shape and paint one line of text; returns its width.
+#[allow(clippy::too_many_arguments)]
+fn paint_text(
+    window: &mut Window,
+    cx: &mut App,
+    text_value: &SharedString,
+    font_value: &Font,
+    size_px: f32,
+    color_value: Rgba,
+    anchor_x: f32,
+    top: f32,
+    line_h: f32,
+    align: Align,
+) -> f32 {
+    if text_value.is_empty() {
+        return 0.0;
+    }
+    let run = TextRun {
+        len: text_value.len(),
+        font: font_value.clone(),
+        color: color_value.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window.text_system().shape_line(text_value.clone(), px(size_px), &[run], None);
+    let width = f32::from(line.width);
+    let x = match align {
+        Align::Center => anchor_x - width / 2.0,
+        Align::Right => anchor_x - width,
+    };
+    line.paint(point(px(x.round()), px(top)), px(line_h), window, cx).ok();
+    width
+}
+
+/// Shorten `label` with an ellipsis so that it fits `max_w`, measuring with the real font.
+fn fit_label(
+    cache: &RefCell<LabelCache>,
+    window: &mut Window,
+    label: &SharedString,
+    font_value: &Font,
+    size_px: f32,
+    max_w: f32,
+) -> SharedString {
+    let key = (label.clone(), max_w.max(0.0).round() as u32);
+    if let Some(hit) = cache.borrow().get(&key) {
+        return hit.clone();
+    }
+    let measure = |window: &mut Window, candidate: &SharedString| -> f32 {
+        let run = TextRun {
+            len: candidate.len(),
+            font: font_value.clone(),
+            color: color::TEXT.into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        f32::from(window.text_system().shape_line(candidate.clone(), px(size_px), &[run], None).width)
+    };
+    let fitted = if measure(window, label) <= max_w {
+        label.clone()
+    } else {
+        let chars = label.chars().count();
+        let (mut low, mut high) = (0usize, chars);
+        // Largest `low` such that the first `low` characters plus an ellipsis fit.
+        while low < high {
+            let mid = (low + high).div_ceil(2);
+            let candidate = SharedString::from(format::ellipsize(label, mid));
+            if mid < chars && measure(window, &candidate) <= max_w {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        SharedString::from(format::ellipsize(label, low.max(2)))
+    };
+    let mut cache = cache.borrow_mut();
+    if cache.len() > 2048 {
+        cache.clear();
+    }
+    cache.insert(key, fitted.clone());
+    fitted
+}
+
+impl BridgePaint<'_> {
+    fn paint(&self, bounds: Bounds<Pixels>, label_cache: &RefCell<LabelCache>, window: &mut Window, cx: &mut App) {
+        let scale = window.scale_factor();
+        let snap = |v: f32| (v * scale).round() / scale;
+        let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+        let rect = |r: Rect| {
+            let (x0, y0) = (snap(ox + r.x), snap(oy + r.y));
+            let (x1, y1) = (snap(ox + r.x + r.w), snap(oy + r.y + r.h));
+            Bounds::new(point(px(x0), px(y0)), gsize(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))))
+        };
+        let ui = font(font_token::UI);
+        let ui_bold = font(font_token::UI).bold();
+        let mono_bold = font(font_token::MONO).bold();
+        let mono = font(font_token::MONO);
+        let layout = &self.layout;
+        let count = self.range.len();
+        if count == 0 {
+            return;
+        }
+        let caption_line = text::CAPTION + 4.0;
+        let mid_n = MeterBallistics::normalized(meter::MID_FROM_DB);
+        let high_n = MeterBallistics::normalized(meter::HIGH_FROM_DB);
+        let dim = |c: Rgba| theme::mix(color::SURFACE_SUNKEN, c, meter::PEAK_DIM);
+        let zone_color = |n: f32| {
+            if n > high_n {
+                color::METER_HIGH
+            } else if n > mid_n {
+                color::METER_MID
+            } else {
+                color::METER_LOW
+            }
+        };
+
+        window.paint_layer(bounds, |window| {
+            // Selection and press feedback behind the strips.
+            for slot in 0..count {
+                let index = self.range.start + slot;
+                let is_selected = self.selected == Some(index);
+                let is_pressed = self.pressed == Some(index);
+                if !is_selected && !is_pressed {
+                    continue;
+                }
+                let r = layout.strip_rect(slot);
+                let grow = STRIP_GAP / 2.0;
+                let outer = rect(Rect { x: r.x - grow, y: r.y - grow, w: r.w + 2.0 * grow, h: r.h + 2.0 * grow });
+                let background = if is_pressed { color::SURFACE_PRESSED } else { color::ACCENT_TINT };
+                let border = if is_selected { color::ACCENT } else { color::TRANSPARENT };
+                window.paint_quad(quad(
+                    outer,
+                    Corners::all(px(space::S1 + grow)),
+                    background,
+                    px(size::FOCUS_RING),
+                    border,
+                    gpui::BorderStyle::default(),
+                ));
+            }
+
+            for slot in 0..count {
+                let strip = &self.strips[self.range.start + slot];
+                let parts = layout.strip_parts(slot);
+
+                // Header chip in the track colour.
+                window.paint_quad(quad(
+                    rect(parts.header),
+                    Corners::all(px(space::S1)),
+                    strip.color,
+                    px(0.0),
+                    color::TRANSPARENT,
+                    gpui::BorderStyle::default(),
+                ));
+
+                // Meter well.
+                let well = parts.well;
+                window.paint_quad(fill(rect(well), color::SURFACE_SUNKEN));
+                let y_of = |n: f32| well.y + (1.0 - n.clamp(0.0, 1.0)) * well.h;
+                let mut bar = |from: f32, to: f32, x: f32, w: f32, c: Rgba, window: &mut Window| {
+                    if to > from {
+                        let r = Rect { x, y: y_of(to), w, h: y_of(from) - y_of(to) };
+                        window.paint_quad(fill(rect(r), c));
+                    }
+                };
+                // Peak bar, dimmed, in up to three zones.
+                let zones = [
+                    (0.0, mid_n, color::METER_LOW),
+                    (mid_n, high_n, color::METER_MID),
+                    (high_n, 1.0, color::METER_HIGH),
+                ];
+                for (from, to, c) in zones {
+                    bar(from, to.min(strip.level), well.x, well.w, dim(c), window);
+                }
+                // RMS as a brighter inner bar.
+                let inner_w = (well.w * 0.5).max(4.0).min(well.w);
+                let inner_x = well.x + (well.w - inner_w) / 2.0;
+                for (from, to, c) in zones {
+                    bar(from, to.min(strip.rms), inner_x, inner_w, c, window);
+                }
+                // Peak hold line.
+                if strip.hold > 0.0 {
+                    let y = (y_of(strip.hold) - meter::HOLD_LINE / 2.0).max(well.y);
+                    let r = Rect { x: well.x, y, w: well.w, h: meter::HOLD_LINE };
+                    window.paint_quad(fill(rect(r), zone_color(strip.hold)));
+                }
+                // Clip latch block.
+                if strip.clip {
+                    let r = Rect { x: well.x, y: well.y, w: well.w, h: meter::CLIP_BLOCK_H.min(well.h) };
+                    window.paint_quad(fill(rect(r), color::METER_CLIP));
+                }
+                // Armed badge.
+                if strip.armed {
+                    let w = (parts.badge.w - 4.0).min(24.0).max(12.0);
+                    let r = Rect {
+                        x: parts.badge.x + (parts.badge.w - w) / 2.0,
+                        y: parts.badge.y + 1.0,
+                        w,
+                        h: parts.badge.h - 2.0,
+                    };
+                    window.paint_quad(quad(
+                        rect(r),
+                        Corners::all(px(space::S1)),
+                        color::RECORD_LIVE,
+                        px(0.0),
+                        color::TRANSPARENT,
+                        gpui::BorderStyle::default(),
+                    ));
+                }
+            }
+
+            // Scale lines across each row, over the bars.
+            for row in 0..layout.rows {
+                let first_slot = row * layout.per_row;
+                if first_slot >= count {
+                    break;
+                }
+                let in_row = (count - first_slot).min(layout.per_row);
+                let well = layout.strip_parts(first_slot).well;
+                let right = layout.strip_rect(first_slot + in_row - 1).right();
+                for db in meter::TICKS_DB {
+                    let n = MeterBallistics::normalized(db);
+                    let y = well.y + (1.0 - n) * well.h;
+                    let r = Rect { x: layout.scale_w - space::S1, y, w: right - layout.scale_w + space::S1, h: 1.0 };
+                    window.paint_quad(fill(rect(r), theme::alpha(color::TEXT, 0.12)));
+                }
+            }
+        });
+
+        // Text, after the quads so that it stays on top.
+        for row in 0..layout.rows {
+            let first_slot = row * layout.per_row;
+            if first_slot >= count {
+                break;
+            }
+            let well = layout.strip_parts(first_slot).well;
+            let mut last_label_bottom = f32::MIN;
+            for db in meter::TICKS_DB {
+                let n = MeterBallistics::normalized(db);
+                let y = (well.y + (1.0 - n) * well.h - caption_line / 2.0).max(well.y - 2.0);
+                if y < last_label_bottom {
+                    continue;
+                }
+                last_label_bottom = y + caption_line - 2.0;
+                let label = SharedString::from(format!("{}", -db as i32));
+                paint_text(
+                    window,
+                    cx,
+                    &label,
+                    &mono,
+                    text::CAPTION,
+                    color::TEXT_MUTED,
+                    ox + layout.scale_w - space::S2,
+                    oy + y,
+                    caption_line,
+                    Align::Right,
+                );
+            }
+        }
+
+        for slot in 0..count {
+            let index = self.range.start + slot;
+            let strip = &self.strips[index];
+            let parts = layout.strip_parts(slot);
+            let center = ox + parts.header.x + parts.header.w / 2.0;
+            paint_text(
+                window,
+                cx,
+                &strip.number,
+                &mono_bold,
+                text::CAPTION,
+                strip.on_color,
+                center,
+                oy + parts.header.y,
+                parts.header.h,
+                Align::Center,
+            );
+            if strip.clip && parts.well.w >= meter::CLIP_TEXT_MIN_W {
+                paint_text(
+                    window,
+                    cx,
+                    &SharedString::new_static("CLIP"),
+                    &ui_bold,
+                    text::CAPTION,
+                    color::ON_METER_CLIP,
+                    center,
+                    oy + parts.well.y,
+                    meter::CLIP_BLOCK_H.min(parts.well.h),
+                    Align::Center,
+                );
+            }
+            if strip.armed {
+                paint_text(
+                    window,
+                    cx,
+                    &SharedString::new_static("R"),
+                    &ui_bold,
+                    text::CAPTION,
+                    color::ON_RECORD,
+                    center,
+                    oy + parts.badge.y,
+                    parts.badge.h,
+                    Align::Center,
+                );
+            }
+            let name_color = if self.selected == Some(index) { color::TEXT } else { color::TEXT_MUTED };
+            let fitted = fit_label(label_cache, window, &strip.name, &ui, text::CAPTION, parts.name.w + STRIP_GAP - 2.0);
+            paint_text(
+                window,
+                cx,
+                &fitted,
+                &ui,
+                text::CAPTION,
+                name_color,
+                center,
+                oy + parts.name.y,
+                parts.name.h,
+                Align::Center,
+            );
+        }
+    }
+}
