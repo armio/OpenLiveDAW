@@ -140,6 +140,7 @@
 //! gain, pan or embedded media.
 
 #![warn(missing_docs)]
+#![forbid(unsafe_code)]
 
 mod cfb;
 mod defs;
