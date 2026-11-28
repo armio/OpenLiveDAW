@@ -287,6 +287,10 @@ fn mute_and_solo_decide_which_outputs_sound() {
     });
     rig.sim.set_capture_output(true);
     play(&mut rig);
+    // Audio is flowing once the playhead has left its starting point.
+    rig.wait_status("playback to move", |s| {
+        s.position > take.timeline_start + 10_000
+    });
     let edit = |rig: &mut Rig, event: SessionEvent| rig.send(EngineCommand::Edit { event });
 
     assert_eq!(sounding(&mut rig), [true, true, true, true, false, false]);

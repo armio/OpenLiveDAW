@@ -1559,8 +1559,10 @@ fn paint_arrange(
     cache.begin_frame();
 
     window.paint_layer(rect(0.0, 0.0, lane_w, h), |window| {
-        // ---- lanes (clipped to the row area)
-        window.paint_layer(rect(0.0, top_h, lane_w, h - top_h), |window| {
+        // ---- lanes. Rows scrolled half out at the top spill upwards: the ruler and the
+        // loop strip are painted over them afterwards (one layer, painter's order), so that
+        // the playhead, painted last, is on top of everything.
+        {
             for tick in &ticks {
                 window.paint_quad(fill(
                     rect(tick.x, top_h, 1.0, h - top_h),
@@ -1694,7 +1696,7 @@ fn paint_arrange(
                     Align::Center,
                 );
             }
-        });
+        }
 
         // ---- ruler
         window.paint_quad(fill(rect(0.0, 0.0, lane_w, ruler_h), color::SURFACE));
@@ -1718,22 +1720,6 @@ fn paint_arrange(
                 Align::Left,
             );
         }
-        if data.recording {
-            // Locate is ignored while recording: say so where the finger would go.
-            paint_text(
-                window,
-                cx,
-                &SharedString::from("Playhead locked while recording"),
-                &ui,
-                text::CAPTION,
-                color::TEXT_MUTED,
-                ox + lane_w - space::S3,
-                oy + space::S1,
-                caption_line,
-                Align::Right,
-            );
-        }
-
         // ---- loop strip
         window.paint_quad(fill(
             rect(0.0, ruler_h, lane_w, strip_h),
@@ -1750,7 +1736,7 @@ fn paint_arrange(
                     // Through the lanes: a tint with an edge line at each end.
                     window.paint_quad(fill(
                         rect(left, top_h, right - left, h - top_h),
-                        theme::alpha(color::ACCENT, 0.07),
+                        theme::alpha(color::ACCENT, 0.10),
                     ));
                     for x in [xa, xb - 1.0] {
                         window.paint_quad(fill(
@@ -1843,7 +1829,12 @@ fn paint_arrange(
                 paint_text(
                     window,
                     cx,
-                    &SharedString::from("LOOP   drag here to set a loop range"),
+                    // Locate is ignored while recording: say so where the finger would go.
+                    &SharedString::from(if data.recording {
+                        "Playhead locked while recording   ·   LOOP   drag here to set a loop range"
+                    } else {
+                        "LOOP   drag here to set a loop range"
+                    }),
                     &ui,
                     text::CAPTION,
                     color::TEXT_DISABLED,
@@ -2114,7 +2105,14 @@ impl Render for ArrangeView {
                             }
                         }
                         last_playhead.set(Some(playhead));
-                        let scale = scale.clamped(total, width, sr);
+                        // While recording the material ends at the record head: let the
+                        // view run ahead of it, or a page flip could not show empty tape.
+                        let reach = if paint_data.recording && !fitted {
+                            total + (scale.frames_per_px * width as f64) as Frames
+                        } else {
+                            total
+                        };
+                        let scale = scale.clamped(reach, width, sr);
                         scale_cell.set(Some(scale));
                         (scale, paint_data)
                     },
