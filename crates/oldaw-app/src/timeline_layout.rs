@@ -13,6 +13,8 @@ pub const MIN_VISIBLE_SECS: f64 = 5.0;
 pub const MIN_SESSION_SECS: f64 = 60.0;
 /// Free space kept after the end of the material, as a fraction of the visible span.
 pub const END_MARGIN: f64 = 0.04;
+/// Space left of frame zero, so the playhead's head is whole at the very start.
+pub const START_PAD_PX: f32 = 12.0;
 /// One tap of a zoom button.
 pub const ZOOM_STEP: f64 = 2.0;
 /// Major ruler ticks are at least this far apart.
@@ -37,8 +39,9 @@ pub fn extent(total: Frames, sr: SampleRate) -> f64 {
 impl TimeScale {
     /// The whole session across `width` pixels.
     pub fn fit(total: Frames, width: f32, sr: SampleRate) -> TimeScale {
-        let width = width.max(1.0) as f64;
-        TimeScale { origin: 0.0, frames_per_px: extent(total, sr) * (1.0 + END_MARGIN) / width }
+        let usable = (width - START_PAD_PX).max(1.0) as f64;
+        let frames_per_px = extent(total, sr) * (1.0 + END_MARGIN) / usable;
+        TimeScale { origin: -(START_PAD_PX as f64) * frames_per_px, frames_per_px }
     }
 
     /// Pixel offset of `frame` from the left edge (may be outside the view).
@@ -77,8 +80,9 @@ impl TimeScale {
         let closest = (MIN_VISIBLE_SECS * sr.hz() as f64 / width).min(widest);
         let frames_per_px = self.frames_per_px.clamp(closest, widest);
         let span = frames_per_px * width;
-        let max_origin = (extent(total, sr) * (1.0 + END_MARGIN) - span).max(0.0);
-        TimeScale { origin: self.origin.clamp(0.0, max_origin), frames_per_px }
+        let min_origin = -(START_PAD_PX as f64) * frames_per_px;
+        let max_origin = (extent(total, sr) * (1.0 + END_MARGIN) - span).max(min_origin);
+        TimeScale { origin: self.origin.clamp(min_origin, max_origin), frames_per_px }
     }
 
     /// Whether the zoom buttons can still move: `(can zoom out, can zoom in)`.
@@ -195,7 +199,7 @@ mod tests {
     #[test]
     fn fit_shows_the_whole_session_with_a_margin() {
         let scale = TimeScale::fit(10 * MINUTE, 1000.0, SR);
-        assert_eq!(scale.x_of(0), 0.0);
+        assert!((scale.x_of(0) - START_PAD_PX).abs() < 0.01);
         let end_x = scale.x_of(10 * MINUTE);
         assert!(end_x > 950.0 && end_x < 1000.0, "{end_x}");
         // An empty session is laid out as one minute.
@@ -245,6 +249,9 @@ mod tests {
             close = close.zoomed(ZOOM_STEP, 0.0).clamped(total, 1000.0, SR);
         }
         assert!((close.frames_per_px - 5.0 * 48_000.0 / 1000.0).abs() < 1e-6);
+        // Panned all the way back, frame zero sits at the start padding.
+        let home = close.panned(1.0e9).clamped(total, 1000.0, SR);
+        assert!((home.x_of(0) - START_PAD_PX).abs() < 0.01);
         assert_eq!(close.zoom_limits(total, 1000.0, SR), (true, false));
         assert_eq!(fit.zoom_limits(total, 1000.0, SR), (false, true));
         // Cannot pan past the end.

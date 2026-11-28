@@ -16,7 +16,7 @@ use oldaw_core::{SampleRate, TimelineMode};
 
 use crate::assets::Icon;
 use crate::components::{
-    Button, ButtonVariant, Chip, Tone, card, check_option, choice, field_button, field_label, icon,
+    Button, ButtonVariant, Tone, card, check_option, choice, field_button, field_label, icon,
     numeric, stepper, view_header,
 };
 use crate::format;
@@ -168,9 +168,19 @@ impl SetupView {
                     )
                     .child(
                         div()
-                            .truncate()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::S2))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
                             .text_size(px(text::CAPTION))
                             .text_color(color::TEXT_MUTED)
+                            .when(open, |line| {
+                                line.child(icon(Icon::Check, size::ICON_SM, color::PLAY)).child(
+                                    div().flex_none().font_weight(FontWeight::BOLD).text_color(color::PLAY).child("OPEN"),
+                                )
+                            })
                             .child(format!(
                                 "{} in / {} out · {}",
                                 info.max_inputs,
@@ -179,7 +189,6 @@ impl SetupView {
                             )),
                     ),
             )
-            .when(open, |row| row.child(Chip::new("OPEN").icon(Icon::Check).tone(Tone::Play)))
     }
 
     fn device_card(&self, model: &AppModel, cx: &Context<Self>) -> Div {
@@ -358,22 +367,16 @@ impl SetupView {
                 }),
             ))
             .child(field_label("Host (tap to edit)"))
+            .child(field_button(
+                "console-host",
+                host,
+                "No host set",
+                act(&self.model, |m, _| m.open_dialog(Dialog::ConsoleHost)),
+            ))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .items_center()
-                    .gap(px(space::S3))
-                    .child(
-                        field_button(
-                            "console-host",
-                            host,
-                            "No host set",
-                            act(&self.model, |m, _| m.open_dialog(Dialog::ConsoleHost)),
-                        )
-                        .flex_1()
-                        .min_w_0(),
-                    )
                     .child(if enabled {
                         Button::new("console-disconnect")
                             .label("Disconnect")

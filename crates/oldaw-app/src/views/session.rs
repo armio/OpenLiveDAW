@@ -107,6 +107,7 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
         .flex_row()
         .items_center()
         .gap(px(space::S3))
+        .w_full()
         .h(px(size::ROW_H))
         .px(px(space::S4))
         .border_b_1()
@@ -210,7 +211,7 @@ impl Render for SessionView {
             .child(fact(
                 "Format",
                 format!(
-                    "{} · {} · {} fps",
+                    "{} · {} · {}",
                     format::sample_rate_short(sr.hz()),
                     session.sample_format.label(),
                     session.frame_rate.label()

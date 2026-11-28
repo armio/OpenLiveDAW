@@ -263,6 +263,7 @@ impl TimelineView {
             .flex_row()
             .items_center()
             .gap(px(space::S2))
+            .w_full()
             .h(px(size::ROW_H))
             .pl(px(space::S3))
             .pr(px(space::S2))
@@ -469,9 +470,15 @@ fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale,
             &visible.iter().map(|(_, x, _, label_w)| (*x, *label_w)).collect::<Vec<_>>(),
             space::S1,
         );
+        // All lines first, so that no line crosses another marker's name tag.
+        let lane_bottom = lanes.takes.0;
+        for (flag, x, _, _) in &visible {
+            let c = flag_color(flag.kind);
+            window.paint_quad(fill(rect(*x, tag_y, size::FOCUS_RING, lane_bottom - tag_y), c));
+            window.paint_quad(fill(rect(*x, lane_bottom, size::FOCUS_RING, h - lane_bottom), theme::alpha(c, 0.45)));
+        }
         for ((flag, x, label, label_w), show_label) in visible.iter().zip(placed) {
             let c = flag_color(flag.kind);
-            window.paint_quad(fill(rect(*x, tag_y, size::FOCUS_RING, h - tag_y), theme::alpha(c, 0.8)));
             if show_label && tag_h >= caption_line {
                 window.paint_quad(quad(
                     rect(*x, tag_y, *label_w, tag_h),

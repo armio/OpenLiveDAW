@@ -895,15 +895,6 @@ fn demo_session(tracks: u16, prepopulate: bool) -> Session {
     let sr = SampleRate::SR_48000;
     let name = format!("Demo Show {}", Local::now().format("%Y-%m-%d"));
     let mut session = Session::new(name, sr, SampleFormat::Pcm24);
-    session.console = Some(oldaw_core::session::ConsoleConfig {
-        protocol: "yamaha-rcp".into(),
-        host: "192.168.1.50".into(),
-        port: 49280,
-        sync_names: true,
-        sync_colors: true,
-        scene_markers: true,
-        first_channel: 0,
-    });
     let base = session.next_track_id().0;
     let list: Vec<Track> = (0..tracks as usize)
         .map(|i| {

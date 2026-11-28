@@ -263,6 +263,7 @@ impl TracksView {
             .flex_row()
             .items_center()
             .gap(px(space::S3))
+            .w_full()
             .h(px(size::ROW_H))
             .px(px(space::S3))
             .border_b_1()
