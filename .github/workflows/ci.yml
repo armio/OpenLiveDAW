@@ -17,7 +17,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # Crates that are complete and must stay green. Extended as the others land.
-  CHECKED: -p oldaw-core -p oldaw-bwf -p oldaw-export -p oldaw-engine -p oldaw-aaf -p oldaw-app
+  CHECKED: -p oldaw-core -p oldaw-bwf -p oldaw-export -p oldaw-engine -p oldaw-cli -p oldaw-aaf -p oldaw-app
   # The toolchain the code is developed and linted with. Pinned so that a new stable
   # release (and its new clippy lints) cannot turn CI red without a code change.
   RUST_VERSION: "1.97.0"

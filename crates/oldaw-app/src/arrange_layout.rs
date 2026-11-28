@@ -15,7 +15,7 @@ pub const RULER_H: f32 = 56.0;
 pub const LOOP_STRIP_H: f32 = 48.0;
 /// Width of the track header column (regular and compact windows).
 pub const HEADER_W: f32 = 300.0;
-pub const HEADER_COMPACT_W: f32 = 240.0;
+pub const HEADER_COMPACT_W: f32 = 264.0;
 /// Width of the marker panel.
 pub const MARKER_PANEL_W: f32 = 320.0;
 /// The marker panel is open by default from this window width.
@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn row_height_stepper_stops_at_both_ends_and_keeps_the_toggles() {
         assert_eq!(ROW_HEIGHTS[DEFAULT_ROW_STEP], 72.0);
-        assert!(ROW_HEIGHTS[0] >= crate::theme::size::HIT_MIN + 8.0);
+        const { assert!(ROW_HEIGHTS[0] >= crate::theme::size::HIT_MIN + 8.0) };
         assert_eq!(step_row_height(0, false), 0);
         assert_eq!(step_row_height(0, true), 1);
         assert_eq!(

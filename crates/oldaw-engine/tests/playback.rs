@@ -263,6 +263,47 @@ fn a_loop_repeats_seamlessly_and_the_playhead_stays_inside() {
     rig.shutdown();
 }
 
+#[test]
+fn the_loop_is_saved_with_the_session_and_comes_back() {
+    let mut rig = rig();
+    let take = record_take(&mut rig, 30_000);
+    let (a, b) = (take.timeline_start + 5_000, take.timeline_start + 20_000);
+    rig.send(EngineCommand::SetLoop {
+        range: Some((a, b)),
+    });
+    // Changing the loop keeps one saved range, it does not pile them up.
+    rig.send(EngineCommand::SetLoop {
+        range: Some((a, b + 1_000)),
+    });
+    rig.sync();
+    assert_eq!(rig.mirror().regions.len(), 1);
+    let session_file = rig.session_file();
+
+    let reopen = |rig: &mut Rig| {
+        rig.send(EngineCommand::CloseSession);
+        rig.wait_event("session closed", |e| {
+            matches!(e, EngineEvent::SessionClosed).then_some(())
+        });
+        assert_eq!(rig.status().loop_range, None);
+        rig.send(EngineCommand::OpenSession {
+            file: session_file.clone(),
+        });
+        rig.wait_event("session opened", |e| {
+            matches!(e, EngineEvent::SessionOpened { .. }).then_some(())
+        });
+        rig.sync();
+    };
+    reopen(&mut rig);
+    assert_eq!(rig.status().loop_range, Some((a, b + 1_000)));
+
+    rig.send(EngineCommand::SetLoop { range: None });
+    rig.sync();
+    assert!(rig.mirror().regions.is_empty());
+    reopen(&mut rig);
+    assert_eq!(rig.status().loop_range, None);
+    rig.shutdown();
+}
+
 /// Which outputs carry audio once the engine has settled after the last command.
 fn sounding(rig: &mut Rig) -> [bool; OUTPUTS] {
     rig.sync();

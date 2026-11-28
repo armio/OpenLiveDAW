@@ -398,12 +398,12 @@ mod tests {
 
     #[test]
     fn every_size_keeps_its_minimum_width_and_shows_every_track() {
-        for step in 0..STRIP_WIDTHS.len() {
+        for (step, min_w) in STRIP_WIDTHS.iter().copied().enumerate() {
             for tracks in [1usize, 8, 48, 64, 128] {
                 for window_w in [1024.0, 1440.0, 1920.0] {
                     let l = BridgeLayout::compute_sized(tracks, bridge_w(window_w), 500.0, step);
                     assert!(
-                        l.strip_w + 0.01 >= STRIP_WIDTHS[step],
+                        l.strip_w + 0.01 >= min_w,
                         "{step} {tracks} {window_w}: {}",
                         l.strip_w
                     );

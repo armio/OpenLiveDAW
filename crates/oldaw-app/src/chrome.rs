@@ -78,7 +78,7 @@ impl Render for TopLeft {
             }
         };
         if compact {
-            // A narrow window leaves about 120 px here: the name goes under the chip, cut by
+            // A narrow window leaves about 90 px here: the name goes under the chip, cut by
             // character count (`truncate()` needs a definite width, which a flex row lacks).
             return div()
                 .size_full()
@@ -94,7 +94,7 @@ impl Render for TopLeft {
                         .whitespace_nowrap()
                         .text_size(px(text::CAPTION))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format::ellipsize(&name, 12)),
+                        .child(format::ellipsize(&name, 10)),
                 );
         }
         div()
@@ -197,7 +197,8 @@ impl StatusCluster {
     /// Width of one item and of the whole cluster for a window.
     pub fn widths(window: &Window) -> (f32, f32) {
         if is_compact(window) {
-            (COMPACT_ITEM_W, 3.0 * COMPACT_ITEM_W + 2.0 * space::S3)
+            let total = COMPACT_ROW.iter().sum::<f32>() + 3.0 * space::S1;
+            (COMPACT_ROW[0], total)
         } else {
             let total = WIDE_ROW.iter().sum::<f32>() + 3.0 * space::S3;
             (WIDE_ROW[0], total)
@@ -205,8 +206,10 @@ impl StatusCluster {
     }
 }
 
-/// Compact window: a 3 x 2 grid of equal items.
-const COMPACT_ITEM_W: f32 = 116.0;
+/// Compact window, first row: disk, buffer, dropouts, load in caption size. The second row
+/// is the device (all the room the console state leaves) and the console.
+const COMPACT_ROW: [f32; 4] = [112.0, 94.0, 94.0, 94.0];
+const COMPACT_CONSOLE_W: f32 = 108.0;
 /// Regular window, first row: disk, buffer, dropouts, load (each as wide as its longest
 /// text). The second row is the device, which gets all the room the console state leaves,
 /// so that "48 kHz · Dante Virtual Soundcard" is not cut short.
@@ -222,7 +225,14 @@ impl Render for StatusCluster {
         let text_px = if compact { text::CAPTION } else { text::BODY };
         // Widths by position: [disk, buffer, dropouts, load, device, console].
         let widths = if compact {
-            [COMPACT_ITEM_W; 6]
+            [
+                COMPACT_ROW[0],
+                COMPACT_ROW[1],
+                COMPACT_ROW[2],
+                COMPACT_ROW[3],
+                total_w - COMPACT_CONSOLE_W - space::S1,
+                COMPACT_CONSOLE_W,
+            ]
         } else {
             [
                 WIDE_ROW[0],
@@ -286,18 +296,10 @@ impl Render for StatusCluster {
         )
         .mono(true);
 
-        let row = || div().flex().flex_row().items_center().gap(px(space::S3));
-        let (first, second) = if compact {
-            (
-                row().child(disk).child(buffer).child(drops),
-                row().child(device).child(console).child(load),
-            )
-        } else {
-            (
-                row().child(disk).child(buffer).child(drops).child(load),
-                row().child(device).child(console),
-            )
-        };
+        let gap = if compact { space::S1 } else { space::S3 };
+        let row = || div().flex().flex_row().items_center().gap(px(gap));
+        let first = row().child(disk).child(buffer).child(drops).child(load);
+        let second = row().child(device).child(console);
         div()
             .size_full()
             .flex()
@@ -311,7 +313,7 @@ impl Render for StatusCluster {
 
 // ---------------------------------------------------------------- navigation rail
 
-/// The five destinations. The active one has the accent bar, tint and text.
+/// The four destinations. The active one has the accent bar, tint and text.
 pub struct NavRail {
     model: Entity<AppModel>,
     _observe: Subscription,

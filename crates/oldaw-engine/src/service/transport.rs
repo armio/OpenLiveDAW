@@ -5,7 +5,8 @@ use super::{PlaybackLink, Reconnect, Service};
 use crate::playback::{ClipSource, MIN_LOOP_DIVISOR, ReaderCmd, ReaderEvent};
 use oldaw_core::SessionEvent;
 use oldaw_core::engine_api::{AlertKind, DeviceState, EngineEvent, Severity, TransportState};
-use oldaw_core::session::TakeStatus;
+use oldaw_core::ids::RegionId;
+use oldaw_core::session::{Region, RegionKind, TakeStatus};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -293,6 +294,51 @@ impl Service {
         if self.playing && !self.reader_call(|token| ReaderCmd::SetLoop { range, token }) {
             log::warn!("the output stream did not acknowledge the loop change in time");
         }
+        self.persist_loop(range);
+    }
+
+    /// Keep the loop in the session (one region of kind `Loop`), so that it comes back
+    /// when the session is opened again. The loop itself already works when this fails.
+    fn persist_loop(&mut self, range: Option<(u64, u64)>) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let regions = &store.session().regions;
+        let saved = regions.iter().find(|r| r.kind == RegionKind::Loop);
+        let event = match (range, saved) {
+            (Some((start, end)), Some(r)) if (r.start, r.end) == (start, end) => return,
+            (Some((start, end)), Some(r)) => SessionEvent::RegionChanged {
+                id: r.id,
+                start,
+                end,
+                name: r.name.clone(),
+            },
+            (Some((start, end)), None) => SessionEvent::RegionAdded {
+                region: Region {
+                    id: RegionId(regions.iter().map(|r| r.id.0).max().unwrap_or(0) + 1),
+                    start,
+                    end,
+                    name: "Loop".into(),
+                    kind: RegionKind::Loop,
+                },
+            },
+            (None, Some(r)) => SessionEvent::RegionRemoved { id: r.id },
+            (None, None) => return,
+        };
+        if let Err(e) = self.commit(event) {
+            log::warn!("the loop range could not be saved with the session: {e}");
+        }
+    }
+
+    /// Take over the loop saved with the session that was just opened.
+    pub(super) fn restore_loop(&mut self) {
+        let range = self.store.as_ref().and_then(|store| {
+            let regions = &store.session().regions;
+            let saved = regions.iter().find(|r| r.kind == RegionKind::Loop)?;
+            Some((saved.start, saved.end))
+        });
+        self.loop_range = range;
+        self.shared.set_loop(range);
     }
 
     // ------------------------------------------------------------------

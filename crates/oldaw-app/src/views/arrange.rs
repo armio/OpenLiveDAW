@@ -790,14 +790,16 @@ impl ArrangeView {
             )
             .child(
                 Button::new("tracks-clear-solos")
-                    .label("Clear solos")
+                    .label(if compact { "Solo off" } else { "Clear solos" })
                     .disabled(!tracks.iter().any(|t| t.soloed))
                     .on_click(act(&self.model, |m, _| m.clear_solos())),
             )
             .child(
                 Button::new("tracks-select")
                     .label("Select")
-                    .icon(Icon::CheckboxOff)
+                    // Decorative here (Select opens a mode, it is not a toggle): dropped
+                    // in a narrow window so that the row fits without shrinking targets.
+                    .when(!compact, |b| b.icon(Icon::CheckboxOff))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.select_mode = true;
                         this.selection.clear();
@@ -1525,6 +1527,11 @@ fn paint_head_meter(bounds: Bounds<Pixels>, levels: MeterLevels, window: &mut Wi
     }
 }
 
+/// Room kept for "Playhead locked while recording" in the loop strip (caption size).
+const REC_HINT_W: f32 = 230.0;
+/// Room the REC tag takes left of the record head.
+const REC_TAG_W: f32 = 44.0;
+
 /// Paint ruler, loop strip, lanes and playhead. `bounds` is the whole arrange box; the
 /// header column and the corner are covered by elements painted afterwards.
 fn paint_arrange(
@@ -1825,16 +1832,39 @@ fn paint_arrange(
                     );
                 }
             }
+            (None, None) if data.recording => {
+                // Locate is ignored while recording: say so where the finger would go, but
+                // keep clear of the record head and its REC tag, which travel through
+                // this strip (text is painted above every quad, so nothing can mask it).
+                let head = scale.x_of(data.playhead);
+                let right_of_head = head + space::S3;
+                let hint_x = if right_of_head + REC_HINT_W <= lane_w {
+                    Some(right_of_head.max(space::S3))
+                } else if head - REC_TAG_W >= space::S3 + REC_HINT_W {
+                    Some(space::S3)
+                } else {
+                    None
+                };
+                if let Some(hint_x) = hint_x {
+                    paint_text(
+                        window,
+                        cx,
+                        &SharedString::from("Playhead locked while recording"),
+                        &ui,
+                        text::CAPTION,
+                        color::TEXT_DISABLED,
+                        ox + hint_x,
+                        oy + strip_text_y,
+                        caption_line,
+                        Align::Left,
+                    );
+                }
+            }
             (None, None) => {
                 paint_text(
                     window,
                     cx,
-                    // Locate is ignored while recording: say so where the finger would go.
-                    &SharedString::from(if data.recording {
-                        "Playhead locked while recording   ·   LOOP   drag here to set a loop range"
-                    } else {
-                        "LOOP   drag here to set a loop range"
-                    }),
+                    &SharedString::from("LOOP   drag here to set a loop range"),
                     &ui,
                     text::CAPTION,
                     color::TEXT_DISABLED,

@@ -8,22 +8,21 @@
 use oldaw_engine::testing::{CaptureRig, PlaybackRig};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 struct CountingAllocator;
-
-/// Allocations, reallocations and frees made by threads that are being watched.
-static HEAP_CALLS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     /// Set on the thread whose heap use is being measured. Const-initialized and
     /// without a destructor, so reading it never allocates.
     static WATCHED: Cell<bool> = const { Cell::new(false) };
+    /// Allocations, reallocations and frees made by this thread while watched.
+    /// Per thread, so that tests running in parallel never see each other's calls.
+    static HEAP_CALLS: Cell<u64> = const { Cell::new(0) };
 }
 
 fn count() {
     if WATCHED.try_with(Cell::get).unwrap_or(false) {
-        HEAP_CALLS.fetch_add(1, Ordering::Relaxed);
+        let _ = HEAP_CALLS.try_with(|calls| calls.set(calls.get() + 1));
     }
 }
 
@@ -60,11 +59,11 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 /// Run `f` and return how many heap calls this thread made meanwhile.
 fn heap_calls_during(f: impl FnOnce()) -> u64 {
-    let before = HEAP_CALLS.load(Ordering::Relaxed);
+    let before = HEAP_CALLS.get();
     WATCHED.set(true);
     f();
     WATCHED.set(false);
-    HEAP_CALLS.load(Ordering::Relaxed) - before
+    HEAP_CALLS.get() - before
 }
 
 #[test]

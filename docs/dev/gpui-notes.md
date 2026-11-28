@@ -14,8 +14,10 @@ repository (unit tests plus `scripts/ui-screenshot.sh`). GPUI source for referen
 | `model.rs`, `model/actions.rs` | `AppModel`: session mirror and every user action (no window needed, unit-tested) |
 | `components.rs` | Button, Toggle, Chip, DialogFrame, ToastCard, BannerBar, card, stepper, choice ... |
 | `theme.rs` | Every colour, size, spacing, radius and font token |
-| `views/*.rs` | Meters, Tracks, Timeline, Session, Setup |
-| `meter_layout.rs`, `timeline_layout.rs`, `gesture.rs`, `format.rs` | Pure maths and formatting, unit-tested |
+| `views/*.rs` | Meters, Tracks (`arrange.rs`: the arrange view, lanes with waveforms; `tracks.rs` keeps the selection maths), Session, Setup |
+| `meter_layout.rs`, `timeline_layout.rs`, `arrange_layout.rs`, `gesture.rs`, `format.rs` | Pure maths and formatting, unit-tested |
+| `waveform.rs` | `WaveformSource`: `FileWaveforms` (peak files of the real engine) and `SyntheticWaveforms` (demo) |
+| `prefs.rs` | Per-machine preferences file (`OLDAW_CONFIG_DIR` overrides the folder) |
 | `text_input.rs` | Single-line text field (IME aware) |
 | `file_dialog.rs` | Platform open dialogs behind one function (stubbed in demo mode) |
 | `demo_engine.rs` | In-memory `EngineControl` |
@@ -62,7 +64,7 @@ The model reports what changed (`TickOutcome`), and only then is anything notifi
 - chrome pieces are `AnyView::from(entity).cached(StyleRefinement::default().size_full())`,
   so an un-notified piece reuses its previous paint;
 - views that animate call `window.request_animation_frame()` in `render` (Meters and Tracks
-  always, Timeline only while the transport runs); a hidden view is not rendered, so it stops;
+  always); a hidden view is not rendered, so it stops;
 - the clock is notified only when its text changes.
 
 ## Elements and styling
@@ -107,7 +109,7 @@ canvas(
   `line.paint(origin, line_height, window, cx)`; `line.width` measures. Helpers `paint_text`,
   `measure`, `fit_label` live in `views/meters.rs`.
 - Data goes into the closures by value: copy small structs out of the model in `render`
-  (`Strip`, `TimelineData`). Never build one element per meter.
+  (`Strip`, `ArrangeData`). Never build one element per meter.
 - Canvas geometry needed by event handlers (bounds, current scale) is shared through
   `Rc<Cell<..>>`, written in prepaint and read in the handlers.
 
@@ -176,6 +178,34 @@ in demo mode.
 - An instant xdotool `click` can leave the pressed style stuck; the screenshot script
   presses, waits a few frames, then releases.
 - Keep `gpui` on the default target dir: a cold build takes many minutes.
+
+## The arrange view (`views/arrange.rs`)
+
+- NOT a `uniform_list`: the view virtualises rows itself (`Geometry::visible_rows`),
+  because header cells and lanes must scroll together and the lanes are painted. One
+  `canvas` paints ruler, loop strip, lanes, clips, waveforms and the playhead; only the
+  header cells of the visible rows are elements (absolutely positioned `div`s with real
+  toggle buttons, so ARM / MUTE / SOLO keep their press states).
+- One set of mouse handlers on the arrange box (`on_mouse_down` / `on_mouse_move` /
+  `on_mouse_up` / `on_mouse_up_out`) dispatches by zone (`Geometry::zone_at`: ruler, loop
+  strip, lanes). All decisions are pure functions or small state machines in
+  `arrange_layout.rs` (`LoopDrag`, axis lock, follow paging, scrub throttle): test them
+  there, not through a window.
+- A gesture that ends as a drag sets `swallow_click`, so the `on_click` of a child under
+  the pointer (track name, toggle) does not fire as well.
+- Commands from drags: preview in view state, ONE `EngineCommand` on release (scrub: at
+  most one Locate per `SCRUB_INTERVAL`). The view remembers `AppModel::rejected_commands`
+  when a scrub starts and stops sending once it changes, so a refusing engine produces one
+  toast. After release the view draws `status.position` / `status.loop_range` again, so a
+  refused command leaves no preview behind.
+- Waveforms: `WaveformSource::waveform()` never blocks (it returns what is in memory and
+  queues the rest). `service()` does the file reads; the view runs it every
+  `SERVICE_INTERVAL` with `cx.background_executor().spawn(..)` from a `cx.spawn` loop and
+  notifies when it reports new data. Paint asks `PeakPyramid::columns` for the visible
+  part of visible clips only and caches the bars per clip (key: scale, scroll, clip
+  length); `begin_frame` drops cache entries that were not used in the last paint.
+- A text wider than its painted chip (slim meter numbers) needs its own backing quad:
+  text painted over the gap between two quads is unreadable.
 
 ## Headless screenshots (Linux)
 

@@ -252,3 +252,127 @@ fn a_lost_device_ends_the_take_and_stays_on_screen() {
     engine.send(EngineCommand::Shutdown); // harmless after the engine has stopped
     assert_eq!(wav_files(&parent.path().join("Cable")).len(), 128);
 }
+
+#[test]
+fn playback_loop_mute_and_solo_show_in_the_model() {
+    let parent = tempfile::tempdir().unwrap();
+    let (engine, _handle, mut model) = start();
+    let now = Instant::now();
+    let info = model
+        .devices
+        .iter()
+        .find(|d| d.id.name == "Sim 64")
+        .expect("the simulated 64-channel device is listed")
+        .clone();
+    model.open_device(&info, SampleRate::SR_48000, Some(256), now);
+    pump(&mut model, "the device to open", |m| {
+        m.status.device == DeviceState::Running
+    });
+    model.session_parent_override = Some(parent.path().to_path_buf());
+    model.open_new_session_dialog(now);
+    model.submit_text("Soundcheck", now);
+    pump(&mut model, "the new session", |m| m.session.is_some());
+    model.press_record(now);
+    pump(&mut model, "two seconds of take", |m| {
+        m.status.take_frames >= 96_000
+    });
+    model.press_stop(Instant::now());
+    model.confirm_stop_recording();
+    pump(&mut model, "the take to finish", |m| {
+        !m.is_recording()
+            && m.session
+                .as_ref()
+                .is_some_and(|s| s.takes.len() == 1 && s.takes[0].status == TakeStatus::Complete)
+    });
+    let take = model.session.as_ref().unwrap().takes[0].clone();
+    let tracks = model.tracks().to_vec();
+    let (first, second) = (tracks[0].clone(), tracks[1].clone());
+
+    // PLAY right after a take: the playhead rests at the end of the session, so playback
+    // starts at the last take instead of stopping at once.
+    assert_eq!(model.status.position, take.timeline_start + take.frames);
+    model.press_play(Instant::now());
+    pump(&mut model, "playback from the start of the take", |m| {
+        m.status.is_playing() && m.status.position < take.timeline_start + take.frames
+    });
+    model.press_stop(Instant::now());
+    pump(&mut model, "the stop", |m| !m.status.is_playing());
+
+    // Stopped: the track meters show the inputs, the outputs are silent.
+    pump(&mut model, "silent outputs", |m| {
+        m.output_meters.len() == 64
+            && m.output_meters
+                .iter()
+                .all(|meter| meter.level_db <= MeterBallistics::FLOOR_DB + 0.01)
+    });
+    assert!(model.track_meter(&first).unwrap().level_db > MeterBallistics::FLOOR_DB);
+
+    // A loop and a locate arrive in the status the views draw from.
+    let range = (take.timeline_start + 24_000, take.timeline_start + 72_000);
+    model.set_loop_range(range);
+    model.locate(range.0 + 100, Instant::now());
+    pump(&mut model, "the loop and the playhead", |m| {
+        m.status.loop_range == Some(range) && m.status.position == range.0 + 100
+    });
+
+    // PLAY: the playhead moves and stays inside the loop for longer than the loop lasts.
+    model.press_play(Instant::now());
+    pump(&mut model, "playback", |m| {
+        m.status.is_playing() && m.status.position > range.0 + 100
+    });
+    let started = Instant::now();
+    let mut wrapped = false;
+    let mut last = model.status.position;
+    while started.elapsed() < Duration::from_millis(1_800) {
+        model.tick(Instant::now());
+        let position = model.status.position;
+        assert!(
+            (range.0..range.1).contains(&position),
+            "the playhead {position} left the loop {range:?}"
+        );
+        wrapped |= position < last;
+        last = position;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(wrapped, "a one-second loop wraps within 1.8 s");
+    let live = |m: &AppModel, t: &oldaw_core::session::Track| {
+        m.track_meter(t).unwrap().level_db > MeterBallistics::FLOOR_DB + 1.0
+    };
+    pump(&mut model, "both output meters", |m| {
+        live(m, &first) && live(m, &second)
+    });
+
+    // MUTE the first track: its meter falls silent, the second keeps moving.
+    model.toggle_mute(first.id);
+    pump(&mut model, "the muted track to fall silent", |m| {
+        !live(m, &first) && live(m, &second)
+    });
+    model.toggle_mute(first.id);
+    pump(&mut model, "the unmuted track", |m| live(m, &first));
+
+    // SOLO the first track: only it moves.
+    model.toggle_solo(first.id);
+    pump(&mut model, "only the soloed track", |m| {
+        live(m, &first) && m.tracks().iter().skip(1).all(|t| !live(m, t))
+    });
+    model.toggle_solo(first.id);
+    pump(&mut model, "all tracks again", |m| live(m, &second));
+
+    model.press_stop(Instant::now());
+    pump(&mut model, "the stop", |m| !m.status.is_playing());
+    assert!(model.banners.is_empty(), "{:?}", model.banners);
+
+    // Close and open the session again: the loop comes back with it.
+    let file = parent.path().join("Soundcheck").join("Soundcheck.oldaw");
+    engine.send(EngineCommand::CloseSession);
+    pump(&mut model, "the session to close", |m| {
+        m.session.is_none() && m.status.loop_range.is_none()
+    });
+    model.open_session_file(file, Instant::now());
+    pump(&mut model, "the session and its loop", |m| {
+        m.session.is_some() && m.status.loop_range == Some(range)
+    });
+
+    engine.send(EngineCommand::Shutdown);
+    assert!(engine.wait_stopped(TIMEOUT));
+}

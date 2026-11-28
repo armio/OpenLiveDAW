@@ -313,9 +313,12 @@ impl MetersView {
         let id = track.id;
         let ballistics = model.track_meter(track).copied().unwrap_or_default();
         let clipped = model.track_clipped(track);
-        let input = match track.input {
-            Some(channel) => format!("Input {}", channel + 1),
-            None => "No input".to_string(),
+        // While playing the meter shows what the track sends out, not what comes in.
+        let input = match (model.status.is_playing(), track.input, track.output) {
+            (true, _, Some(channel)) => format!("Output {} · playback", channel + 1),
+            (true, _, None) => "No output".to_string(),
+            (false, Some(channel), _) => format!("Input {}", channel + 1),
+            (false, None, _) => "No input".to_string(),
         };
         bar.child(step("meters-select-prev", Icon::ChevronLeft, -1, cx))
             .child(step("meters-select-next", Icon::ChevronRight, 1, cx))
@@ -1027,7 +1030,24 @@ impl BridgePaint<'_> {
             let strip = &self.strips[index];
             let parts = layout.strip_parts(slot);
             let center = ox + parts.header.x + parts.header.w / 2.0;
-            if index % stride == 0 {
+            if index.is_multiple_of(stride) {
+                // A number wider than its chip gets a backing in the chip's colour, so that
+                // its outer digits are not lost in the gap between chips.
+                let number_w = measure(window, &strip.number, &mono_bold, text::CAPTION);
+                if number_w > parts.header.w {
+                    let w = number_w + 4.0;
+                    window.paint_quad(quad(
+                        Bounds {
+                            origin: point(px(center - w / 2.0), px(oy + parts.header.y)),
+                            size: gpui::size(px(w), px(parts.header.h)),
+                        },
+                        Corners::all(px(space::S1)),
+                        strip.color,
+                        px(0.0),
+                        color::TRANSPARENT,
+                        gpui::BorderStyle::default(),
+                    ));
+                }
                 paint_text(
                     window,
                     cx,

@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike};
 use oldaw_core::engine_api::{
@@ -181,6 +181,8 @@ pub struct AppModel {
     pub meters: Vec<MeterBallistics>,
     /// Clip latch per input channel.
     pub clips: Vec<bool>,
+    /// One ballistics state per device output channel (what playback sends out).
+    pub output_meters: Vec<MeterBallistics>,
     pub banners: Vec<Banner>,
     pub toasts: VecDeque<Toast>,
     pub dialog: Option<Dialog>,
@@ -192,6 +194,7 @@ pub struct AppModel {
     pub engine_stopped: bool,
     status_face: StatusFace,
     last_tick: Option<Instant>,
+    last_trace: Option<Instant>,
     events: Vec<EngineEvent>,
     next_id: u64,
     /// `AddMarker` commands sent and not yet echoed; their markers get an Undo toast.
@@ -229,6 +232,7 @@ impl AppModel {
             console_description: String::new(),
             preflight: Vec::new(),
             meters: Vec::new(),
+            output_meters: Vec::new(),
             clips: Vec::new(),
             banners: Vec::new(),
             toasts: VecDeque::new(),
@@ -240,6 +244,7 @@ impl AppModel {
             engine_stopped: false,
             status_face: StatusFace::default(),
             last_tick: None,
+            last_trace: None,
             events: Vec::new(),
             next_id: 1,
             pending_marker_toasts: 0,
@@ -299,9 +304,14 @@ impl AppModel {
         self.session.as_ref()?.track_index(id)
     }
 
-    /// Ballistics of the input channel a track records from.
+    /// Ballistics shown for a track: while playing, the output channel the track plays to
+    /// (so mute and solo are visible); otherwise the input channel it records from.
     pub fn track_meter(&self, track: &Track) -> Option<&MeterBallistics> {
-        self.meters.get(track.input? as usize)
+        if self.status.is_playing() {
+            self.output_meters.get(track.output? as usize)
+        } else {
+            self.meters.get(track.input? as usize)
+        }
     }
 
     /// Clip latch of the input channel a track records from.
@@ -361,6 +371,15 @@ impl AppModel {
             }
         }
 
+        let bank = self.engine.output_meters();
+        if self.output_meters.len() != bank.len() {
+            self.output_meters = vec![MeterBallistics::new(); bank.len()];
+        }
+        for (ch, ballistics) in self.output_meters.iter_mut().enumerate() {
+            ballistics.update(bank.take(ch), dt);
+        }
+        self.trace_status(now);
+
         let before = self.toasts.len();
         self.toasts.retain(|t| t.expires > now);
         chrome_changed |= self.toasts.len() != before;
@@ -374,6 +393,50 @@ impl AppModel {
             chrome_changed,
             clock_changed,
         }
+    }
+
+    /// With `OLDAW_LOG=debug`: four lines a second with the transport, the position, the
+    /// loop and which meters move. This is how a headless run is checked against the engine.
+    fn trace_status(&mut self, now: Instant) {
+        if !log::log_enabled!(target: "oldaw_status", log::Level::Debug) {
+            return;
+        }
+        if self
+            .last_trace
+            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(250))
+        {
+            return;
+        }
+        self.last_trace = Some(now);
+        let moving = |meters: &[MeterBallistics]| -> String {
+            let live: Vec<usize> = meters
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.level_db > -60.0)
+                .map(|(ch, _)| ch + 1)
+                .collect();
+            match live.as_slice() {
+                [] => "none".into(),
+                [first, .., last] if live.len() == last - first + 1 => {
+                    format!("{first}-{last} ({})", live.len())
+                }
+                _ if live.len() <= 12 => format!("{live:?}"),
+                _ => format!("{:?}.. ({})", &live[..12], live.len()),
+            }
+        };
+        let s = &self.status;
+        log::debug!(
+            target: "oldaw_status",
+            "transport={:?} position={} take_frames={} loop={:?} play_fill={:.2} dropouts={} in={} out={}",
+            s.transport,
+            s.position,
+            s.take_frames,
+            s.loop_range,
+            s.playback_fill,
+            s.dropouts,
+            moving(&self.meters),
+            moving(&self.output_meters),
+        );
     }
 
     fn status_face(&self) -> StatusFace {
@@ -669,8 +732,27 @@ impl AppModel {
                 now,
             );
         } else if !self.is_playing() {
+            // After a take, and after opening a session, the playhead rests at the end of
+            // the session, where PLAY would stop at once. Start where there is something to
+            // hear instead: the loop if one is set, otherwise the last take.
+            if let Some(position) = self.play_start_from_the_end() {
+                self.engine.send(EngineCommand::Locate { position });
+            }
             self.engine.send(EngineCommand::Play);
         }
+    }
+
+    /// Where PLAY starts when the playhead rests at (or after) the end of the session.
+    fn play_start_from_the_end(&self) -> Option<Frames> {
+        let session = self.session.as_ref()?;
+        let end = session.end_frame();
+        if end == 0 || self.status.position < end {
+            return None;
+        }
+        if let Some((start, _)) = self.status.loop_range {
+            return Some(start);
+        }
+        session.takes.iter().map(|t| t.timeline_start).max()
     }
 
     /// STOP was tapped. Never stops a recording directly: it asks first, and does nothing
@@ -951,7 +1033,6 @@ mod tests {
     use crate::demo_engine::{DemoConfig, DemoCore};
     use oldaw_core::meter::MeterBank;
     use std::sync::Mutex;
-    use std::time::Duration;
 
     /// A synchronous engine for tests: commands are handled at once and time moves only
     /// when the test says so.
@@ -1302,7 +1383,7 @@ mod tests {
         assert_eq!(ViewId::parse("timeline"), Some(ViewId::Tracks));
         assert_eq!(ViewId::parse("SETUP"), Some(ViewId::Setup));
         assert_eq!(ViewId::parse("mixer"), None);
-        assert_eq!(ViewId::ALL.len(), 5);
+        assert_eq!(ViewId::ALL.len(), 4);
     }
 
     // ------------------------------------------------ views: tracks, timeline, session, setup

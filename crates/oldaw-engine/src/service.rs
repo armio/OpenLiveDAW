@@ -1008,6 +1008,7 @@ impl Service {
         let session_rate = store.session().sample_rate.hz();
         self.store = Some(store);
         self.update_gains();
+        self.restore_loop();
         // Waveform caches that are missing, damaged or older than a repaired file.
         self.queue_peak_rebuild(None);
         self.disk_low_warned = false;

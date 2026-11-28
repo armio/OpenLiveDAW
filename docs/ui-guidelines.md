@@ -16,7 +16,7 @@ brackets. Tokens live in `crates/oldaw-app/src/theme.rs`; GPUI patterns are in
 | P1 | Every action is a single tap on a visible, labelled control. Never require hover, right-click, double-click, long-press, pinch or a modifier key. Keyboard shortcuts are accelerators only. | hover-vs-tap, gesture-alternative |
 | P2 | Hit targets are at least 48 x 48 px with at least 8 px between neighbours (12 px standard). If a glyph is smaller, enlarge the hit area, not the glyph. | touch-target-size, touch-spacing, no-precision-required |
 | P3 | Every tappable element shows a pressed state within one frame, and a selected state that does not change its size. | press-feedback, state-clarity |
-| P4 | A drag (pan the timeline, scroll a list) starts only after about 6 px of travel, and every drag has a button: page up / page down for lists, zoom and Fit for the timeline, previous / next marker. | drag-threshold, dragging-alternative |
+| P4 | A drag (pan the timeline, scroll a list) starts only after about 6 px of travel, and every drag has a button: page up / page down for lists, zoom and Fit for the time axis, previous / next marker, Loop start / Loop end for the loop strip, the marker list for the playhead. | drag-threshold, dragging-alternative |
 | P5 | State is never colour alone. Recording = red indicator AND the word REC AND a running timer; armed = filled "R" badge; clipping = the word CLIP; mute / solo = filled button AND the word MUTED / SOLOED; alerts = icon and text; choices = radio or checkbox glyph. | color-not-only |
 | P6 | Nothing irreversible happens on one accidental tap. Stopping a recording asks, with "Keep recording" as the default and the red "Stop recording" set apart. RECORD LOCK disables Stop and every stopping shortcut. Reversible actions (marker, arm, rename, delete marker) apply at once and offer Undo in a toast. | confirmation-dialogs, undo-support, destructive-emphasis |
 | P7 | Critical alerts are a persistent banner with icon, cause and next step, until acknowledged. Informational toasts leave after about 4 s and never take focus. | persistent-errors, error-clarity, toast-dismiss |
@@ -24,7 +24,7 @@ brackets. Tokens live in `crates/oldaw-app/src/theme.rs`; GPUI patterns are in
 | P9 | Lists over 50 rows are virtualised; a frame stays well under 16 ms with 128 meters moving. Animated areas are custom-painted, not built from one element per meter. | virtualize-lists, main-thread-budget |
 | P10 | Numbers that change (timers, timecode, dB, disk time) use the monospaced font. | number-tabular |
 
-Also: navigation is a persistent rail of at most five destinations, each icon + label, the
+Also: navigation is a persistent rail of at most five destinations (today four: Meters, Tracks, Session, Setup), each icon + label, the
 active one marked by the accent and a bar [persistent-nav, navigation-consistency,
 nav-label-icon, nav-state-active, bottom-nav-limit, adaptive-navigation]; every view has an
 empty state with the next step as a button [empty-states]; colours are semantic tokens
@@ -67,6 +67,24 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
   that can be edited is a `field_button` that opens it.
 - **Lists**: 64 px rows, `uniform_list`, page buttons beside or above, drag-to-scroll with the
   threshold. A control inside a tappable row stops the tap from reaching the row.
+- **Arrange view (Tracks)**: one row per track = header cell (number, colour, name, ARM /
+  MUTE / SOLO, meter) + lane (clips with waveforms) on ONE time scale; ruler (56 px) and
+  loop strip (48 px) stay fixed above the lanes. Zones have one job each: tap or drag in the
+  ruler moves the playhead (a tap in a lane too), drag in the loop strip draws or adjusts
+  the loop (handles have 48 px hit areas), drag in the lanes pans (horizontal) or scrolls
+  rows (vertical), locked to the dominant axis after the threshold. A drag shows a live
+  preview and sends ONE command on release (a scrub sends Locate at most 20 times a second);
+  what stays on screen afterwards is what the engine reports, never the preview. If the
+  engine refuses, the explanation is one toast, not one per drag step. Row height and time
+  zoom are steppers; panning by hand turns Follow off and the Follow toggle turns it on.
+- **Per-machine view settings** (meter strip width, row height) are steppers whose step is
+  stored in `preferences.txt` in the platform config directory, never in the session.
+- **A header bar that does not fit** wraps into a second row or shortens labels below
+  1280 px; it never shrinks targets. A status text that matters (device, disk time) gets the
+  width of its longest value instead of being cut with an ellipsis.
+- **Slim meters**: below 40 px strip width the name under a strip is dropped and below the
+  number's own width only every 2nd / 4th / 8th strip is numbered; the detail strip names
+  the tapped meter. A legend line explains peak, RMS, hold and CLIP.
 - **Choices**: `choice` (radio glyph) for one of several, `check_option` (checkbox glyph) for
   on / off, `stepper` (minus, value, plus) for numbers. No sliders, no drop-downs.
 - **Toasts** appear above the transport bar, so they cover the bottom edge of a view: keep
