@@ -12,8 +12,8 @@
 #![allow(dead_code)]
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, ParentElement, RenderOnce,
-    Rgba, SharedString, Stateful, Styled, Svg, Window, div, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, ParentElement,
+    RenderOnce, Rgba, SharedString, Stateful, Styled, Svg, Window, div, prelude::*, px, svg,
 };
 
 use crate::assets::Icon;
@@ -25,12 +25,19 @@ pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static
 
 /// An icon element of the given size and colour.
 pub fn icon(icon: Icon, size_px: f32, color: Rgba) -> Svg {
-    svg().path(icon.path()).size(px(size_px)).flex_none().text_color(color)
+    svg()
+        .path(icon.path())
+        .size(px(size_px))
+        .flex_none()
+        .text_color(color)
 }
 
 /// Text in the numeric (monospaced) font, for values that change.
 pub fn numeric(value: impl Into<SharedString>) -> Div {
-    div().font_family(font::MONO).whitespace_nowrap().child(value.into())
+    div()
+        .font_family(font::MONO)
+        .whitespace_nowrap()
+        .child(value.into())
 }
 
 // ---------------------------------------------------------------- Button
@@ -159,7 +166,10 @@ impl Button {
         self
     }
 
-    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_click = Some(Box::new(handler));
         self
     }
@@ -234,9 +244,13 @@ impl RenderOnce for Button {
         let (width, height, stacked, icon_px, label_px) = match self.size {
             ButtonSize::Control => (None, size::CONTROL_H, false, size::ICON, text::LABEL),
             ButtonSize::Compact => (None, size::HIT_MIN, false, size::ICON_SM, text::BODY),
-            ButtonSize::Transport => {
-                (Some(size::TRANSPORT_BTN), size::TRANSPORT_BTN, true, size::ICON_LG, text::CAPTION)
-            }
+            ButtonSize::Transport => (
+                Some(size::TRANSPORT_BTN),
+                size::TRANSPORT_BTN,
+                true,
+                size::ICON_LG,
+                text::CAPTION,
+            ),
             ButtonSize::TransportWide => (
                 Some(size::TRANSPORT_WIDE_W),
                 size::TRANSPORT_BTN,
@@ -244,12 +258,26 @@ impl RenderOnce for Button {
                 size::ICON_LG,
                 text::CAPTION,
             ),
-            ButtonSize::Record => {
-                (Some(size::RECORD_BTN_W), size::TRANSPORT_BTN, false, size::ICON, text::LABEL)
-            }
-            ButtonSize::Nav => (Some(size::NAV_ITEM_W), size::NAV_ITEM_H, true, size::ICON, text::CAPTION),
+            ButtonSize::Record => (
+                Some(size::RECORD_BTN_W),
+                size::TRANSPORT_BTN,
+                false,
+                size::ICON,
+                text::LABEL,
+            ),
+            ButtonSize::Nav => (
+                Some(size::NAV_ITEM_W),
+                size::NAV_ITEM_H,
+                true,
+                size::ICON,
+                text::CAPTION,
+            ),
         };
-        let icon_color = if self.disabled { colors.fg } else { self.icon_color.unwrap_or(colors.fg) };
+        let icon_color = if self.disabled {
+            colors.fg
+        } else {
+            self.icon_color.unwrap_or(colors.fg)
+        };
         let pressed = colors.pressed;
 
         let mut root: Stateful<Div> = div()
@@ -259,7 +287,10 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .h(px(height))
-            .min_w(px(self.min_width.unwrap_or(size::HIT_MIN).max(size::HIT_MIN)))
+            .min_w(px(self
+                .min_width
+                .unwrap_or(size::HIT_MIN)
+                .max(size::HIT_MIN)))
             .rounded(px(radius::CONTROL))
             .border_2()
             .border_color(colors.border)
@@ -270,7 +301,11 @@ impl RenderOnce for Button {
             .whitespace_nowrap();
         root = match width {
             Some(w) => root.w(px(w)),
-            None => root.px(px(if self.label.is_some() { space::S4 } else { space::S2 })),
+            None => root.px(px(if self.label.is_some() {
+                space::S4
+            } else {
+                space::S2
+            })),
         };
         root = if stacked {
             root.flex_col().gap(px(space::S1))
@@ -283,7 +318,8 @@ impl RenderOnce for Button {
         if let Some(handler) = self.on_click {
             root = root.on_click(handler);
         }
-        root.children(self.icon.map(|i| icon(i, icon_px, icon_color))).children(self.label)
+        root.children(self.icon.map(|i| icon(i, icon_px, icon_color)))
+            .children(self.label)
     }
 }
 
@@ -360,7 +396,10 @@ impl Toggle {
         self
     }
 
-    pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_click = Some(Box::new(handler));
         self
     }
@@ -380,9 +419,16 @@ pub fn arm_badge(armed: bool, enabled: bool) -> Div {
         .font_weight(FontWeight::BOLD)
         .child("R");
     if armed {
-        badge.bg(color::RECORD_LIVE).border_color(color::RECORD_LIVE).text_color(color::ON_RECORD)
+        badge
+            .bg(color::RECORD_LIVE)
+            .border_color(color::RECORD_LIVE)
+            .text_color(color::ON_RECORD)
     } else {
-        let c = if enabled { color::TEXT_MUTED } else { color::TEXT_DISABLED };
+        let c = if enabled {
+            color::TEXT_MUTED
+        } else {
+            color::TEXT_DISABLED
+        };
         badge.border_color(c).text_color(c)
     }
 }
@@ -390,9 +436,13 @@ pub fn arm_badge(armed: bool, enabled: bool) -> Div {
 impl RenderOnce for Toggle {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let (width, height, stacked, icon_px, label_px) = match self.size {
-            ButtonSize::Transport => {
-                (Some(size::TRANSPORT_BTN), size::TRANSPORT_BTN, true, size::ICON_LG, text::CAPTION)
-            }
+            ButtonSize::Transport => (
+                Some(size::TRANSPORT_BTN),
+                size::TRANSPORT_BTN,
+                true,
+                size::ICON_LG,
+                text::CAPTION,
+            ),
             ButtonSize::TransportWide | ButtonSize::Record => (
                 Some(size::TRANSPORT_WIDE_W),
                 size::TRANSPORT_BTN,
@@ -407,15 +457,39 @@ impl RenderOnce for Toggle {
         };
         let filled = self.on && self.tone == ToggleTone::Accent;
         let (bg, pressed, fg, border) = if self.disabled {
-            (color::SURFACE, color::SURFACE, color::TEXT_DISABLED, color::BORDER)
+            (
+                color::SURFACE,
+                color::SURFACE,
+                color::TEXT_DISABLED,
+                color::BORDER,
+            )
         } else if filled {
-            (color::ACCENT, color::ACCENT_PRESSED, color::ON_ACCENT, color::ACCENT)
+            (
+                color::ACCENT,
+                color::ACCENT_PRESSED,
+                color::ON_ACCENT,
+                color::ACCENT,
+            )
         } else if self.on {
-            (color::SURFACE_RAISED, color::SURFACE_PRESSED, color::TEXT, color::ACCENT)
+            (
+                color::SURFACE_RAISED,
+                color::SURFACE_PRESSED,
+                color::TEXT,
+                color::ACCENT,
+            )
         } else {
-            (color::SURFACE_RAISED, color::SURFACE_PRESSED, color::TEXT, color::BORDER)
+            (
+                color::SURFACE_RAISED,
+                color::SURFACE_PRESSED,
+                color::TEXT,
+                color::BORDER,
+            )
         };
-        let label = if self.on { self.label_on } else { self.label_off };
+        let label = if self.on {
+            self.label_on
+        } else {
+            self.label_off
+        };
         let state_icon = if self.on { self.icon_on } else { self.icon_off };
 
         let mut root: Stateful<Div> = div()
@@ -505,7 +579,11 @@ pub struct Chip {
 
 impl Chip {
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Chip { label: label.into(), icon: None, tone: Tone::Neutral }
+        Chip {
+            label: label.into(),
+            icon: None,
+            tone: Tone::Neutral,
+        }
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -674,7 +752,10 @@ impl DialogFrame {
         self
     }
 
-    pub fn on_dismiss(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_dismiss(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_dismiss = Some(Box::new(handler));
         self
     }
@@ -755,7 +836,13 @@ pub struct ToastCard {
 
 impl ToastCard {
     pub fn new(id: impl Into<ElementId>, tone: Tone, text: impl Into<SharedString>) -> Self {
-        ToastCard { id: id.into(), tone, text: text.into(), actions: Vec::new(), on_dismiss: None }
+        ToastCard {
+            id: id.into(),
+            tone,
+            text: text.into(),
+            actions: Vec::new(),
+            on_dismiss: None,
+        }
     }
 
     /// Add an action button (Undo, Rename). At most two fit.
@@ -770,7 +857,10 @@ impl ToastCard {
     }
 
     /// Called when the toast itself is tapped (toasts also expire on their own).
-    pub fn on_dismiss(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_dismiss(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_dismiss = Some(Box::new(handler));
         self
     }
@@ -796,7 +886,11 @@ impl RenderOnce for ToastCard {
             .min_h(px(size::CONTROL_H))
             .max_w(px(size::TOAST_MAX_W))
             .pl(px(space::S4))
-            .pr(px(if self.actions.is_empty() { space::S4 } else { space::S1 }))
+            .pr(px(if self.actions.is_empty() {
+                space::S4
+            } else {
+                space::S1
+            }))
             .py(px(space::S1))
             .rounded(px(radius::CARD))
             .bg(color::SURFACE_RAISED)
@@ -807,14 +901,16 @@ impl RenderOnce for ToastCard {
             .text_color(color::TEXT)
             .child(icon(tone_icon, size::ICON, self.tone.on_surface()))
             .child(div().flex_1().min_w_0().child(self.text))
-            .children(self.actions.into_iter().enumerate().map(|(index, (label, action_icon, handler))| {
-                Button::new(("toast-action", index))
-                    .label(label)
-                    .icon(action_icon)
-                    .size(ButtonSize::Compact)
-                    .min_width(size::TOAST_ACTION_W)
-                    .on_click(handler)
-            }))
+            .children(self.actions.into_iter().enumerate().map(
+                |(index, (label, action_icon, handler))| {
+                    Button::new(("toast-action", index))
+                        .label(label)
+                        .icon(action_icon)
+                        .size(ButtonSize::Compact)
+                        .min_width(size::TOAST_ACTION_W)
+                        .on_click(handler)
+                },
+            ))
     }
 }
 
@@ -834,7 +930,13 @@ pub struct BannerBar {
 
 impl BannerBar {
     pub fn new(id: impl Into<ElementId>, critical: bool, message: impl Into<SharedString>) -> Self {
-        BannerBar { id: id.into(), critical, message: message.into(), position: None, on_acknowledge: None }
+        BannerBar {
+            id: id.into(),
+            critical,
+            message: message.into(),
+            position: None,
+            on_acknowledge: None,
+        }
     }
 
     pub fn position(mut self, position: Option<SharedString>) -> Self {
@@ -842,7 +944,10 @@ impl BannerBar {
         self
     }
 
-    pub fn on_acknowledge(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_acknowledge(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_acknowledge = Some(Box::new(handler));
         self
     }
@@ -851,7 +956,12 @@ impl BannerBar {
 impl RenderOnce for BannerBar {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let (bg, fg, word, lead_icon) = if self.critical {
-            (color::CRITICAL, color::ON_CRITICAL, "CRITICAL", Icon::Critical)
+            (
+                color::CRITICAL,
+                color::ON_CRITICAL,
+                "CRITICAL",
+                Icon::Critical,
+            )
         } else {
             (color::WARNING, color::ON_WARNING, "WARNING", Icon::Alert)
         };
@@ -869,9 +979,24 @@ impl RenderOnce for BannerBar {
             .text_color(fg)
             .text_size(px(text::BODY))
             .child(icon(lead_icon, size::ICON_LG, fg))
-            .child(div().flex_none().font_weight(FontWeight::BOLD).text_size(px(text::LABEL)).child(word))
-            .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(self.message))
-            .children(self.position.map(|p| div().flex_none().font_family(font::MONO).child(p)))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(text::LABEL))
+                    .child(word),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.message),
+            )
+            .children(
+                self.position
+                    .map(|p| div().flex_none().font_family(font::MONO).child(p)),
+            )
             .children(self.on_acknowledge.map(|handler| {
                 Button::new("banner-ack")
                     .label("Acknowledge")
@@ -889,26 +1014,37 @@ pub fn empty_state(
     body: impl Into<SharedString>,
     actions: Vec<AnyElement>,
 ) -> Div {
-    div().size_full().flex().items_center().justify_center().p(px(space::S5)).child(
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(space::S4))
-            .p(px(space::S6))
-            .rounded(px(radius::CARD))
-            .bg(color::SURFACE)
-            .border_1()
-            .border_color(color::BORDER)
-            .child(
-                div()
-                    .text_size(px(text::TITLE))
-                    .font_weight(FontWeight::BOLD)
-                    .child(title.into()),
-            )
-            .child(div().text_size(px(text::BODY)).text_color(color::TEXT_MUTED).child(body.into()))
-            .child(div().flex().flex_row().gap(px(space::S4)).children(actions)),
-    )
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(space::S5))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(space::S4))
+                .p(px(space::S6))
+                .rounded(px(radius::CARD))
+                .bg(color::SURFACE)
+                .border_1()
+                .border_color(color::BORDER)
+                .child(
+                    div()
+                        .text_size(px(text::TITLE))
+                        .font_weight(FontWeight::BOLD)
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(color::TEXT_MUTED)
+                        .child(body.into()),
+                )
+                .child(div().flex().flex_row().gap(px(space::S4)).children(actions)),
+        )
 }
 
 // ---------------------------------------------------------------- cards and form parts
@@ -924,7 +1060,12 @@ pub fn card(title: impl Into<SharedString>) -> Div {
         .bg(color::SURFACE)
         .border_1()
         .border_color(color::BORDER)
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).child(title.into()))
+        .child(
+            div()
+                .text_size(px(text::LABEL))
+                .font_weight(FontWeight::BOLD)
+                .child(title.into()),
+        )
 }
 
 /// The heading of a view: title, a muted summary, then the view's buttons.
@@ -936,7 +1077,13 @@ pub fn view_header(title: impl Into<SharedString>, summary: impl Into<SharedStri
         .items_center()
         .gap(px(space::S3))
         .min_h(px(size::CONTROL_H))
-        .child(div().flex_none().text_size(px(text::TITLE)).font_weight(FontWeight::BOLD).child(title.into()))
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(text::TITLE))
+                .font_weight(FontWeight::BOLD)
+                .child(title.into()),
+        )
         .child(
             div()
                 .flex_1()
@@ -951,7 +1098,11 @@ pub fn view_header(title: impl Into<SharedString>, summary: impl Into<SharedStri
 
 /// A caption above or beside a control.
 pub fn field_label(label: impl Into<SharedString>) -> Div {
-    div().flex_none().text_size(px(text::CAPTION)).text_color(color::TEXT_MUTED).child(label.into())
+    div()
+        .flex_none()
+        .text_size(px(text::CAPTION))
+        .text_color(color::TEXT_MUTED)
+        .child(label.into())
 }
 
 /// One fact: a muted label and its value on one line.
@@ -962,7 +1113,13 @@ pub fn fact(label: impl Into<SharedString>, value: impl Into<SharedString>) -> D
         .items_baseline()
         .gap(px(space::S3))
         .child(field_label(label).w(px(size::FACT_LABEL_W)))
-        .child(div().flex_1().min_w_0().text_size(px(text::BODY)).child(value.into()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(text::BODY))
+                .child(value.into()),
+        )
 }
 
 /// One option of an exclusive group. The radio glyph carries the state, so the choice does
@@ -970,7 +1127,11 @@ pub fn fact(label: impl Into<SharedString>, value: impl Into<SharedString>) -> D
 pub fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, selected: bool) -> Button {
     Button::new(id)
         .label(label)
-        .icon(if selected { Icon::RadioOn } else { Icon::RadioOff })
+        .icon(if selected {
+            Icon::RadioOn
+        } else {
+            Icon::RadioOff
+        })
         .selected(selected)
 }
 
@@ -978,7 +1139,11 @@ pub fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, selected
 pub fn check_option(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Button {
     Button::new(id)
         .label(label)
-        .icon(if on { Icon::CheckboxOn } else { Icon::CheckboxOff })
+        .icon(if on {
+            Icon::CheckboxOn
+        } else {
+            Icon::CheckboxOff
+        })
         .selected(on)
 }
 
@@ -1052,7 +1217,11 @@ pub fn field_button(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_size(px(text::LABEL))
-                .text_color(if empty { color::TEXT_DISABLED } else { color::TEXT })
+                .text_color(if empty {
+                    color::TEXT_DISABLED
+                } else {
+                    color::TEXT
+                })
                 .child(if empty { placeholder.into() } else { value }),
         )
         .child(icon(Icon::Edit, size::ICON_SM, color::TEXT_MUTED))

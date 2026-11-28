@@ -3728,6 +3728,7 @@ dependencies = [
  "libc",
  "log",
  "oldaw-core",
+ "oldaw-engine",
  "unicode-segmentation",
  "uuid",
 ]

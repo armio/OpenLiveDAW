@@ -664,7 +664,11 @@ impl Render for TextInput {
             .px(px(space::S4))
             .rounded(px(radius::CONTROL))
             .border_2()
-            .border_color(if focused { color::ACCENT } else { color::BORDER })
+            .border_color(if focused {
+                color::ACCENT
+            } else {
+                color::BORDER
+            })
             .bg(color::SURFACE_SUNKEN)
             .text_size(px(text::LABEL))
             .line_height(px(text::LABEL * 1.4))

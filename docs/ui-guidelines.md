@@ -1,0 +1,97 @@
+# OpenLiveDAW UI guidelines
+
+OpenLiveDAW runs on a touchscreen at front-of-house: a dark venue, arm's length, often in a
+hurry. On macOS a touchscreen is a single-pointer mouse (tap = click, drag = mouse drag), so
+there is no hover, no right-click, no multi-touch and no modifier key.
+
+These rules were derived with the **UI/UX Pro Max** skill (`.claude/skills/ui-ux-pro-max`,
+`references/quick-reference.md` sections 1, 2, 5, 6, 8, 9). The skill's rule ids are given in
+brackets. Tokens live in `crates/oldaw-app/src/theme.rs`; GPUI patterns are in
+`docs/dev/gpui-notes.md`.
+
+## Rules
+
+| # | Rule | Skill rule ids |
+|---|---|---|
+| P1 | Every action is a single tap on a visible, labelled control. Never require hover, right-click, double-click, long-press, pinch or a modifier key. Keyboard shortcuts are accelerators only. | hover-vs-tap, gesture-alternative |
+| P2 | Hit targets are at least 48 x 48 px with at least 8 px between neighbours (12 px standard). If a glyph is smaller, enlarge the hit area, not the glyph. | touch-target-size, touch-spacing, no-precision-required |
+| P3 | Every tappable element shows a pressed state within one frame, and a selected state that does not change its size. | press-feedback, state-clarity |
+| P4 | A drag (pan the timeline, scroll a list) starts only after about 6 px of travel, and every drag has a button: page up / page down for lists, zoom and Fit for the timeline, previous / next marker. | drag-threshold, dragging-alternative |
+| P5 | State is never colour alone. Recording = red indicator AND the word REC AND a running timer; armed = filled "R" badge; clipping = the word CLIP; mute / solo = filled button AND the word MUTED / SOLOED; alerts = icon and text; choices = radio or checkbox glyph. | color-not-only |
+| P6 | Nothing irreversible happens on one accidental tap. Stopping a recording asks, with "Keep recording" as the default and the red "Stop recording" set apart. RECORD LOCK disables Stop and every stopping shortcut. Reversible actions (marker, arm, rename, delete marker) apply at once and offer Undo in a toast. | confirmation-dialogs, undo-support, destructive-emphasis |
+| P7 | Critical alerts are a persistent banner with icon, cause and next step, until acknowledged. Informational toasts leave after about 4 s and never take focus. | persistent-errors, error-clarity, toast-dismiss |
+| P8 | One primary action per screen: RECORD is the only solid red control outside a confirmation dialog. | primary-action |
+| P9 | Lists over 50 rows are virtualised; a frame stays well under 16 ms with 128 meters moving. Animated areas are custom-painted, not built from one element per meter. | virtualize-lists, main-thread-budget |
+| P10 | Numbers that change (timers, timecode, dB, disk time) use the monospaced font. | number-tabular |
+
+Also: navigation is a persistent rail of at most five destinations, each icon + label, the
+active one marked by the accent and a bar [persistent-nav, navigation-consistency,
+nav-label-icon, nav-state-active, bottom-nav-limit, adaptive-navigation]; every view has an
+empty state with the next step as a button [empty-states]; colours are semantic tokens
+[color-semantic]; spacing comes from one scale [spacing-scale].
+
+## Tokens (logical px)
+
+| Group | Tokens |
+|---|---|
+| Sizes | hit_min 48 · control_h 56 · transport button 72 x 72 (RECORD 120 x 72) · nav item 80 x 64 · row_h 64 · top bar 72 · transport bar 104 · nav rail 88 · drag threshold 6 |
+| Spacing | 4, 8, 12, 16, 24, 32, 48 (`space::S1` .. `S7`) |
+| Radii | 8 controls · 12 cards and dialogs · pill for chips |
+| Type | 13 caption (minimum anywhere) · 15 body · 17 label · 22 title · 30 secondary time · 56 primary time |
+| Fonts | UI: system font (`font::UI`); numbers: monospace (`font::MONO`). Nothing is bundled; both are chosen per platform in `theme.rs`. |
+
+| Colour | Value | Use |
+|---|---|---|
+| bg / surface / surface_raised / surface_sunken | #0F172A / #192134 / #232D45 / #0A0F1C | window, cards, controls, meter wells and timeline |
+| border | #2A3550 | card and control outlines |
+| text / text_muted / text_disabled | #F8FAFC / #94A3B8 / #64748B | |
+| accent (on_accent #0F172A) | #38BDF8 | selection, focus ring, active nav item, primary button of a card or dialog |
+| record (white text), record_live | #DC2626, #EF4444 | RECORD button; indicator while recording |
+| play (dark text) | #22C55E | playing, success, pass |
+| warning (dark text) / critical (white text) / info | #F59E0B / #DC2626 / #38BDF8 | |
+| meter zones | #22C55E below -12 dBFS, #F59E0B to -3, #EF4444 above | RMS brighter inside the peak bar, 2 px hold line, CLIP block |
+
+The accent is sky blue, not the skill palette's purple: purple is a console channel colour
+and red must stay unique to RECORD. Track colours come from the session; text on a track
+colour uses `Rgb::readable_text()`. Motion: none beyond instant press feedback.
+
+Window: minimum 1024 x 700, designed for 1440 x 900, must work at 1920 x 1080. Below 1280 px
+wide the compact layouts apply (`size::COMPACT_BELOW_W`).
+
+## Patterns to reuse
+
+- **Dialog**: centred card over a 60 % black scrim, title 22, body 15, buttons 56 high and at
+  least 140 wide. Scrim tap and Escape are the safe choice. The safe button is on the right;
+  a destructive one is red and on the far left.
+- **Text entry**: always the text dialog (one 56 px field, [Cancel] [Done]); in a view a value
+  that can be edited is a `field_button` that opens it.
+- **Lists**: 64 px rows, `uniform_list`, page buttons beside or above, drag-to-scroll with the
+  threshold. A control inside a tappable row stops the tap from reaching the row.
+- **Choices**: `choice` (radio glyph) for one of several, `check_option` (checkbox glyph) for
+  on / off, `stepper` (minus, value, plus) for numbers. No sliders, no drop-downs.
+- **Toasts** appear above the transport bar, so they cover the bottom edge of a view: keep
+  controls that are needed right after an action away from there.
+- **Engine access**: only through `AppModel` methods, which send `EngineCommand`s. The mirror
+  session changes when the engine echoes the edit, never directly.
+
+## Pre-merge checklist for UI changes
+
+- [ ] Every new control is at least 48 x 48 px, 8 px from its neighbours, labelled, and
+      reachable with one tap. Nothing depends on hover, right-click or a modifier key.
+- [ ] Pressed and selected states are visible and do not resize anything.
+- [ ] No state is carried by colour alone (icon, word or glyph as well).
+- [ ] Any drag has the 6 px threshold and a button that does the same thing.
+- [ ] Destructive or irreversible actions confirm; reversible ones offer Undo in a toast.
+      Nothing new can stop a recording with one tap or one key, and RECORD LOCK still wins.
+- [ ] No literal colours, sizes or fonts in views: tokens from `theme.rs` only. Text is at
+      least 13 px; changing numbers use `font::MONO`.
+- [ ] No new solid red control outside a confirmation dialog.
+- [ ] The view has an empty state (`--no-session`, `--no-device`).
+- [ ] Per-frame work stays small: long lists are virtualised, animated data is painted in a
+      `canvas`, and a view asks for animation frames only while something moves.
+- [ ] Logic that needs no window (layout maths, selection, formatting, model actions) has
+      unit tests.
+- [ ] Screenshots at 1440 x 900 and 1024 x 700 were taken with `scripts/ui-screenshot.sh`
+      and looked at: no overlaps, no clipped text, readable contrast.
+- [ ] `cargo fmt`, `cargo clippy -p oldaw-app --all-targets -- -D warnings` and
+      `cargo test -p oldaw-app` pass. The app still runs with `--demo`.

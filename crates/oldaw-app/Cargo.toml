@@ -13,6 +13,9 @@ path = "src/main.rs"
 
 [dependencies]
 oldaw-core.workspace = true
+# The real audio engine. Its default feature `cpal-backend` brings real devices (CoreAudio on
+# macOS, ALSA on Linux, WASAPI on Windows); the simulated devices are always present.
+oldaw-engine.workspace = true
 gpui.workspace = true
 chrono.workspace = true
 uuid.workspace = true

@@ -94,13 +94,25 @@ impl BridgeLayout {
         let rows = if one_row_fits { 1 } else { MAX_ROWS };
         let page_cap = rows * max_per_row;
         let pages = tracks_or_one.div_ceil(page_cap);
-        let per_row = tracks_or_one.div_ceil(pages).div_ceil(rows).min(max_per_row);
+        let per_row = tracks_or_one
+            .div_ceil(pages)
+            .div_ceil(rows)
+            .min(max_per_row);
         let per_page = per_row * rows;
 
         let pitch = ((usable + STRIP_GAP) / per_row as f32).min(meter::STRIP_MAX_W + STRIP_GAP);
         let strip_w = pitch - STRIP_GAP;
         let row_h = ((height - ROW_GAP * (rows as f32 - 1.0)) / rows as f32).max(1.0);
-        BridgeLayout { pages, per_page, rows, per_row, pitch, strip_w, row_h, scale_w }
+        BridgeLayout {
+            pages,
+            per_page,
+            rows,
+            per_row,
+            pitch,
+            strip_w,
+            row_h,
+            scale_w,
+        }
     }
 
     /// Track indices shown on `page` (clamped to the last page).
@@ -134,13 +146,38 @@ impl BridgeLayout {
     /// The parts of the strip in `slot`.
     pub fn strip_parts(&self, slot: usize) -> StripParts {
         let r = self.strip_rect(slot);
-        let header = Rect { x: r.x, y: r.y, w: r.w, h: HEADER_H };
-        let name = Rect { x: r.x, y: r.bottom() - NAME_H, w: r.w, h: NAME_H };
-        let badge = Rect { x: r.x, y: name.y - BADGE_H, w: r.w, h: BADGE_H };
+        let header = Rect {
+            x: r.x,
+            y: r.y,
+            w: r.w,
+            h: HEADER_H,
+        };
+        let name = Rect {
+            x: r.x,
+            y: r.bottom() - NAME_H,
+            w: r.w,
+            h: NAME_H,
+        };
+        let badge = Rect {
+            x: r.x,
+            y: name.y - BADGE_H,
+            w: r.w,
+            h: BADGE_H,
+        };
         let well_top = header.bottom() + PART_GAP;
         let well_h = (badge.y - PART_GAP - well_top).max(1.0);
-        let well = Rect { x: r.x, y: well_top, w: r.w, h: well_h };
-        StripParts { header, well, badge, name }
+        let well = Rect {
+            x: r.x,
+            y: well_top,
+            w: r.w,
+            h: well_h,
+        };
+        StripParts {
+            header,
+            well,
+            badge,
+            name,
+        }
     }
 
     /// The slot under a point, counting the gap right of a strip as part of it so there are
@@ -173,7 +210,11 @@ mod tests {
     fn forty_eight_tracks_use_two_rows_without_paging() {
         for window_w in [1024.0, 1440.0, 1920.0] {
             let l = BridgeLayout::compute(48, bridge_w(window_w), 540.0);
-            assert_eq!((l.pages, l.rows, l.per_row, l.per_page), (1, 2, 24, 48), "{window_w}");
+            assert_eq!(
+                (l.pages, l.rows, l.per_row, l.per_page),
+                (1, 2, 24, 48),
+                "{window_w}"
+            );
             assert!(l.strip_w >= meter::STRIP_MIN_W, "{window_w}: {}", l.strip_w);
             assert!(l.strip_w <= meter::STRIP_MAX_W);
             assert_eq!(l.page_range(0, 48), 0..48);
@@ -199,7 +240,9 @@ mod tests {
         let narrow = BridgeLayout::compute(128, bridge_w(1024.0), 340.0);
         assert_eq!(narrow.pages, 3);
         assert!(narrow.strip_w >= meter::STRIP_MIN_W);
-        let shown: usize = (0..narrow.pages).map(|p| narrow.page_range(p, 128).len()).sum();
+        let shown: usize = (0..narrow.pages)
+            .map(|p| narrow.page_range(p, 128).len())
+            .sum();
         assert_eq!(shown, 128, "every track is on exactly one page");
     }
 
@@ -216,13 +259,20 @@ mod tests {
 
     #[test]
     fn strips_stay_inside_the_bridge_and_do_not_overlap() {
-        for (tracks, w, h) in [(48, 1320.0, 540.0), (128, 1320.0, 540.0), (64, 904.0, 340.0)] {
+        for (tracks, w, h) in [
+            (48, 1320.0, 540.0),
+            (128, 1320.0, 540.0),
+            (64, 904.0, 340.0),
+        ] {
             let l = BridgeLayout::compute(tracks, w, h);
             let count = l.page_range(0, tracks).len();
             let mut previous: Option<Rect> = None;
             for slot in 0..count {
                 let r = l.strip_rect(slot);
-                assert!(r.x >= l.scale_w && r.right() <= w + 0.01, "{tracks} slot {slot}");
+                assert!(
+                    r.x >= l.scale_w && r.right() <= w + 0.01,
+                    "{tracks} slot {slot}"
+                );
                 assert!(r.y >= 0.0 && r.bottom() <= h + 0.01, "{tracks} slot {slot}");
                 if let Some(p) = previous
                     && p.y == r.y
@@ -250,12 +300,19 @@ mod tests {
         }
         // The gap right of a strip belongs to it.
         let r = l.strip_rect(3);
-        assert_eq!(l.slot_at(r.right() + STRIP_GAP / 2.0, r.y + 10.0, 48), Some(3));
+        assert_eq!(
+            l.slot_at(r.right() + STRIP_GAP / 2.0, r.y + 10.0, 48),
+            Some(3)
+        );
         // The scale column, the row gap and empty slots hit nothing.
         assert_eq!(l.slot_at(5.0, 10.0, 48), None);
         assert_eq!(l.slot_at(100.0, l.row_h + ROW_GAP / 2.0, 48), None);
         assert_eq!(l.slot_at(100.0, -1.0, 48), None);
         let r = l.strip_rect(47);
-        assert_eq!(l.slot_at(r.x + 1.0, r.y + 1.0, 40), None, "slot beyond the page's strips");
+        assert_eq!(
+            l.slot_at(r.x + 1.0, r.y + 1.0, 40),
+            None,
+            "slot beyond the page's strips"
+        );
     }
 }

@@ -22,19 +22,34 @@ pub const fn hex(v: u32) -> Rgba {
 
 /// `color` with a different alpha.
 pub const fn alpha(color: Rgba, a: f32) -> Rgba {
-    Rgba { r: color.r, g: color.g, b: color.b, a }
+    Rgba {
+        r: color.r,
+        g: color.g,
+        b: color.b,
+        a,
+    }
 }
 
 /// Linear blend of two colours (`t` = 0 gives `a`, 1 gives `b`).
 pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
     let f = |x: f32, y: f32| x + (y - x) * t;
-    Rgba { r: f(a.r, b.r), g: f(a.g, b.g), b: f(a.b, b.b), a: f(a.a, b.a) }
+    Rgba {
+        r: f(a.r, b.r),
+        g: f(a.g, b.g),
+        b: f(a.b, b.b),
+        a: f(a.a, b.a),
+    }
 }
 
 /// A session colour (track colour) as a paintable colour.
 pub fn from_rgb(c: Rgb) -> Rgba {
-    Rgba { r: c.r as f32 / 255.0, g: c.g as f32 / 255.0, b: c.b as f32 / 255.0, a: 1.0 }
+    Rgba {
+        r: c.r as f32 / 255.0,
+        g: c.g as f32 / 255.0,
+        b: c.b as f32 / 255.0,
+        a: 1.0,
+    }
 }
 
 /// Black or white, whichever reads better on the session colour `c`.
@@ -86,8 +101,18 @@ pub mod color {
     pub const INFO: Rgba = hex(0x38BDF8);
 
     /// Dialog scrim: 60 % black.
-    pub const SCRIM: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.6 };
-    pub const TRANSPARENT: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+    pub const SCRIM: Rgba = Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.6,
+    };
+    pub const TRANSPARENT: Rgba = Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    };
 
     // Meter zones.
     pub const METER_LOW: Rgba = hex(0x22C55E);
@@ -242,7 +267,13 @@ mod tests {
     use super::*;
 
     fn luminance(c: Rgba) -> f32 {
-        let f = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        let f = |v: f32| {
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
         0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
     }
 
@@ -284,10 +315,15 @@ mod tests {
 
     #[test]
     fn sizes_respect_touch_minimums() {
-        assert!(size::HIT_MIN >= 48.0);
-        assert!(size::CONTROL_H >= size::HIT_MIN);
-        assert!(size::NAV_ITEM_H >= size::HIT_MIN && size::NAV_ITEM_W >= size::HIT_MIN);
-        assert!(size::TRANSPORT_BTN >= size::HIT_MIN);
-        assert!(text::CAPTION >= 13.0);
+        // Compile-time checks: a token below the touch minimum does not build.
+        const {
+            assert!(size::HIT_MIN >= 48.0);
+            assert!(size::CONTROL_H >= size::HIT_MIN);
+            assert!(size::NAV_ITEM_H >= size::HIT_MIN && size::NAV_ITEM_W >= size::HIT_MIN);
+            assert!(size::TRANSPORT_BTN >= size::HIT_MIN);
+            assert!(size::ROW_TOGGLE_W >= size::HIT_MIN && size::ARM_TOGGLE_W >= 56.0);
+            assert!(size::ROW_H >= size::HIT_MIN && size::TOAST_ACTION_W >= size::HIT_MIN);
+            assert!(text::CAPTION >= 13.0);
+        }
     }
 }

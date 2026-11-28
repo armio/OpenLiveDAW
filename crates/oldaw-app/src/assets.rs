@@ -157,53 +157,140 @@ impl Icon {
 }
 
 const FILES: &[(&str, &[u8])] = &[
-    ("icons/alert.svg", include_bytes!("../assets/icons/alert.svg")),
-    ("icons/buffer.svg", include_bytes!("../assets/icons/buffer.svg")),
-    ("icons/check.svg", include_bytes!("../assets/icons/check.svg")),
-    ("icons/chevron-left.svg", include_bytes!("../assets/icons/chevron-left.svg")),
-    ("icons/chevron-right.svg", include_bytes!("../assets/icons/chevron-right.svg")),
-    ("icons/close.svg", include_bytes!("../assets/icons/close.svg")),
-    ("icons/console.svg", include_bytes!("../assets/icons/console.svg")),
-    ("icons/critical.svg", include_bytes!("../assets/icons/critical.svg")),
-    ("icons/device.svg", include_bytes!("../assets/icons/device.svg")),
+    (
+        "icons/alert.svg",
+        include_bytes!("../assets/icons/alert.svg"),
+    ),
+    (
+        "icons/buffer.svg",
+        include_bytes!("../assets/icons/buffer.svg"),
+    ),
+    (
+        "icons/check.svg",
+        include_bytes!("../assets/icons/check.svg"),
+    ),
+    (
+        "icons/chevron-left.svg",
+        include_bytes!("../assets/icons/chevron-left.svg"),
+    ),
+    (
+        "icons/chevron-right.svg",
+        include_bytes!("../assets/icons/chevron-right.svg"),
+    ),
+    (
+        "icons/close.svg",
+        include_bytes!("../assets/icons/close.svg"),
+    ),
+    (
+        "icons/console.svg",
+        include_bytes!("../assets/icons/console.svg"),
+    ),
+    (
+        "icons/critical.svg",
+        include_bytes!("../assets/icons/critical.svg"),
+    ),
+    (
+        "icons/device.svg",
+        include_bytes!("../assets/icons/device.svg"),
+    ),
     ("icons/disk.svg", include_bytes!("../assets/icons/disk.svg")),
     ("icons/info.svg", include_bytes!("../assets/icons/info.svg")),
     ("icons/load.svg", include_bytes!("../assets/icons/load.svg")),
     ("icons/lock.svg", include_bytes!("../assets/icons/lock.svg")),
-    ("icons/marker.svg", include_bytes!("../assets/icons/marker.svg")),
-    ("icons/marker-add.svg", include_bytes!("../assets/icons/marker-add.svg")),
-    ("icons/meters.svg", include_bytes!("../assets/icons/meters.svg")),
+    (
+        "icons/marker.svg",
+        include_bytes!("../assets/icons/marker.svg"),
+    ),
+    (
+        "icons/marker-add.svg",
+        include_bytes!("../assets/icons/marker-add.svg"),
+    ),
+    (
+        "icons/meters.svg",
+        include_bytes!("../assets/icons/meters.svg"),
+    ),
     ("icons/next.svg", include_bytes!("../assets/icons/next.svg")),
     ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
     ("icons/prev.svg", include_bytes!("../assets/icons/prev.svg")),
-    ("icons/record.svg", include_bytes!("../assets/icons/record.svg")),
-    ("icons/session.svg", include_bytes!("../assets/icons/session.svg")),
-    ("icons/setup.svg", include_bytes!("../assets/icons/setup.svg")),
+    (
+        "icons/record.svg",
+        include_bytes!("../assets/icons/record.svg"),
+    ),
+    (
+        "icons/session.svg",
+        include_bytes!("../assets/icons/session.svg"),
+    ),
+    (
+        "icons/setup.svg",
+        include_bytes!("../assets/icons/setup.svg"),
+    ),
     ("icons/stop.svg", include_bytes!("../assets/icons/stop.svg")),
-    ("icons/timeline.svg", include_bytes!("../assets/icons/timeline.svg")),
-    ("icons/tracks.svg", include_bytes!("../assets/icons/tracks.svg")),
+    (
+        "icons/timeline.svg",
+        include_bytes!("../assets/icons/timeline.svg"),
+    ),
+    (
+        "icons/tracks.svg",
+        include_bytes!("../assets/icons/tracks.svg"),
+    ),
     ("icons/undo.svg", include_bytes!("../assets/icons/undo.svg")),
-    ("icons/unlock.svg", include_bytes!("../assets/icons/unlock.svg")),
+    (
+        "icons/unlock.svg",
+        include_bytes!("../assets/icons/unlock.svg"),
+    ),
     ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
-    ("icons/minus.svg", include_bytes!("../assets/icons/minus.svg")),
+    (
+        "icons/minus.svg",
+        include_bytes!("../assets/icons/minus.svg"),
+    ),
     ("icons/edit.svg", include_bytes!("../assets/icons/edit.svg")),
-    ("icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),
-    ("icons/chevron-up.svg", include_bytes!("../assets/icons/chevron-up.svg")),
-    ("icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
-    ("icons/radio-on.svg", include_bytes!("../assets/icons/radio-on.svg")),
-    ("icons/radio-off.svg", include_bytes!("../assets/icons/radio-off.svg")),
-    ("icons/checkbox-on.svg", include_bytes!("../assets/icons/checkbox-on.svg")),
-    ("icons/checkbox-off.svg", include_bytes!("../assets/icons/checkbox-off.svg")),
+    (
+        "icons/trash.svg",
+        include_bytes!("../assets/icons/trash.svg"),
+    ),
+    (
+        "icons/chevron-up.svg",
+        include_bytes!("../assets/icons/chevron-up.svg"),
+    ),
+    (
+        "icons/chevron-down.svg",
+        include_bytes!("../assets/icons/chevron-down.svg"),
+    ),
+    (
+        "icons/radio-on.svg",
+        include_bytes!("../assets/icons/radio-on.svg"),
+    ),
+    (
+        "icons/radio-off.svg",
+        include_bytes!("../assets/icons/radio-off.svg"),
+    ),
+    (
+        "icons/checkbox-on.svg",
+        include_bytes!("../assets/icons/checkbox-on.svg"),
+    ),
+    (
+        "icons/checkbox-off.svg",
+        include_bytes!("../assets/icons/checkbox-off.svg"),
+    ),
     ("icons/loop.svg", include_bytes!("../assets/icons/loop.svg")),
-    ("icons/refresh.svg", include_bytes!("../assets/icons/refresh.svg")),
-    ("icons/export.svg", include_bytes!("../assets/icons/export.svg")),
+    (
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
+    ),
+    (
+        "icons/export.svg",
+        include_bytes!("../assets/icons/export.svg"),
+    ),
     ("icons/save.svg", include_bytes!("../assets/icons/save.svg")),
     ("icons/fit.svg", include_bytes!("../assets/icons/fit.svg")),
 ];
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(FILES.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
+        Ok(FILES
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -222,9 +309,15 @@ mod tests {
     #[test]
     fn every_icon_is_embedded_and_is_an_svg() {
         for icon in Icon::ALL {
-            let bytes = Assets.load(icon.path()).unwrap().unwrap_or_else(|| panic!("{icon:?}"));
+            let bytes = Assets
+                .load(icon.path())
+                .unwrap()
+                .unwrap_or_else(|| panic!("{icon:?}"));
             let text = std::str::from_utf8(&bytes).unwrap();
-            assert!(text.starts_with("<svg") && text.contains("viewBox=\"0 0 24 24\""), "{icon:?}");
+            assert!(
+                text.starts_with("<svg") && text.contains("viewBox=\"0 0 24 24\""),
+                "{icon:?}"
+            );
         }
         assert_eq!(Assets.list("icons/").unwrap().len(), Icon::ALL.len());
         assert!(Assets.load("icons/nope.svg").unwrap().is_none());

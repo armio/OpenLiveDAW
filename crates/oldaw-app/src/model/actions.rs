@@ -27,8 +27,11 @@ pub const NEW_SESSION_TRACK_STEP: u16 = 8;
 /// Largest track count offered in the New session dialog.
 pub const NEW_SESSION_MAX_TRACKS: u16 = 128;
 /// Sample rates offered for a new session.
-pub const NEW_SESSION_RATES: [SampleRate; 3] =
-    [SampleRate::SR_44100, SampleRate::SR_48000, SampleRate::SR_96000];
+pub const NEW_SESSION_RATES: [SampleRate; 3] = [
+    SampleRate::SR_44100,
+    SampleRate::SR_48000,
+    SampleRate::SR_96000,
+];
 /// Console protocols offered in Setup: `(identifier, label, default port)`.
 pub const CONSOLE_PROTOCOLS: [(&str, &str, u16); 2] =
     [("yamaha-rcp", "Yamaha RCP", 49280), ("osc", "OSC", 10023)];
@@ -58,8 +61,13 @@ pub enum ConsoleOption {
 
 /// Trim a typed name and cut it to [`NAME_MAX_CHARS`]. `None` when nothing is left.
 pub fn clean_name(text: &str) -> Option<String> {
-    let cleaned: String =
-        text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(NAME_MAX_CHARS).collect();
+    let cleaned: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(NAME_MAX_CHARS)
+        .collect();
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
@@ -67,10 +75,20 @@ pub fn clean_name(text: &str) -> Option<String> {
 pub fn folder_name(session_name: &str) -> String {
     let cleaned: String = session_name
         .chars()
-        .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '-' } else { c })
+        .map(|c| {
+            if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     let cleaned = cleaned.trim().trim_matches('.').trim().to_string();
-    if cleaned.is_empty() { "Session".to_string() } else { cleaned }
+    if cleaned.is_empty() {
+        "Session".to_string()
+    } else {
+        cleaned
+    }
 }
 
 /// Split `host` or `host:port` as typed into the host field.
@@ -80,9 +98,11 @@ pub fn parse_host(text: &str, default_port: u16) -> Option<(String, u16)> {
         return None;
     }
     match text.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() && !host.contains(':') => {
-            port.parse::<u16>().ok().filter(|p| *p != 0).map(|p| (host.to_string(), p))
-        }
+        Some((host, port)) if !host.is_empty() && !host.contains(':') => port
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .map(|p| (host.to_string(), p)),
         Some(_) => None,
         None => Some((text.to_string(), default_port)),
     }
@@ -113,9 +133,11 @@ impl AppModel {
     /// One line under the title of a text dialog.
     pub fn dialog_hint(&self) -> String {
         match &self.dialog {
-            Some(Dialog::RenameTrack { id }) => match self.session.as_ref().and_then(|s| {
-                s.track_index(*id).map(|i| (i, s.tracks[i].input))
-            }) {
+            Some(Dialog::RenameTrack { id }) => match self
+                .session
+                .as_ref()
+                .and_then(|s| s.track_index(*id).map(|i| (i, s.tracks[i].input)))
+            {
                 Some((index, Some(input))) => format!("Track {} · Input {}", index + 1, input + 1),
                 Some((index, None)) => format!("Track {} · No input", index + 1),
                 None => String::new(),
@@ -124,7 +146,12 @@ impl AppModel {
                 .session
                 .as_ref()
                 .and_then(|s| s.marker(*id))
-                .map(|m| format!("Marker at {}", crate::format::clock_hms(m.position, self.sample_rate())))
+                .map(|m| {
+                    format!(
+                        "Marker at {}",
+                        crate::format::clock_hms(m.position, self.sample_rate())
+                    )
+                })
                 .unwrap_or_default(),
             Some(Dialog::RenameSession) => "The folder on disk keeps its name.".to_string(),
             Some(Dialog::ConsoleHost) => {
@@ -138,12 +165,14 @@ impl AppModel {
     pub fn dialog_initial_text(&self) -> String {
         let session = self.session.as_ref();
         match &self.dialog {
-            Some(Dialog::RenameTrack { id }) => {
-                session.and_then(|s| s.track(*id)).map(|t| t.name.clone()).unwrap_or_default()
-            }
-            Some(Dialog::EditMarker { id }) => {
-                session.and_then(|s| s.marker(*id)).map(|m| m.name.clone()).unwrap_or_default()
-            }
+            Some(Dialog::RenameTrack { id }) => session
+                .and_then(|s| s.track(*id))
+                .map(|t| t.name.clone())
+                .unwrap_or_default(),
+            Some(Dialog::EditMarker { id }) => session
+                .and_then(|s| s.marker(*id))
+                .map(|m| m.name.clone())
+                .unwrap_or_default(),
             Some(Dialog::RenameSession) => session.map(|s| s.name.clone()).unwrap_or_default(),
             Some(Dialog::ConsoleHost) => {
                 let c = &self.console_draft;
@@ -178,7 +207,9 @@ impl AppModel {
 
     /// Done (or Enter) in a text dialog. Invalid input keeps the dialog open and explains.
     pub fn submit_text(&mut self, text: &str, now: Instant) {
-        let Some(dialog) = self.dialog.clone() else { return };
+        let Some(dialog) = self.dialog.clone() else {
+            return;
+        };
         match dialog {
             Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording => {}
             Dialog::RenameTrack { id } => {
@@ -190,7 +221,10 @@ impl AppModel {
             }
             Dialog::EditMarker { id } => {
                 let Some(name) = clean_name(text) else {
-                    return self.warn("A marker needs a name. Use Delete marker to remove it.", now);
+                    return self.warn(
+                        "A marker needs a name. Use Delete marker to remove it.",
+                        now,
+                    );
                 };
                 self.dialog = None;
                 self.rename_marker(id, name, now);
@@ -211,7 +245,10 @@ impl AppModel {
                     .map(|p| p.2)
                     .unwrap_or(self.console_draft.port);
                 let Some((host, port)) = parse_host(text, default_port) else {
-                    return self.warn("Enter a host name or IP address, for example 192.168.1.50.", now);
+                    return self.warn(
+                        "Enter a host name or IP address, for example 192.168.1.50.",
+                        now,
+                    );
                 };
                 self.dialog = None;
                 self.change_console(|c| {
@@ -219,7 +256,11 @@ impl AppModel {
                     c.port = port;
                 });
             }
-            Dialog::NewSession { tracks, sample_rate, folder } => {
+            Dialog::NewSession {
+                tracks,
+                sample_rate,
+                folder,
+            } => {
                 let Some(name) = clean_name(text) else {
                     return self.warn("A session needs a name.", now);
                 };
@@ -257,17 +298,31 @@ impl AppModel {
     /// Rename a track by hand (the name is then locked against console sync). Undo restores
     /// the previous name and lock.
     pub fn rename_track(&mut self, id: TrackId, name: String, now: Instant) {
-        let Some((old, old_locked)) = self.track(id).map(|t| (t.name.clone(), t.name_locked)) else {
+        let Some((old, old_locked)) = self.track(id).map(|t| (t.name.clone(), t.name_locked))
+        else {
             return;
         };
         if old == name {
             return;
         }
-        self.edit(SessionEvent::TrackRenamed { id, name: name.clone(), locked: true });
+        self.edit(SessionEvent::TrackRenamed {
+            id,
+            name: name.clone(),
+            locked: true,
+        });
         let undo = EngineCommand::Edit {
-            event: SessionEvent::TrackRenamed { id, name: old.clone(), locked: old_locked },
+            event: SessionEvent::TrackRenamed {
+                id,
+                name: old.clone(),
+                locked: old_locked,
+            },
         };
-        self.push_toast(ToastTone::Success, format!("{old} renamed to {name}"), Some(undo), now);
+        self.push_toast(
+            ToastTone::Success,
+            format!("{old} renamed to {name}"),
+            Some(undo),
+            now,
+        );
     }
 
     /// Arm or disarm every track. Undo restores the previous arming exactly.
@@ -305,10 +360,15 @@ impl AppModel {
         }
         // Undo is only offered when one command reverses the change.
         let undo = if all {
-            Some(EngineCommand::Edit { event: SessionEvent::AllTracksArmChanged { armed: !armed } })
+            Some(EngineCommand::Edit {
+                event: SessionEvent::AllTracksArmChanged { armed: !armed },
+            })
         } else if changing.len() == 1 {
             Some(EngineCommand::Edit {
-                event: SessionEvent::TrackArmChanged { id: changing[0], armed: !armed },
+                event: SessionEvent::TrackArmChanged {
+                    id: changing[0],
+                    armed: !armed,
+                },
             })
         } else {
             None
@@ -354,7 +414,11 @@ impl AppModel {
     /// The loop as the timeline should draw it: the active range, or a start waiting for
     /// its end.
     pub fn loop_display(&self) -> (Option<(Frames, Frames)>, Option<Frames>) {
-        (self.status.loop_range, self.loop_start_pending.filter(|_| self.status.loop_range.is_none()))
+        (
+            self.status.loop_range,
+            self.loop_start_pending
+                .filter(|_| self.status.loop_range.is_none()),
+        )
     }
 
     /// [Set loop start] at the playhead.
@@ -366,17 +430,25 @@ impl AppModel {
         match self.status.loop_range {
             Some((_, end)) if position < end => {
                 self.loop_start_pending = None;
-                self.engine.send(EngineCommand::SetLoop { range: Some((position, end)) });
+                self.engine.send(EngineCommand::SetLoop {
+                    range: Some((position, end)),
+                });
             }
             Some(_) => {
                 // The new start lies after the old end: the old loop no longer makes sense.
                 self.engine.send(EngineCommand::SetLoop { range: None });
                 self.loop_start_pending = Some(position);
-                self.info("Loop start set. Move the playhead and set the loop end.", now);
+                self.info(
+                    "Loop start set. Move the playhead and set the loop end.",
+                    now,
+                );
             }
             None => {
                 self.loop_start_pending = Some(position);
-                self.info("Loop start set. Move the playhead and set the loop end.", now);
+                self.info(
+                    "Loop start set. Move the playhead and set the loop end.",
+                    now,
+                );
             }
         }
     }
@@ -387,12 +459,19 @@ impl AppModel {
             return;
         }
         let position = self.status.position;
-        let start = self.status.loop_range.map(|(s, _)| s).or(self.loop_start_pending).unwrap_or(0);
+        let start = self
+            .status
+            .loop_range
+            .map(|(s, _)| s)
+            .or(self.loop_start_pending)
+            .unwrap_or(0);
         if position <= start {
             return self.warn("The loop end must be after the loop start.", now);
         }
         self.loop_start_pending = None;
-        self.engine.send(EngineCommand::SetLoop { range: Some((start, position)) });
+        self.engine.send(EngineCommand::SetLoop {
+            range: Some((start, position)),
+        });
     }
 
     /// [Clear loop].
@@ -403,21 +482,39 @@ impl AppModel {
 
     /// Rename a marker. Undo restores the previous name.
     pub fn rename_marker(&mut self, id: MarkerId, name: String, now: Instant) {
-        let Some(old) = self.session.as_ref().and_then(|s| s.marker(id)).map(|m| m.name.clone())
+        let Some(old) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.marker(id))
+            .map(|m| m.name.clone())
         else {
             return;
         };
         if old == name {
             return;
         }
-        self.edit(SessionEvent::MarkerRenamed { id, name: name.clone() });
-        let undo = EngineCommand::Edit { event: SessionEvent::MarkerRenamed { id, name: old.clone() } };
-        self.push_toast(ToastTone::Success, format!("{old} renamed to {name}"), Some(undo), now);
+        self.edit(SessionEvent::MarkerRenamed {
+            id,
+            name: name.clone(),
+        });
+        let undo = EngineCommand::Edit {
+            event: SessionEvent::MarkerRenamed {
+                id,
+                name: old.clone(),
+            },
+        };
+        self.push_toast(
+            ToastTone::Success,
+            format!("{old} renamed to {name}"),
+            Some(undo),
+            now,
+        );
     }
 
     /// Delete a marker (the Delete button of the marker dialog). Undo puts it back.
     pub fn delete_marker(&mut self, id: MarkerId, now: Instant) {
-        let Some(marker): Option<Marker> = self.session.as_ref().and_then(|s| s.marker(id)).cloned()
+        let Some(marker): Option<Marker> =
+            self.session.as_ref().and_then(|s| s.marker(id)).cloned()
         else {
             self.dialog = None;
             return;
@@ -425,15 +522,22 @@ impl AppModel {
         self.dialog = None;
         self.edit(SessionEvent::MarkerRemoved { id });
         let text = format!("{} deleted", marker.name);
-        let undo = EngineCommand::Edit { event: SessionEvent::MarkerAdded { marker } };
+        let undo = EngineCommand::Edit {
+            event: SessionEvent::MarkerAdded { marker },
+        };
         self.push_toast(ToastTone::Success, text, Some(undo), now);
     }
 
     /// The Rename button of the marker toast.
     pub fn rename_marker_from_toast(&mut self, toast_id: u64) {
-        let Some(index) = self.toasts.iter().position(|t| t.id == toast_id) else { return };
+        let Some(index) = self.toasts.iter().position(|t| t.id == toast_id) else {
+            return;
+        };
         if let Some(id) = self.toasts.remove(index).and_then(|t| t.rename_marker)
-            && self.session.as_ref().is_some_and(|s| s.marker(id).is_some())
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.marker(id).is_some())
         {
             self.dialog = Some(Dialog::EditMarker { id });
         }
@@ -464,7 +568,10 @@ impl AppModel {
             0 => self.status.input_channels.clamp(2, NEW_SESSION_MAX_TRACKS),
             n => (n as u16).min(NEW_SESSION_MAX_TRACKS),
         };
-        let device_rate = self.status.sample_rate.and_then(|hz| SampleRate::new(hz).ok());
+        let device_rate = self
+            .status
+            .sample_rate
+            .and_then(|hz| SampleRate::new(hz).ok());
         let sample_rate = self
             .session
             .as_ref()
@@ -472,8 +579,11 @@ impl AppModel {
             .or(device_rate)
             .filter(|sr| NEW_SESSION_RATES.contains(sr))
             .unwrap_or(SampleRate::SR_48000);
-        self.dialog =
-            Some(Dialog::NewSession { tracks, sample_rate, folder: self.default_session_parent() });
+        self.dialog = Some(Dialog::NewSession {
+            tracks,
+            sample_rate,
+            folder: self.default_session_parent(),
+        });
     }
 
     /// The - / + buttons of the track count in the New session dialog.
@@ -510,11 +620,17 @@ impl AppModel {
 
     /// One of the Export buttons. The engine reports the result as an alert.
     pub fn export(&mut self, format: ExportFormat, now: Instant) {
-        if self.session.as_ref().is_none_or(|s| s.takes.is_empty()) && format != ExportFormat::MarkersCsv {
+        if self.session.as_ref().is_none_or(|s| s.takes.is_empty())
+            && format != ExportFormat::MarkersCsv
+        {
             return self.warn("Nothing to export yet: the session has no takes.", now);
         }
         self.engine.send(EngineCommand::Export {
-            request: ExportRequest { format, path: None, range: None },
+            request: ExportRequest {
+                format,
+                path: None,
+                range: None,
+            },
         });
     }
 
@@ -527,7 +643,13 @@ impl AppModel {
 
     /// [Open device] with the chosen rate and buffer. Every channel the device offers is
     /// opened: tracks pick their inputs from it.
-    pub fn open_device(&mut self, info: &DeviceInfo, rate: SampleRate, buffer: Option<u32>, now: Instant) {
+    pub fn open_device(
+        &mut self,
+        info: &DeviceInfo,
+        rate: SampleRate,
+        buffer: Option<u32>,
+        now: Instant,
+    ) {
         if self.is_recording() {
             return self.warn("Stop recording before changing the audio device.", now);
         }
@@ -568,8 +690,14 @@ impl AppModel {
         if self.is_recording() {
             return self.warn("The timeline mode cannot change while recording.", now);
         }
-        if self.session.as_ref().is_some_and(|s| s.timeline_mode != mode) {
-            self.edit(SessionEvent::TimelineModeChanged { timeline_mode: mode });
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.timeline_mode != mode)
+        {
+            self.edit(SessionEvent::TimelineModeChanged {
+                timeline_mode: mode,
+            });
         }
     }
 
@@ -588,7 +716,9 @@ impl AppModel {
         }
         self.console_draft = config.clone();
         if self.console_enabled() {
-            self.edit(SessionEvent::ConsoleConfigChanged { console: Some(config) });
+            self.edit(SessionEvent::ConsoleConfigChanged {
+                console: Some(config),
+            });
         }
     }
 
@@ -614,7 +744,10 @@ impl AppModel {
     /// [Connect] / [Disconnect].
     pub fn set_console_connected(&mut self, connect: bool, now: Instant) {
         if self.session.is_none() {
-            return self.warn("Open a session first: the console link is saved with it.", now);
+            return self.warn(
+                "Open a session first: the console link is saved with it.",
+                now,
+            );
         }
         if connect {
             if self.console_draft.host.trim().is_empty() {
@@ -655,7 +788,10 @@ mod tests {
     fn names_are_trimmed_and_capped() {
         assert_eq!(clean_name("  Kick   In \n"), Some("Kick In".to_string()));
         assert_eq!(clean_name(" \t "), None);
-        assert_eq!(clean_name(&"x".repeat(200)).map(|n| n.len()), Some(NAME_MAX_CHARS));
+        assert_eq!(
+            clean_name(&"x".repeat(200)).map(|n| n.len()),
+            Some(NAME_MAX_CHARS)
+        );
     }
 
     #[test]
@@ -667,8 +803,14 @@ mod tests {
 
     #[test]
     fn hosts_parse_with_optional_port() {
-        assert_eq!(parse_host(" 192.168.1.50 ", 49280), Some(("192.168.1.50".into(), 49280)));
-        assert_eq!(parse_host("dm5.local:50000", 49280), Some(("dm5.local".into(), 50000)));
+        assert_eq!(
+            parse_host(" 192.168.1.50 ", 49280),
+            Some(("192.168.1.50".into(), 49280))
+        );
+        assert_eq!(
+            parse_host("dm5.local:50000", 49280),
+            Some(("dm5.local".into(), 50000))
+        );
         assert_eq!(parse_host("dm5:0", 1), None);
         assert_eq!(parse_host("dm5:abc", 1), None);
         assert_eq!(parse_host("two words", 1), None);

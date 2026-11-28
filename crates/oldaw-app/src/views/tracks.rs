@@ -67,7 +67,11 @@ impl Selection {
 
     /// The selection in session order (not tap order), for commands.
     pub fn in_session_order(&self, tracks: &[Track]) -> Vec<TrackId> {
-        tracks.iter().map(|t| t.id).filter(|id| self.contains(*id)).collect()
+        tracks
+            .iter()
+            .map(|t| t.id)
+            .filter(|id| self.contains(*id))
+            .collect()
     }
 }
 
@@ -75,7 +79,11 @@ impl Selection {
 pub fn page_target(top: usize, rows_visible: usize, count: usize, forward: bool) -> usize {
     let page = rows_visible.max(1);
     let last_top = count.saturating_sub(page);
-    if forward { (top + page).min(last_top) } else { top.saturating_sub(page) }
+    if forward {
+        (top + page).min(last_top)
+    } else {
+        top.saturating_sub(page)
+    }
 }
 
 /// "1-9 of 48" for the page indicator.
@@ -120,7 +128,9 @@ impl TracksView {
     fn viewport(&self) -> (usize, usize) {
         let handle = self.scroll.0.borrow().base_handle.clone();
         let height = f32::from(handle.bounds().size.height);
-        let top = (-f32::from(handle.offset().y) / size::ROW_H).round().max(0.0) as usize;
+        let top = (-f32::from(handle.offset().y) / size::ROW_H)
+            .round()
+            .max(0.0) as usize;
         (top, ((height / size::ROW_H).floor() as usize).max(1))
     }
 
@@ -142,7 +152,8 @@ impl TracksView {
 
     fn on_press(&mut self, event: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
         self.swallow_click = false;
-        self.drag.press(f32::from(event.position.x), f32::from(event.position.y));
+        self.drag
+            .press(f32::from(event.position.x), f32::from(event.position.y));
         self.drag_origin = f32::from(self.scroll.0.borrow().base_handle.offset().y);
     }
 
@@ -151,7 +162,10 @@ impl TracksView {
             self.drag.release();
             return;
         }
-        if let Some((_, dy)) = self.drag.moved(f32::from(event.position.x), f32::from(event.position.y)) {
+        if let Some((_, dy)) = self
+            .drag
+            .moved(f32::from(event.position.x), f32::from(event.position.y))
+        {
             self.swallow_click = true;
             self.set_scroll(self.drag_origin + dy);
             cx.notify();
@@ -180,9 +194,11 @@ impl TracksView {
                             cx.notify();
                         })),
                 )
-                .child(Button::new("tracks-arm-selected").label("Arm selected").on_click(cx.listener(
-                    |this, _, _, cx| this.arm_selection(true, cx),
-                )))
+                .child(
+                    Button::new("tracks-arm-selected")
+                        .label("Arm selected")
+                        .on_click(cx.listener(|this, _, _, cx| this.arm_selection(true, cx))),
+                )
                 .child(
                     Button::new("tracks-disarm-selected")
                         .label("Disarm selected")
@@ -239,11 +255,22 @@ impl TracksView {
         });
     }
 
-    fn render_row(&self, index: usize, track: &Track, model: &AppModel, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
+    fn render_row(
+        &self,
+        index: usize,
+        track: &Track,
+        model: &AppModel,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let id = track.id;
         let select_mode = self.select_mode;
         let picked = self.selection.contains(id);
-        let highlighted = if select_mode { picked } else { model.selected_track == Some(id) };
+        let highlighted = if select_mode {
+            picked
+        } else {
+            model.selected_track == Some(id)
+        };
         let input: SharedString = match track.input {
             Some(channel) => format!("Input {}", channel + 1).into(),
             None => "No input".into(),
@@ -255,7 +282,11 @@ impl TracksView {
             hold: MeterBallistics::normalized(ballistics.hold_db),
             clip: model.track_clipped(track),
         };
-        let meter_w = if compact { size::ROW_METER_COMPACT_W } else { size::ROW_METER_W };
+        let meter_w = if compact {
+            size::ROW_METER_COMPACT_W
+        } else {
+            size::ROW_METER_W
+        };
 
         let row = div()
             .id(("track-row", index))
@@ -285,11 +316,20 @@ impl TracksView {
                 cx.notify();
             }))
             .when(select_mode, |row| {
-                row.active(|style| style.bg(color::SURFACE_PRESSED)).child(icon(
-                    if picked { Icon::CheckboxOn } else { Icon::CheckboxOff },
-                    size::ICON_LG,
-                    if picked { color::ACCENT } else { color::TEXT_MUTED },
-                ))
+                row.active(|style| style.bg(color::SURFACE_PRESSED))
+                    .child(icon(
+                        if picked {
+                            Icon::CheckboxOn
+                        } else {
+                            Icon::CheckboxOff
+                        },
+                        size::ICON_LG,
+                        if picked {
+                            color::ACCENT
+                        } else {
+                            color::TEXT_MUTED
+                        },
+                    ))
             })
             .child(
                 numeric(format!("{:>3}", index + 1))
@@ -439,7 +479,12 @@ impl TracksView {
 
 /// A fixed-size toggle inside a track row. On = filled (or, for ARM, the filled badge) with
 /// a light ring, and the word changes too.
-fn row_toggle(id: impl Into<ElementId>, width: f32, on: bool, fill_on: Option<(Rgba, Rgba)>) -> Stateful<Div> {
+fn row_toggle(
+    id: impl Into<ElementId>,
+    width: f32,
+    on: bool,
+    fill_on: Option<(Rgba, Rgba)>,
+) -> Stateful<Div> {
     let (bg, fg, border) = match (on, fill_on) {
         (true, Some((bg, fg))) => (bg, fg, color::TEXT),
         (true, None) => (color::SURFACE_RAISED, color::TEXT, color::RECORD_LIVE),
@@ -492,33 +537,61 @@ fn paint_row_meter(bounds: Bounds<Pixels>, levels: MeterLevels, window: &mut Win
     let (x0, w) = (f32::from(bounds.origin.x), f32::from(bounds.size.width));
     let cy = f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0;
     let (bar_h, top) = (size::ROW_METER_H, cy - size::ROW_METER_H / 2.0);
-    let rect = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), gsize(px(w), px(h)));
+    let rect =
+        |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), gsize(px(w), px(h)));
     window.paint_quad(fill(rect(x0, top, w, bar_h), color::SURFACE_SUNKEN));
     let mid = MeterBallistics::normalized(meter::MID_FROM_DB);
     let high = MeterBallistics::normalized(meter::HIGH_FROM_DB);
-    let zones = [(0.0, mid, color::METER_LOW), (mid, high, color::METER_MID), (high, 1.0, color::METER_HIGH)];
-    let zone_of = |n: f32| zones.iter().find(|z| n <= z.1).map(|z| z.2).unwrap_or(color::METER_HIGH);
+    let zones = [
+        (0.0, mid, color::METER_LOW),
+        (mid, high, color::METER_MID),
+        (high, 1.0, color::METER_HIGH),
+    ];
+    let zone_of = |n: f32| {
+        zones
+            .iter()
+            .find(|z| n <= z.1)
+            .map(|z| z.2)
+            .unwrap_or(color::METER_HIGH)
+    };
     for (from, to, c) in zones {
         let to_peak = to.min(levels.level);
         if to_peak > from {
             let dimmed = theme::mix(color::SURFACE_SUNKEN, c, meter::PEAK_DIM);
-            window.paint_quad(fill(rect(x0 + from * w, top, (to_peak - from) * w, bar_h), dimmed));
+            window.paint_quad(fill(
+                rect(x0 + from * w, top, (to_peak - from) * w, bar_h),
+                dimmed,
+            ));
         }
         let to_rms = to.min(levels.rms);
         if to_rms > from {
             let inset = bar_h / 4.0;
-            window.paint_quad(fill(rect(x0 + from * w, top + inset, (to_rms - from) * w, bar_h - 2.0 * inset), c));
+            window.paint_quad(fill(
+                rect(
+                    x0 + from * w,
+                    top + inset,
+                    (to_rms - from) * w,
+                    bar_h - 2.0 * inset,
+                ),
+                c,
+            ));
         }
     }
     if levels.hold > 0.0 {
         let x = (x0 + levels.hold.min(1.0) * w - meter::HOLD_LINE).max(x0);
-        window.paint_quad(fill(rect(x, top, meter::HOLD_LINE, bar_h), zone_of(levels.hold)));
+        window.paint_quad(fill(
+            rect(x, top, meter::HOLD_LINE, bar_h),
+            zone_of(levels.hold),
+        ));
     }
     if levels.clip {
         let block_w = meter::CLIP_TEXT_MIN_W.min(w);
         let block_h = meter::CLIP_BLOCK_H;
         let block_x = x0 + w - block_w;
-        window.paint_quad(fill(rect(block_x, cy - block_h / 2.0, block_w, block_h), color::METER_CLIP));
+        window.paint_quad(fill(
+            rect(block_x, cy - block_h / 2.0, block_w, block_h),
+            color::METER_CLIP,
+        ));
         paint_text(
             window,
             cx,
@@ -613,7 +686,14 @@ impl Render for TracksView {
             );
 
         page_root().child(self.render_header(model, cx)).child(
-            div().flex_1().min_h_0().flex().flex_row().gap(px(space::S3)).child(list_box).child(pager),
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .gap(px(space::S3))
+                .child(list_box)
+                .child(pager),
         )
     }
 }
@@ -624,7 +704,11 @@ mod tests {
     use oldaw_core::{SampleFormat, SampleRate, Session};
 
     fn tracks(count: u16) -> Vec<Track> {
-        let mut session = Session::new("Test".to_string(), SampleRate::SR_48000, SampleFormat::Pcm24);
+        let mut session = Session::new(
+            "Test".to_string(),
+            SampleRate::SR_48000,
+            SampleFormat::Pcm24,
+        );
         let event = session.tracks_added_event(count, 0, "Ch");
         session.apply(&event).unwrap();
         session.tracks
@@ -639,9 +723,15 @@ mod tests {
         selection.toggle(tracks[3].id);
         assert_eq!(selection.len(), 3);
         assert!(selection.contains(tracks[1].id) && !selection.contains(tracks[0].id));
-        assert_eq!(selection.in_session_order(&tracks), vec![tracks[1].id, tracks[3].id, tracks[4].id]);
+        assert_eq!(
+            selection.in_session_order(&tracks),
+            vec![tracks[1].id, tracks[3].id, tracks[4].id]
+        );
         selection.toggle(tracks[3].id);
-        assert_eq!(selection.in_session_order(&tracks), vec![tracks[1].id, tracks[4].id]);
+        assert_eq!(
+            selection.in_session_order(&tracks),
+            vec![tracks[1].id, tracks[4].id]
+        );
     }
 
     #[test]
@@ -655,7 +745,10 @@ mod tests {
         assert_eq!(selection.len(), 0);
         selection.toggle_all(&tracks);
         selection.retain_existing(&tracks[..2]);
-        assert_eq!(selection.in_session_order(&tracks), vec![tracks[0].id, tracks[1].id]);
+        assert_eq!(
+            selection.in_session_order(&tracks),
+            vec![tracks[0].id, tracks[1].id]
+        );
         selection.clear();
         assert_eq!(selection.len(), 0);
     }

@@ -138,12 +138,16 @@ impl Shell {
             }),
             model,
         };
-        cx.subscribe_in(&input, window, |this, _, event: &TextInputEvent, _, cx| match event {
-            TextInputEvent::Submitted(_) => this.submit_text(cx),
-            TextInputEvent::Cancelled => this.act(cx, |m, _| {
-                m.dismiss_dialog();
-            }),
-        })
+        cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &TextInputEvent, _, cx| match event {
+                TextInputEvent::Submitted(_) => this.submit_text(cx),
+                TextInputEvent::Cancelled => this.act(cx, |m, _| {
+                    m.dismiss_dialog();
+                }),
+            },
+        )
         .detach();
         shell.schedule_frame_tick(window, cx);
 
@@ -216,7 +220,8 @@ impl Shell {
         self.prepared_dialog = model.dialog.clone();
         if model.dialog.as_ref().is_some_and(Dialog::has_text_field) {
             let (initial, placeholder) = (model.dialog_initial_text(), model.dialog_placeholder());
-            self.input.update(cx, |input, cx| input.reset(initial, placeholder, cx));
+            self.input
+                .update(cx, |input, cx| input.reset(initial, placeholder, cx));
             let handle = self.input.focus_handle(cx);
             window.focus(&handle);
         } else {
@@ -236,7 +241,10 @@ impl Shell {
         let picked = file_dialog::pick(Pick::Folder, demo, cx);
         cx.spawn(async move |this, cx| {
             if let Some(folder) = picked.await {
-                this.update(cx, |shell, cx| shell.act(cx, |m, _| m.set_new_session_folder(folder))).ok();
+                this.update(cx, |shell, cx| {
+                    shell.act(cx, |m, _| m.set_new_session_folder(folder))
+                })
+                .ok();
             }
         })
         .detach();
@@ -290,7 +298,11 @@ impl Shell {
     /// A chrome piece as an element, cached unless caching is switched off.
     fn chrome<V: Render>(&self, view: &Entity<V>) -> AnyView {
         let any = AnyView::from(view.clone());
-        if self.cache_chrome { any.cached(StyleRefinement::default().size_full()) } else { any }
+        if self.cache_chrome {
+            any.cached(StyleRefinement::default().size_full())
+        } else {
+            any
+        }
     }
 
     fn render_dialog(&self, dialog: &Dialog, cx: &mut Context<Self>) -> DialogFrame {
@@ -367,7 +379,11 @@ impl Shell {
                     )
                     .safe(self.text_dialog_buttons("Done", cx))
             }
-            Dialog::NewSession { tracks, sample_rate, folder } => {
+            Dialog::NewSession {
+                tracks,
+                sample_rate,
+                folder,
+            } => {
                 let (tracks, sample_rate) = (*tracks, *sample_rate);
                 let form = div()
                     .flex()
@@ -375,23 +391,36 @@ impl Shell {
                     .gap(px(space::S2))
                     .child(field_label("Name"))
                     .child(self.input.clone())
-                    .child(field_label("Tracks (armed and mapped to inputs 1, 2, 3 ...)").mt(px(space::S2)))
+                    .child(
+                        field_label("Tracks (armed and mapped to inputs 1, 2, 3 ...)")
+                            .mt(px(space::S2)),
+                    )
                     .child(stepper(
                         "new-session-tracks",
                         tracks.to_string(),
                         tracks > 2,
                         tracks < NEW_SESSION_MAX_TRACKS,
-                        cx.listener(|this, _, _, cx| this.act(cx, |m, _| m.step_new_session_tracks(false))),
-                        cx.listener(|this, _, _, cx| this.act(cx, |m, _| m.step_new_session_tracks(true))),
+                        cx.listener(|this, _, _, cx| {
+                            this.act(cx, |m, _| m.step_new_session_tracks(false))
+                        }),
+                        cx.listener(|this, _, _, cx| {
+                            this.act(cx, |m, _| m.step_new_session_tracks(true))
+                        }),
                     ))
                     .child(field_label("Sample rate (24-bit)").mt(px(space::S2)))
                     .child(div().flex().flex_row().gap(px(space::S2)).children(
                         NEW_SESSION_RATES.iter().enumerate().map(|(i, rate)| {
                             let rate = *rate;
-                            choice(("new-session-rate", i), format::sample_rate_short(rate.hz()), rate == sample_rate)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            choice(
+                                ("new-session-rate", i),
+                                format::sample_rate_short(rate.hz()),
+                                rate == sample_rate,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.act(cx, |m, _| m.set_new_session_rate(rate))
-                                }))
+                                },
+                            ))
                         }),
                     ))
                     .child(field_label("Created in").mt(px(space::S2)))
@@ -440,7 +469,13 @@ impl Render for Shell {
             .bg(color::SURFACE)
             .border_b_1()
             .border_color(color::BORDER)
-            .child(div().flex_1().min_w_0().h_full().child(self.chrome(&self.top_left)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.chrome(&self.top_left)),
+            )
             .child(self.clock.clone())
             .child(
                 div()
@@ -449,7 +484,12 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .justify_end()
-                    .child(div().w(px(status_w)).h_full().child(self.chrome(&self.status))),
+                    .child(
+                        div()
+                            .w(px(status_w))
+                            .h_full()
+                            .child(self.chrome(&self.status)),
+                    ),
             );
 
         // The most severe unacknowledged alert; the rest wait behind it.
@@ -460,11 +500,15 @@ impl Render for Shell {
             if banner.count > 1 {
                 message = format!("{message} (raised {} times)", banner.count);
             }
-            BannerBar::new("alert-banner", banner.alert.severity == Severity::Critical, message)
-                .position((total > 1).then(|| SharedString::from(format!("1 of {total}"))))
-                .on_acknowledge(cx.listener(move |this, _, _, cx| {
-                    this.act(cx, |m, _| m.acknowledge_banner(id))
-                }))
+            BannerBar::new(
+                "alert-banner",
+                banner.alert.severity == Severity::Critical,
+                message,
+            )
+            .position((total > 1).then(|| SharedString::from(format!("1 of {total}"))))
+            .on_acknowledge(
+                cx.listener(move |this, _, _, cx| this.act(cx, |m, _| m.acknowledge_banner(id))),
+            )
         });
 
         let content: AnyView = match view {
@@ -483,9 +527,10 @@ impl Render for Shell {
                     ToastTone::Success => Tone::Play,
                     ToastTone::Warning => Tone::Warning,
                 };
-                let card = ToastCard::new(("toast", id as usize), tone, toast.text.clone()).on_dismiss(
-                    cx.listener(move |this, _, _, cx| this.act(cx, |m, _| m.dismiss_toast(id))),
-                );
+                let card = ToastCard::new(("toast", id as usize), tone, toast.text.clone())
+                    .on_dismiss(
+                        cx.listener(move |this, _, _, cx| this.act(cx, |m, _| m.dismiss_toast(id))),
+                    );
                 let card = if toast.rename_marker.is_some() {
                     card.action(
                         "Rename",
@@ -520,30 +565,45 @@ impl Render for Shell {
         });
 
         let editing = model.dialog.as_ref().is_some_and(Dialog::has_text_field);
-        let dialog = model.dialog.clone().map(|dialog| self.render_dialog(&dialog, cx));
+        let dialog = model
+            .dialog
+            .clone()
+            .map(|dialog| self.render_dialog(&dialog, cx));
 
         div()
             .id("shell")
-            .key_context(if editing { KEY_CONTEXT_EDITING } else { KEY_CONTEXT })
+            .key_context(if editing {
+                KEY_CONTEXT_EDITING
+            } else {
+                KEY_CONTEXT
+            })
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &PlayStop, _, cx| {
                 this.act(cx, |m, now| m.press_play_stop_key(now))
             }))
-            .on_action(cx.listener(|this, _: &AddMarker, _, cx| this.act(cx, |m, now| m.add_marker(now))))
+            .on_action(
+                cx.listener(|this, _: &AddMarker, _, cx| this.act(cx, |m, now| m.add_marker(now))),
+            )
             .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
                 this.act(cx, |m, _| {
                     m.dismiss_dialog();
                 })
             }))
-            .on_action(cx.listener(|this, _: &ShowMeters, _, cx| this.act(cx, |m, _| m.set_view(ViewId::Meters))))
-            .on_action(cx.listener(|this, _: &ShowTracks, _, cx| this.act(cx, |m, _| m.set_view(ViewId::Tracks))))
-            .on_action(
-                cx.listener(|this, _: &ShowTimeline, _, cx| this.act(cx, |m, _| m.set_view(ViewId::Timeline))),
-            )
-            .on_action(
-                cx.listener(|this, _: &ShowSession, _, cx| this.act(cx, |m, _| m.set_view(ViewId::Session))),
-            )
-            .on_action(cx.listener(|this, _: &ShowSetup, _, cx| this.act(cx, |m, _| m.set_view(ViewId::Setup))))
+            .on_action(cx.listener(|this, _: &ShowMeters, _, cx| {
+                this.act(cx, |m, _| m.set_view(ViewId::Meters))
+            }))
+            .on_action(cx.listener(|this, _: &ShowTracks, _, cx| {
+                this.act(cx, |m, _| m.set_view(ViewId::Tracks))
+            }))
+            .on_action(cx.listener(|this, _: &ShowTimeline, _, cx| {
+                this.act(cx, |m, _| m.set_view(ViewId::Timeline))
+            }))
+            .on_action(cx.listener(|this, _: &ShowSession, _, cx| {
+                this.act(cx, |m, _| m.set_view(ViewId::Session))
+            }))
+            .on_action(cx.listener(|this, _: &ShowSetup, _, cx| {
+                this.act(cx, |m, _| m.set_view(ViewId::Setup))
+            }))
             .relative()
             .size_full()
             .flex()
@@ -560,10 +620,22 @@ impl Render for Shell {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(div().flex_none().w(px(size::NAV_RAIL_W)).h_full().child(self.chrome(&self.nav)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(size::NAV_RAIL_W))
+                            .h_full()
+                            .child(self.chrome(&self.nav)),
+                    )
                     .child(div().flex_1().min_w_0().h_full().child(content)),
             )
-            .child(div().flex_none().h(px(size::TRANSPORT_BAR_H)).w_full().child(self.chrome(&self.transport)))
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(size::TRANSPORT_BAR_H))
+                    .w_full()
+                    .child(self.chrome(&self.transport)),
+            )
             .children(toasts)
             .children(dialog)
     }

@@ -17,9 +17,7 @@ use oldaw_core::engine_api::{
 };
 use oldaw_core::meter::MeterBallistics;
 use oldaw_core::session::ConsoleConfig;
-use oldaw_core::{
-    Frames, MarkerId, MarkerKind, SampleRate, Session, SessionEvent, Track, TrackId,
-};
+use oldaw_core::{Frames, MarkerId, MarkerKind, SampleRate, Session, SessionEvent, Track, TrackId};
 
 use crate::format;
 use crate::theme::timing;
@@ -37,8 +35,13 @@ pub enum ViewId {
 }
 
 impl ViewId {
-    pub const ALL: [ViewId; 5] =
-        [ViewId::Meters, ViewId::Tracks, ViewId::Timeline, ViewId::Session, ViewId::Setup];
+    pub const ALL: [ViewId; 5] = [
+        ViewId::Meters,
+        ViewId::Tracks,
+        ViewId::Timeline,
+        ViewId::Session,
+        ViewId::Setup,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -52,7 +55,9 @@ impl ViewId {
 
     /// Parse a command-line name (case-insensitive).
     pub fn parse(name: &str) -> Option<ViewId> {
-        ViewId::ALL.into_iter().find(|v| v.label().eq_ignore_ascii_case(name))
+        ViewId::ALL
+            .into_iter()
+            .find(|v| v.label().eq_ignore_ascii_case(name))
     }
 }
 
@@ -102,13 +107,20 @@ pub enum Dialog {
     /// Text entry: host name or address of the console.
     ConsoleHost,
     /// Text entry (session name) plus track count, sample rate and parent folder.
-    NewSession { tracks: u16, sample_rate: SampleRate, folder: PathBuf },
+    NewSession {
+        tracks: u16,
+        sample_rate: SampleRate,
+        folder: PathBuf,
+    },
 }
 
 impl Dialog {
     /// Whether the dialog contains the text field (and therefore owns the keyboard).
     pub fn has_text_field(&self) -> bool {
-        !matches!(self, Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording)
+        !matches!(
+            self,
+            Dialog::ConfirmStop | Dialog::ConfirmQuitWhileRecording
+        )
     }
 }
 
@@ -141,6 +153,10 @@ struct StatusFace {
     device: String,
     console: ConsoleState,
     loop_range: Option<(Frames, Frames)>,
+    /// Playhead while the transport is stopped, so that a locate redraws the views at once.
+    /// `None` while playing or recording: views that follow the moving playhead ask for
+    /// animation frames themselves, and the chrome must not redraw every frame.
+    parked_position: Option<Frames>,
 }
 
 /// All UI state that does not belong to a single view.
@@ -225,7 +241,10 @@ impl AppModel {
 
     /// Sample rate used for time formatting.
     pub fn sample_rate(&self) -> SampleRate {
-        self.session.as_ref().map(|s| s.sample_rate).unwrap_or(SampleRate::SR_48000)
+        self.session
+            .as_ref()
+            .map(|s| s.sample_rate)
+            .unwrap_or(SampleRate::SR_48000)
     }
 
     pub fn is_recording(&self) -> bool {
@@ -243,7 +262,10 @@ impl AppModel {
 
     /// Tracks of the mirror session (empty without a session).
     pub fn tracks(&self) -> &[Track] {
-        self.session.as_ref().map(|s| s.tracks.as_slice()).unwrap_or(&[])
+        self.session
+            .as_ref()
+            .map(|s| s.tracks.as_slice())
+            .unwrap_or(&[])
     }
 
     pub fn track(&self, id: TrackId) -> Option<&Track> {
@@ -263,7 +285,10 @@ impl AppModel {
 
     /// Clip latch of the input channel a track records from.
     pub fn track_clipped(&self, track: &Track) -> bool {
-        track.input.and_then(|ch| self.clips.get(ch as usize).copied()).unwrap_or(false)
+        track
+            .input
+            .and_then(|ch| self.clips.get(ch as usize).copied())
+            .unwrap_or(false)
     }
 
     pub fn any_clip(&self) -> bool {
@@ -274,7 +299,10 @@ impl AppModel {
 
     /// One UI tick: drain engine events, read status, read meters, expire toasts.
     pub fn tick(&mut self, now: Instant) -> TickOutcome {
-        let dt = self.last_tick.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0);
+        let dt = self
+            .last_tick
+            .map(|t| now.duration_since(t).as_secs_f32())
+            .unwrap_or(0.0);
         self.last_tick = Some(now);
         let mut chrome_changed = false;
 
@@ -298,7 +326,11 @@ impl AppModel {
             self.clips = vec![false; bank.len()];
             chrome_changed = true;
         }
-        for (ch, (ballistics, clip)) in self.meters.iter_mut().zip(self.clips.iter_mut()).enumerate()
+        for (ch, (ballistics, clip)) in self
+            .meters
+            .iter_mut()
+            .zip(self.clips.iter_mut())
+            .enumerate()
         {
             let reading = bank.take(ch);
             ballistics.update(reading, dt);
@@ -317,7 +349,10 @@ impl AppModel {
         if clock_changed {
             self.clock = clock;
         }
-        TickOutcome { chrome_changed, clock_changed }
+        TickOutcome {
+            chrome_changed,
+            clock_changed,
+        }
     }
 
     fn status_face(&self) -> StatusFace {
@@ -331,6 +366,7 @@ impl AppModel {
             device: format::device_label(s.device, self.device_name(), s.sample_rate),
             console: s.console,
             loop_range: s.loop_range,
+            parked_position: (s.transport == TransportState::Stopped).then_some(s.position),
         }
     }
 
@@ -371,7 +407,11 @@ impl AppModel {
             EngineEvent::Devices { devices } => self.devices = devices,
             EngineEvent::DeviceOpened { config, .. } => self.device_config = Some(config),
             EngineEvent::DeviceClosed => self.device_config = None,
-            EngineEvent::SessionOpened { session, dir, report } => {
+            EngineEvent::SessionOpened {
+                session,
+                dir,
+                report,
+            } => {
                 if let Some(console) = session.console.clone() {
                     self.console_draft = console;
                 }
@@ -396,9 +436,11 @@ impl AppModel {
                 self.session_dir = None;
                 self.selected_track = None;
                 self.loop_start_pending = None;
-                if self.dialog.as_ref().is_some_and(|d| {
-                    d.has_text_field() && !matches!(d, Dialog::NewSession { .. })
-                }) {
+                if self
+                    .dialog
+                    .as_ref()
+                    .is_some_and(|d| d.has_text_field() && !matches!(d, Dialog::NewSession { .. }))
+                {
                     self.dialog = None;
                 }
             }
@@ -423,7 +465,9 @@ impl AppModel {
     }
 
     fn apply_session_event(&mut self, event: SessionEvent, now: Instant) -> bool {
-        let Some(session) = self.session.as_mut() else { return false };
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
         if let Err(err) = session.apply(&event) {
             log::error!("mirror session rejected an engine event: {err}");
             return false;
@@ -454,12 +498,17 @@ impl AppModel {
                 if self.dialog == Some(Dialog::EditMarker { id: *id }) {
                     self.dialog = None;
                 }
-                self.toasts.iter_mut().filter(|t| t.rename_marker == Some(*id)).for_each(|t| {
-                    t.rename_marker = None;
-                });
+                self.toasts
+                    .iter_mut()
+                    .filter(|t| t.rename_marker == Some(*id))
+                    .for_each(|t| {
+                        t.rename_marker = None;
+                    });
                 true
             }
-            SessionEvent::ConsoleConfigChanged { console: Some(console) } => {
+            SessionEvent::ConsoleConfigChanged {
+                console: Some(console),
+            } => {
                 self.console_draft = console.clone();
                 true
             }
@@ -488,10 +537,17 @@ impl AppModel {
                 existing.count += 1;
             } else {
                 let id = self.next_id();
-                self.banners.push(Banner { id, alert, count: 1 });
+                self.banners.push(Banner {
+                    id,
+                    alert,
+                    count: 1,
+                });
                 // Most severe first, then oldest first.
                 self.banners.sort_by(|a, b| {
-                    b.alert.severity.cmp(&a.alert.severity).then(a.id.cmp(&b.id))
+                    b.alert
+                        .severity
+                        .cmp(&a.alert.severity)
+                        .then(a.id.cmp(&b.id))
                 });
             }
         } else {
@@ -503,10 +559,20 @@ impl AppModel {
         }
     }
 
-    fn push_toast(&mut self, tone: ToastTone, text: String, undo: Option<EngineCommand>, now: Instant) {
+    fn push_toast(
+        &mut self,
+        tone: ToastTone,
+        text: String,
+        undo: Option<EngineCommand>,
+        now: Instant,
+    ) {
         // A repeated message replaces the old toast instead of stacking.
         self.toasts.retain(|t| t.text != text);
-        let lifetime = if tone == ToastTone::Warning { timing::TOAST_LONG } else { timing::TOAST };
+        let lifetime = if tone == ToastTone::Warning {
+            timing::TOAST_LONG
+        } else {
+            timing::TOAST
+        };
         let id = self.next_id();
         self.toasts.push_back(Toast {
             id,
@@ -621,7 +687,12 @@ impl AppModel {
     /// + MARKER was tapped (or `m`). Applies at once; the toast offers Undo.
     pub fn add_marker(&mut self, now: Instant) {
         if self.session.is_none() {
-            self.push_toast(ToastTone::Warning, "No session open: no marker added.".into(), None, now);
+            self.push_toast(
+                ToastTone::Warning,
+                "No session open: no marker added.".into(),
+                None,
+                now,
+            );
             return;
         }
         self.pending_marker_toasts += 1;
@@ -648,23 +719,33 @@ impl AppModel {
             );
             return;
         }
-        let Some(session) = self.session.as_ref() else { return };
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
         let position = self.status.position;
         let target = if forward {
             session.next_marker(position).map(|m| m.position)
         } else {
             // While playing, "previous" within the first second of a marker goes one further
             // back, otherwise the playhead would stick to the marker it just passed.
-            let grace = if self.is_playing() { session.sample_rate.hz() as Frames } else { 0 };
+            let grace = if self.is_playing() {
+                session.sample_rate.hz() as Frames
+            } else {
+                0
+            };
             session
                 .prev_marker(position.saturating_sub(grace))
                 .map(|m| m.position)
-                .or(Some(0).filter(|_| position > 0))
+                .or((position > 0).then_some(0))
         };
         match target {
             Some(position) => self.engine.send(EngineCommand::Locate { position }),
             None => {
-                let text = if forward { "No marker after the playhead." } else { "Already at the start." };
+                let text = if forward {
+                    "No marker after the playhead."
+                } else {
+                    "Already at the start."
+                };
                 self.push_toast(ToastTone::Info, text.into(), None, now);
             }
         }
@@ -726,10 +807,12 @@ impl AppModel {
             return;
         }
         let text = format!("{name} {}", if armed { "armed" } else { "disarmed" });
-        self.engine
-            .send(EngineCommand::Edit { event: SessionEvent::TrackArmChanged { id, armed } });
-        let undo =
-            EngineCommand::Edit { event: SessionEvent::TrackArmChanged { id, armed: !armed } };
+        self.engine.send(EngineCommand::Edit {
+            event: SessionEvent::TrackArmChanged { id, armed },
+        });
+        let undo = EngineCommand::Edit {
+            event: SessionEvent::TrackArmChanged { id, armed: !armed },
+        };
         self.push_toast(ToastTone::Success, text, Some(undo), now);
     }
 
@@ -818,7 +901,10 @@ mod tests {
 
     impl TestEngine {
         fn new(config: DemoConfig) -> Arc<Self> {
-            Arc::new(TestEngine { core: Mutex::new(DemoCore::new(config)), sent: Mutex::new(Vec::new()) })
+            Arc::new(TestEngine {
+                core: Mutex::new(DemoCore::new(config)),
+                sent: Mutex::new(Vec::new()),
+            })
         }
 
         fn advance(&self, secs: f64) {
@@ -862,7 +948,11 @@ mod tests {
     }
 
     fn plain() -> DemoConfig {
-        DemoConfig { tracks: 48, prepopulate: false, ..DemoConfig::default() }
+        DemoConfig {
+            tracks: 48,
+            prepopulate: false,
+            ..DemoConfig::default()
+        }
     }
 
     #[test]
@@ -939,7 +1029,10 @@ mod tests {
         model.confirm_stop_recording();
         assert!(!model.request_quit(now));
         assert!(!model.confirm_quit());
-        assert!(engine.sent().is_empty(), "locked: nothing reaches the engine");
+        assert!(
+            engine.sent().is_empty(),
+            "locked: nothing reaches the engine"
+        );
         assert!(model.toasts.iter().any(|t| t.text.contains("Record lock")));
         model.tick(now + Duration::from_millis(100));
         assert!(model.is_recording());
@@ -964,7 +1057,10 @@ mod tests {
         assert!(model.is_playing());
         assert_eq!(model.clock.primary, "00:00:01");
         model.press_stop(now);
-        assert_eq!(model.dialog, None, "stopping playback needs no confirmation");
+        assert_eq!(
+            model.dialog, None,
+            "stopping playback needs no confirmation"
+        );
         assert_eq!(engine.sent(), vec![EngineCommand::Stop]);
         model.tick(now + Duration::from_secs(2));
         model.press_play_stop_key(now);
@@ -989,7 +1085,9 @@ mod tests {
         model.undo_toast(toast.id);
         assert!(matches!(
             engine.sent().as_slice(),
-            [EngineCommand::Edit { event: SessionEvent::MarkerRemoved { .. } }]
+            [EngineCommand::Edit {
+                event: SessionEvent::MarkerRemoved { .. }
+            }]
         ));
         model.tick(now);
         assert_eq!(model.session.as_ref().unwrap().markers.len(), before);
@@ -999,11 +1097,22 @@ mod tests {
     #[test]
     fn marker_navigation() {
         let (engine, mut model, now) = setup(DemoConfig::default());
-        let markers: Vec<Frames> =
-            model.session.as_ref().unwrap().markers.iter().map(|m| m.position).collect();
+        let markers: Vec<Frames> = model
+            .session
+            .as_ref()
+            .unwrap()
+            .markers
+            .iter()
+            .map(|m| m.position)
+            .collect();
         assert_eq!(markers[0], 0);
         model.locate_next_marker(now);
-        assert_eq!(engine.sent(), vec![EngineCommand::Locate { position: markers[1] }]);
+        assert_eq!(
+            engine.sent(),
+            vec![EngineCommand::Locate {
+                position: markers[1]
+            }]
+        );
         model.tick(now);
         assert_eq!(model.status.position, markers[1]);
         model.locate_prev_marker(now);
@@ -1025,7 +1134,11 @@ mod tests {
         engine.advance(3.0);
         model.tick(now + Duration::from_secs(3));
         assert_eq!(model.banners.len(), 2);
-        assert_eq!(model.banners[0].alert.severity, Severity::Critical, "most severe first");
+        assert_eq!(
+            model.banners[0].alert.severity,
+            Severity::Critical,
+            "most severe first"
+        );
         assert_eq!(model.banners[1].alert.kind, AlertKind::DiskSpaceLow);
         assert_eq!(model.toasts.len(), 1);
         assert_eq!(model.status.dropouts, 1);
@@ -1039,11 +1152,18 @@ mod tests {
         assert_eq!(model.banners.len(), 1);
 
         // A refused command is a toast, not a banner.
-        engine.send(EngineCommand::Edit { event: SessionEvent::AllTracksArmChanged { armed: false } });
+        engine.send(EngineCommand::Edit {
+            event: SessionEvent::AllTracksArmChanged { armed: false },
+        });
         model.press_record(now);
         model.tick(now + Duration::from_secs(61));
         assert_eq!(model.banners.len(), 1);
-        assert!(model.toasts.iter().any(|t| t.tone == ToastTone::Warning && t.text.contains("armed")));
+        assert!(
+            model
+                .toasts
+                .iter()
+                .any(|t| t.tone == ToastTone::Warning && t.text.contains("armed"))
+        );
     }
 
     #[test]
@@ -1061,7 +1181,10 @@ mod tests {
 
         model.toggle_arm(id, now);
         model.tick(now);
-        assert!(!model.track(id).unwrap().armed, "the engine echoed the edit");
+        assert!(
+            !model.track(id).unwrap().armed,
+            "the engine echoed the edit"
+        );
         let toast = model.toasts.back().unwrap().clone();
         assert_eq!(toast.text, "Snare Top disarmed");
         engine.sent();
@@ -1088,7 +1211,10 @@ mod tests {
         model.clear_track_clip(snare.id);
         assert!(!model.any_clip());
         model.tick(t + Duration::from_millis(10));
-        assert!(!model.track_clipped(&snare), "the bank's latch was cleared too");
+        assert!(
+            !model.track_clipped(&snare),
+            "the bank's latch was cleared too"
+        );
     }
 
     #[test]
@@ -1116,5 +1242,307 @@ mod tests {
         assert_eq!(ViewId::parse("SETUP"), Some(ViewId::Setup));
         assert_eq!(ViewId::parse("mixer"), None);
         assert_eq!(ViewId::ALL.len(), 5);
+    }
+
+    // ------------------------------------------------ views: tracks, timeline, session, setup
+
+    #[test]
+    fn rename_track_locks_the_name_and_undo_restores_it() {
+        let (engine, mut model, now) = setup(plain());
+        let id = model.tracks()[0].id;
+        let old = model.tracks()[0].name.clone();
+        model.open_dialog(Dialog::RenameTrack { id });
+        assert_eq!(model.dialog_initial_text(), old);
+        assert_eq!(model.dialog_hint(), "Track 1 · Input 1");
+
+        // An empty name keeps the dialog open and explains.
+        model.submit_text("   ", now);
+        assert_eq!(model.dialog, Some(Dialog::RenameTrack { id }));
+        assert!(engine.sent().is_empty());
+
+        model.submit_text("  BD  in ", now);
+        assert_eq!(model.dialog, None);
+        model.tick(now);
+        assert_eq!(model.tracks()[0].name, "BD in");
+        assert!(model.tracks()[0].name_locked);
+        let toast = model.toasts.back().expect("undo toast").id;
+        model.undo_toast(toast);
+        model.tick(now);
+        assert_eq!(model.tracks()[0].name, old);
+    }
+
+    #[test]
+    fn arm_selected_and_arm_all() {
+        let (engine, mut model, now) = setup(plain());
+        let ids: Vec<TrackId> = model.tracks()[2..5].iter().map(|t| t.id).collect();
+        model.arm_tracks(&ids, false, now);
+        model.tick(now);
+        assert_eq!(model.tracks().iter().filter(|t| !t.armed).count(), 3);
+        assert_eq!(engine.sent().len(), 3);
+        // Nothing to do: no command, only a note.
+        model.arm_tracks(&ids, false, now);
+        assert!(engine.sent().is_empty());
+        model.arm_tracks(&[], true, now);
+        assert!(engine.sent().is_empty());
+
+        model.arm_all(true, now);
+        model.tick(now);
+        assert!(model.tracks().iter().all(|t| t.armed));
+        assert_eq!(
+            engine.sent().len(),
+            3,
+            "only the three disarmed tracks change"
+        );
+
+        model.arm_all(false, now);
+        assert_eq!(
+            engine.sent(),
+            vec![EngineCommand::Edit {
+                event: SessionEvent::AllTracksArmChanged { armed: false }
+            }]
+        );
+        model.tick(now);
+        let toast = model.toasts.back().expect("undo toast").id;
+        model.undo_toast(toast);
+        model.tick(now);
+        assert!(model.tracks().iter().all(|t| t.armed));
+
+        // Mute and solo are plain toggles.
+        let id = model.tracks()[0].id;
+        model.toggle_mute(id);
+        model.toggle_solo(id);
+        model.tick(now);
+        assert!(model.tracks()[0].muted && model.tracks()[0].soloed);
+        model.clear_solos();
+        model.tick(now);
+        assert!(!model.tracks()[0].soloed);
+    }
+
+    #[test]
+    fn locating_while_stopped_asks_for_a_redraw_but_playback_does_not() {
+        let (engine, mut model, now) = setup(DemoConfig::default());
+        model.tick(now);
+        assert!(!model.tick(now).chrome_changed, "idle: nothing to redraw");
+        model.locate(48_000 * 20, now);
+        assert!(
+            model.tick(now).chrome_changed,
+            "the playhead moved while stopped"
+        );
+        assert!(!model.tick(now).chrome_changed);
+
+        model.press_play(now);
+        model.tick(now);
+        engine.advance(0.5);
+        model.tick(now + Duration::from_millis(500));
+        assert!(model.is_playing());
+        // A moving playhead is not part of what redraws the chrome.
+        assert_eq!(model.status_face.parked_position, None);
+        model.press_stop(now);
+        model.tick(now + Duration::from_millis(600));
+        assert_eq!(
+            model.status_face.parked_position,
+            Some(model.status.position)
+        );
+    }
+
+    #[test]
+    fn loop_is_built_from_two_taps() {
+        let (engine, mut model, now) = setup(DemoConfig::default());
+        model.locate(48_000 * 30, now);
+        model.tick(now);
+        model.set_loop_start(now);
+        assert_eq!(model.loop_display(), (None, Some(48_000 * 30)));
+        // An end before the start is refused.
+        model.locate(48_000 * 10, now);
+        model.tick(now);
+        engine.sent();
+        model.set_loop_end(now);
+        assert!(engine.sent().is_empty());
+        model.locate(48_000 * 60, now);
+        model.tick(now);
+        model.set_loop_end(now);
+        model.tick(now);
+        assert_eq!(
+            model.loop_display(),
+            (Some((48_000 * 30, 48_000 * 60)), None)
+        );
+        // Moving the start keeps the end.
+        model.locate(48_000 * 40, now);
+        model.tick(now);
+        model.set_loop_start(now);
+        model.tick(now);
+        assert_eq!(model.status.loop_range, Some((48_000 * 40, 48_000 * 60)));
+        model.clear_loop();
+        model.tick(now);
+        assert_eq!(model.loop_display(), (None, None));
+    }
+
+    #[test]
+    fn marker_toast_offers_rename_and_delete_can_be_undone() {
+        let (_engine, mut model, now) = setup(plain());
+        model.add_marker(now);
+        model.tick(now);
+        let toast = model.toasts.back().expect("marker toast").clone();
+        let id = toast.rename_marker.expect("rename action");
+        assert!(toast.undo.is_some());
+
+        model.rename_marker_from_toast(toast.id);
+        assert_eq!(model.dialog, Some(Dialog::EditMarker { id }));
+        assert!(model.toasts.iter().all(|t| t.id != toast.id));
+        model.submit_text("Guitar solo", now);
+        model.tick(now);
+        let marker = |m: &AppModel| m.session.as_ref().unwrap().marker(id).cloned();
+        assert_eq!(marker(&model).unwrap().name, "Guitar solo");
+
+        model.open_dialog(Dialog::EditMarker { id });
+        model.delete_marker(id, now);
+        assert_eq!(model.dialog, None);
+        model.tick(now);
+        assert!(marker(&model).is_none());
+        let undo = model.toasts.back().expect("undo toast").id;
+        model.undo_toast(undo);
+        model.tick(now);
+        assert_eq!(marker(&model).unwrap().name, "Guitar solo");
+    }
+
+    #[test]
+    fn new_session_dialog_creates_a_session() {
+        let (engine, mut model, now) = setup(plain());
+        model.open_new_session_dialog(now);
+        let Some(Dialog::NewSession {
+            tracks,
+            sample_rate,
+            folder,
+        }) = model.dialog.clone()
+        else {
+            panic!("dialog");
+        };
+        assert_eq!((tracks, sample_rate), (48, SampleRate::SR_48000));
+        assert_eq!(folder, PathBuf::from("/Volumes/Recordings"));
+        model.step_new_session_tracks(false);
+        model.step_new_session_tracks(false);
+        model.set_new_session_rate(SampleRate::SR_96000);
+        model.set_new_session_folder(PathBuf::from("/tmp/shows"));
+        engine.sent();
+        model.submit_text("Club: Night", now);
+        let sent = engine.sent();
+        let [EngineCommand::NewSession { session }] = sent.as_slice() else {
+            panic!("{sent:?}")
+        };
+        assert_eq!(session.dir, PathBuf::from("/tmp/shows/Club- Night"));
+        assert_eq!((session.name.as_str(), session.tracks), ("Club: Night", 32));
+        assert_eq!(session.sample_rate, SampleRate::SR_96000);
+        model.tick(now);
+        assert_eq!(model.dialog, None);
+        let mirror = model.session.as_ref().unwrap();
+        assert_eq!(
+            (mirror.name.as_str(), mirror.tracks.len()),
+            ("Club: Night", 32)
+        );
+        // Exports need material, except the marker list.
+        engine.sent();
+        model.export(oldaw_core::engine_api::ExportFormat::Aaf, now);
+        assert!(engine.sent().is_empty());
+        model.export(oldaw_core::engine_api::ExportFormat::MarkersCsv, now);
+        assert_eq!(engine.sent().len(), 1);
+    }
+
+    #[test]
+    fn console_settings_follow_the_link_state() {
+        let (engine, mut model, now) = setup(plain());
+        assert!(model.console_enabled());
+        assert_eq!(model.console_draft.host, "192.168.0.128");
+        // Linked: a toggle is sent at once.
+        model.toggle_console_option(actions::ConsoleOption::SceneMarkers);
+        assert_eq!(engine.sent().len(), 1);
+        model.tick(now);
+        assert!(
+            !model
+                .session
+                .as_ref()
+                .unwrap()
+                .console
+                .as_ref()
+                .unwrap()
+                .scene_markers
+        );
+
+        model.set_console_connected(false, now);
+        model.tick(now);
+        assert!(!model.console_enabled());
+        assert_eq!(model.status.console, ConsoleState::Disabled);
+        engine.sent();
+        // Unlinked: edits only change the draft.
+        model.open_dialog(Dialog::ConsoleHost);
+        model.submit_text("not a host", now);
+        assert_eq!(model.dialog, Some(Dialog::ConsoleHost));
+        model.submit_text("dm5.local:50000", now);
+        assert_eq!(model.dialog, None);
+        assert!(engine.sent().is_empty());
+        assert_eq!(
+            (model.console_draft.host.as_str(), model.console_draft.port),
+            ("dm5.local", 50000)
+        );
+        model.set_console_connected(true, now);
+        model.tick(now);
+        assert_eq!(model.status.console, ConsoleState::Connected);
+        assert!(model.console_description.contains("dm5.local:50000"));
+    }
+
+    #[test]
+    fn setup_actions_reach_the_engine() {
+        let (engine, mut model, now) = setup(plain());
+        model.step_pre_record(true);
+        assert_eq!(model.pre_record_target, 15);
+        assert_eq!(
+            engine.sent(),
+            vec![EngineCommand::SetPreRecordSecs { secs: 15 }]
+        );
+        for _ in 0..40 {
+            model.step_pre_record(false);
+        }
+        assert_eq!(model.pre_record_target, 0);
+        engine.sent();
+        model.step_pre_record(false);
+        assert!(engine.sent().is_empty(), "already at the limit");
+
+        model.run_preflight();
+        model.tick(now);
+        assert!(!model.preflight.is_empty());
+
+        model.close_device(now);
+        model.tick(now);
+        assert!(model.device_config.is_none());
+        let builtin = model.devices[1].clone();
+        model.open_device(&builtin, SampleRate::SR_48000, Some(128), now);
+        model.tick(now);
+        assert_eq!(model.device_name(), Some("Built-in Audio"));
+        assert_eq!(model.meters.len(), 2);
+
+        model.set_timeline_mode(oldaw_core::TimelineMode::TimeOfDay, now);
+        model.tick(now);
+        assert_eq!(
+            model.session.as_ref().unwrap().timeline_mode,
+            oldaw_core::TimelineMode::TimeOfDay
+        );
+    }
+
+    #[test]
+    fn demo_can_start_without_session_or_device() {
+        let (_engine, mut model, now) = setup(DemoConfig {
+            open_session: false,
+            open_device: false,
+            ..DemoConfig::default()
+        });
+        assert!(model.session.is_none());
+        assert!(model.device_config.is_none());
+        assert_eq!(model.clock.caption, "NO SESSION");
+        model.open_new_session_dialog(now);
+        assert!(matches!(
+            model.dialog,
+            Some(Dialog::NewSession { tracks: 2, .. })
+        ));
+        model.add_marker(now);
+        assert!(model.toasts.back().unwrap().text.contains("No session"));
     }
 }

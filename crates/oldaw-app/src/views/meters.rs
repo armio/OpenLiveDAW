@@ -26,8 +26,8 @@ use crate::components::{
 use crate::format;
 use crate::meter_layout::{BridgeLayout, NAME_LINE_H, Rect, STRIP_GAP};
 use crate::model::AppModel;
-use crate::views::{no_device_state, no_session_state};
 use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
+use crate::views::{no_device_state, no_session_state};
 
 /// What the canvas needs to know about one track.
 #[derive(Clone)]
@@ -91,12 +91,21 @@ impl MetersView {
         let model = self.model.read(cx);
         let tracks = model.tracks();
         let unchanged = self.labels.len() == tracks.len()
-            && self.labels.iter().zip(tracks).all(|((_, name), t)| name.as_ref() == t.name);
+            && self
+                .labels
+                .iter()
+                .zip(tracks)
+                .all(|((_, name), t)| name.as_ref() == t.name);
         if !unchanged {
             self.labels = tracks
                 .iter()
                 .enumerate()
-                .map(|(i, t)| (SharedString::from((i + 1).to_string()), SharedString::from(t.name.clone())))
+                .map(|(i, t)| {
+                    (
+                        SharedString::from((i + 1).to_string()),
+                        SharedString::from(t.name.clone()),
+                    )
+                })
                 .collect();
             self.label_cache.borrow_mut().clear();
         }
@@ -194,8 +203,18 @@ impl MetersView {
             .items_center()
             .gap(px(space::S4))
             .h(px(size::CONTROL_H))
-            .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::BOLD).child("Meters"))
-            .child(div().text_size(px(text::BODY)).text_color(color::TEXT_MUTED).child(summary))
+            .child(
+                div()
+                    .text_size(px(text::TITLE))
+                    .font_weight(FontWeight::BOLD)
+                    .child("Meters"),
+            )
+            .child(
+                div()
+                    .text_size(px(text::BODY))
+                    .text_color(color::TEXT_MUTED)
+                    .child(summary),
+            )
             .child(div().flex_1())
             .children(paging)
             .child(
@@ -237,7 +256,9 @@ impl MetersView {
                     });
                 }))
         };
-        let Some((index, track)) = model.selected_index().and_then(|i| Some((i, model.tracks().get(i)?)))
+        let Some((index, track)) = model
+            .selected_index()
+            .and_then(|i| Some((i, model.tracks().get(i)?)))
         else {
             return bar
                 .child(step("meters-select-prev", Icon::ChevronLeft, -1, cx))
@@ -281,8 +302,15 @@ impl MetersView {
                             .gap(px(space::S2))
                             .text_size(px(text::LABEL))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(numeric(format!("{:02}", index + 1)).text_color(color::TEXT_MUTED))
-                            .child(div().min_w_0().truncate().child(SharedString::from(track.name.clone()))),
+                            .child(
+                                numeric(format!("{:02}", index + 1)).text_color(color::TEXT_MUTED),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(SharedString::from(track.name.clone())),
+                            ),
                     )
                     .child(
                         div()
@@ -354,7 +382,12 @@ impl Render for MetersView {
 
         let model_entity = self.model.clone();
         let model = model_entity.read(cx);
-        let page_root = div().size_full().flex().flex_col().gap(px(space::S3)).p(px(space::S4));
+        let page_root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(space::S3))
+            .p(px(space::S4));
 
         if model.session.is_none() {
             return page_root.child(no_session_state(&self.model));
@@ -434,7 +467,13 @@ impl Render for MetersView {
                           (layout, range, strips): (BridgeLayout, Range<usize>, Vec<Strip>),
                           window: &mut Window,
                           cx: &mut App| {
-                        let paint = BridgePaint { layout, range, strips: &strips, selected, pressed };
+                        let paint = BridgePaint {
+                            layout,
+                            range,
+                            strips: &strips,
+                            selected,
+                            pressed,
+                        };
                         paint.paint(bounds, &label_cache, window, cx);
                     },
                 )
@@ -489,19 +528,27 @@ pub(crate) fn paint_text(
         underline: None,
         strikethrough: None,
     };
-    let line = window.text_system().shape_line(text_value.clone(), px(size_px), &[run], None);
+    let line = window
+        .text_system()
+        .shape_line(text_value.clone(), px(size_px), &[run], None);
     let width = f32::from(line.width);
     let x = match align {
         Align::Left => anchor_x,
         Align::Center => anchor_x - width / 2.0,
         Align::Right => anchor_x - width,
     };
-    line.paint(point(px(x.round()), px(top)), px(line_h), window, cx).ok();
+    line.paint(point(px(x.round()), px(top)), px(line_h), window, cx)
+        .ok();
     width
 }
 
 /// Width of `candidate` in the given font.
-pub(crate) fn measure(window: &mut Window, candidate: &SharedString, font_value: &Font, size_px: f32) -> f32 {
+pub(crate) fn measure(
+    window: &mut Window,
+    candidate: &SharedString,
+    font_value: &Font,
+    size_px: f32,
+) -> f32 {
     if candidate.is_empty() {
         return 0.0;
     }
@@ -513,11 +560,22 @@ pub(crate) fn measure(window: &mut Window, candidate: &SharedString, font_value:
         underline: None,
         strikethrough: None,
     };
-    f32::from(window.text_system().shape_line(candidate.clone(), px(size_px), &[run], None).width)
+    f32::from(
+        window
+            .text_system()
+            .shape_line(candidate.clone(), px(size_px), &[run], None)
+            .width,
+    )
 }
 
 /// Shorten `label` with an ellipsis so that it fits `max_w`, measuring with the real font.
-pub(crate) fn fit_label(window: &mut Window, label: &str, font_value: &Font, size_px: f32, max_w: f32) -> SharedString {
+pub(crate) fn fit_label(
+    window: &mut Window,
+    label: &str,
+    font_value: &Font,
+    size_px: f32,
+    max_w: f32,
+) -> SharedString {
     let whole = SharedString::from(label.to_string());
     if measure(window, &whole, font_value, size_px) <= max_w {
         return whole;
@@ -555,8 +613,10 @@ fn fit_label_keep_tail(
     {
         let head: Vec<char> = head.trim_end().chars().collect();
         for keep in (1..head.len()).rev() {
-            let candidate =
-                SharedString::from(format!("{}…{tail}", head[..keep].iter().collect::<String>()));
+            let candidate = SharedString::from(format!(
+                "{}…{tail}",
+                head[..keep].iter().collect::<String>()
+            ));
             if measure(window, &candidate, font_value, size_px) <= max_w {
                 return candidate;
             }
@@ -614,7 +674,13 @@ fn wrap_label(
         let first_len = first_len.max(1);
         let rest = words[first_len..].join(" ");
         (
-            fit_label(window, &words[..first_len].join(" "), font_value, size_px, max_w),
+            fit_label(
+                window,
+                &words[..first_len].join(" "),
+                font_value,
+                size_px,
+                max_w,
+            ),
             fit_label_keep_tail(window, &rest, font_value, size_px, max_w),
         )
     };
@@ -627,14 +693,23 @@ fn wrap_label(
 }
 
 impl BridgePaint<'_> {
-    fn paint(&self, bounds: Bounds<Pixels>, label_cache: &RefCell<LabelCache>, window: &mut Window, cx: &mut App) {
+    fn paint(
+        &self,
+        bounds: Bounds<Pixels>,
+        label_cache: &RefCell<LabelCache>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let scale = window.scale_factor();
         let snap = |v: f32| (v * scale).round() / scale;
         let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
         let rect = |r: Rect| {
             let (x0, y0) = (snap(ox + r.x), snap(oy + r.y));
             let (x1, y1) = (snap(ox + r.x + r.w), snap(oy + r.y + r.h));
-            Bounds::new(point(px(x0), px(y0)), gsize(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))))
+            Bounds::new(
+                point(px(x0), px(y0)),
+                gsize(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))),
+            )
         };
         let ui = font(font_token::UI);
         let ui_bold = font(font_token::UI).bold();
@@ -670,9 +745,22 @@ impl BridgePaint<'_> {
                 }
                 let r = layout.strip_rect(slot);
                 let grow = STRIP_GAP / 2.0;
-                let outer = rect(Rect { x: r.x - grow, y: r.y - grow, w: r.w + 2.0 * grow, h: r.h + 2.0 * grow });
-                let background = if is_pressed { color::SURFACE_PRESSED } else { color::ACCENT_TINT };
-                let border = if is_selected { color::ACCENT } else { color::TRANSPARENT };
+                let outer = rect(Rect {
+                    x: r.x - grow,
+                    y: r.y - grow,
+                    w: r.w + 2.0 * grow,
+                    h: r.h + 2.0 * grow,
+                });
+                let background = if is_pressed {
+                    color::SURFACE_PRESSED
+                } else {
+                    color::ACCENT_TINT
+                };
+                let border = if is_selected {
+                    color::ACCENT
+                } else {
+                    color::TRANSPARENT
+                };
                 window.paint_quad(quad(
                     outer,
                     Corners::all(px(space::S1 + grow)),
@@ -703,7 +791,12 @@ impl BridgePaint<'_> {
                 let y_of = |n: f32| well.y + (1.0 - n.clamp(0.0, 1.0)) * well.h;
                 let bar = |from: f32, to: f32, x: f32, w: f32, c: Rgba, window: &mut Window| {
                     if to > from {
-                        let r = Rect { x, y: y_of(to), w, h: y_of(from) - y_of(to) };
+                        let r = Rect {
+                            x,
+                            y: y_of(to),
+                            w,
+                            h: y_of(from) - y_of(to),
+                        };
                         window.paint_quad(fill(rect(r), c));
                     }
                 };
@@ -725,17 +818,27 @@ impl BridgePaint<'_> {
                 // Peak hold line.
                 if strip.hold > 0.0 {
                     let y = (y_of(strip.hold) - meter::HOLD_LINE / 2.0).max(well.y);
-                    let r = Rect { x: well.x, y, w: well.w, h: meter::HOLD_LINE };
+                    let r = Rect {
+                        x: well.x,
+                        y,
+                        w: well.w,
+                        h: meter::HOLD_LINE,
+                    };
                     window.paint_quad(fill(rect(r), zone_color(strip.hold)));
                 }
                 // Clip latch block.
                 if strip.clip {
-                    let r = Rect { x: well.x, y: well.y, w: well.w, h: meter::CLIP_BLOCK_H.min(well.h) };
+                    let r = Rect {
+                        x: well.x,
+                        y: well.y,
+                        w: well.w,
+                        h: meter::CLIP_BLOCK_H.min(well.h),
+                    };
                     window.paint_quad(fill(rect(r), color::METER_CLIP));
                 }
                 // Armed badge.
                 if strip.armed {
-                    let w = (parts.badge.w - 4.0).min(24.0).max(12.0);
+                    let w = (parts.badge.w - 4.0).clamp(12.0, 24.0);
                     let r = Rect {
                         x: parts.badge.x + (parts.badge.w - w) / 2.0,
                         y: parts.badge.y + 1.0,
@@ -765,7 +868,12 @@ impl BridgePaint<'_> {
                 for db in meter::TICKS_DB {
                     let n = MeterBallistics::normalized(db);
                     let y = well.y + (1.0 - n) * well.h;
-                    let r = Rect { x: layout.scale_w - space::S1, y, w: right - layout.scale_w + space::S1, h: 1.0 };
+                    let r = Rect {
+                        x: layout.scale_w - space::S1,
+                        y,
+                        w: right - layout.scale_w + space::S1,
+                        h: 1.0,
+                    };
                     window.paint_quad(fill(rect(r), theme::alpha(color::TEXT, 0.12)));
                 }
             }
@@ -847,9 +955,19 @@ impl BridgePaint<'_> {
                     Align::Center,
                 );
             }
-            let name_color = if self.selected == Some(index) { color::TEXT } else { color::TEXT_MUTED };
-            let (line_one, line_two) =
-                wrap_label(label_cache, window, &strip.name, &ui, text::CAPTION, parts.name.w + STRIP_GAP - 2.0);
+            let name_color = if self.selected == Some(index) {
+                color::TEXT
+            } else {
+                color::TEXT_MUTED
+            };
+            let (line_one, line_two) = wrap_label(
+                label_cache,
+                window,
+                &strip.name,
+                &ui,
+                text::CAPTION,
+                parts.name.w + STRIP_GAP - 2.0,
+            );
             for (line_index, line) in [line_one, line_two].iter().enumerate() {
                 paint_text(
                     window,

@@ -25,7 +25,7 @@ use crate::model::{AppModel, Dialog};
 use crate::theme::{self, color, font as font_token, radius, size, space, text};
 use crate::timeline_layout::{self as layout, Lanes, TimeScale};
 use crate::views::meters::{Align, fit_label, measure, paint_text};
-use crate::views::{act, no_session_state, page_root};
+use crate::views::{act, act_inner, no_session_state, page_root};
 
 /// A take as the canvas draws it.
 #[derive(Clone)]
@@ -105,7 +105,11 @@ impl TimelineData {
             .iter()
             .map(|take| {
                 let live = take.status == TakeStatus::Recording;
-                let frames = if live { take.frames.max(model.status.take_frames) } else { take.frames };
+                let frames = if live {
+                    take.frames.max(model.status.take_frames)
+                } else {
+                    take.frames
+                };
                 total = total.max(take.timeline_start + frames);
                 TakeBlock {
                     start: take.timeline_start,
@@ -123,7 +127,11 @@ impl TimelineData {
         let mut flags: Vec<Flag> = session
             .markers
             .iter()
-            .map(|m| Flag { position: m.position, name: m.name.clone(), kind: flag_kind(&m.kind) })
+            .map(|m| Flag {
+                position: m.position,
+                name: m.name.clone(),
+                kind: flag_kind(&m.kind),
+            })
             .collect();
         flags.sort_by_key(|f| f.position);
         let (loop_range, loop_pending) = model.loop_display();
@@ -184,15 +192,21 @@ impl TimelineView {
     }
 
     fn zoom(&mut self, factor: f64, cx: &mut Context<Self>) {
-        let (Some(scale), Some(width), Some((total, sr))) = (self.scale.get(), self.width(), self.extent(cx))
+        let (Some(scale), Some(width), Some((total, sr))) =
+            (self.scale.get(), self.width(), self.extent(cx))
         else {
             return;
         };
         // Zoom around the playhead when it is visible, else around the centre.
         let playhead_x = scale.x_of(self.model.read(cx).status.position);
-        let anchor = if (0.0..=width).contains(&playhead_x) { playhead_x } else { width / 2.0 };
+        let anchor = if (0.0..=width).contains(&playhead_x) {
+            playhead_x
+        } else {
+            width / 2.0
+        };
         self.fit.set(false);
-        self.scale.set(Some(scale.zoomed(factor, anchor).clamped(total, width, sr)));
+        self.scale
+            .set(Some(scale.zoomed(factor, anchor).clamped(total, width, sr)));
         cx.notify();
     }
 
@@ -203,7 +217,8 @@ impl TimelineView {
     }
 
     fn on_press(&mut self, event: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.drag.press(f32::from(event.position.x), f32::from(event.position.y));
+        self.drag
+            .press(f32::from(event.position.x), f32::from(event.position.y));
         self.drag_scale = self.scale.get();
     }
 
@@ -212,12 +227,15 @@ impl TimelineView {
             self.drag.release();
             return;
         }
-        let travel = self.drag.moved(f32::from(event.position.x), f32::from(event.position.y));
+        let travel = self
+            .drag
+            .moved(f32::from(event.position.x), f32::from(event.position.y));
         if let (Some((dx, _)), Some(start), Some(width), Some((total, sr))) =
             (travel, self.drag_scale, self.width(), self.extent(cx))
         {
             self.fit.set(false);
-            self.scale.set(Some(start.panned(dx).clamped(total, width, sr)));
+            self.scale
+                .set(Some(start.panned(dx).clamped(total, width, sr)));
             cx.notify();
         }
     }
@@ -227,12 +245,17 @@ impl TimelineView {
             cx.notify();
             return;
         }
-        let (Some(scale), Some(bounds)) = (self.scale.get(), self.bounds.get()) else { return };
+        let (Some(scale), Some(bounds)) = (self.scale.get(), self.bounds.get()) else {
+            return;
+        };
         let x = f32::from(event.position.x - bounds.origin.x);
         self.model.update(cx, |m, cx| {
-            let Some(session) = m.session.as_ref() else { return };
+            let Some(session) = m.session.as_ref() else {
+                return;
+            };
             let positions: Vec<Frames> = session.markers.iter().map(|k| k.position).collect();
-            let target = layout::snap_to_marker(x, &scale, &positions).unwrap_or_else(|| scale.frame_at(x));
+            let target =
+                layout::snap_to_marker(x, &scale, &positions).unwrap_or_else(|| scale.frame_at(x));
             m.locate(target, Instant::now());
             cx.notify();
         });
@@ -246,15 +269,28 @@ impl TimelineView {
 
     fn page_markers(&mut self, forward: bool, cx: &mut Context<Self>) {
         let handle = self.marker_scroll.0.borrow().base_handle.clone();
-        let page = (f32::from(handle.bounds().size.height) / size::ROW_H).floor().max(1.0) * size::ROW_H;
+        let page = (f32::from(handle.bounds().size.height) / size::ROW_H)
+            .floor()
+            .max(1.0)
+            * size::ROW_H;
         let max = f32::from(handle.max_offset().height).max(0.0);
         let current = f32::from(handle.offset().y);
-        let target = if forward { current - page } else { current + page };
+        let target = if forward {
+            current - page
+        } else {
+            current + page
+        };
         handle.set_offset(point(px(0.0), px(target.clamp(-max, 0.0))));
         cx.notify();
     }
 
-    fn render_marker_row(&self, index: usize, marker: &Marker, at_playhead: bool, sr: SampleRate) -> Stateful<Div> {
+    fn render_marker_row(
+        &self,
+        index: usize,
+        marker: &Marker,
+        at_playhead: bool,
+        sr: SampleRate,
+    ) -> Stateful<Div> {
         let (id, position): (MarkerId, Frames) = (marker.id, marker.position);
         let kind = flag_kind(&marker.kind);
         div()
@@ -303,18 +339,29 @@ impl TimelineView {
                     .label("Edit")
                     .icon(Icon::Edit)
                     .size(ButtonSize::Compact)
-                    .on_click(act(&self.model, move |m, _| m.open_dialog(Dialog::EditMarker { id }))),
+                    .on_click(act_inner(&self.model, move |m, _| {
+                        m.open_dialog(Dialog::EditMarker { id })
+                    })),
             )
     }
 }
 
 /// Paint the whole timeline.
-fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale, window: &mut Window, cx: &mut App) {
+fn paint_timeline(
+    bounds: Bounds<Pixels>,
+    data: &TimelineData,
+    scale: TimeScale,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let lanes = Lanes::compute(h);
     let rect = |x: f32, y: f32, rw: f32, rh: f32| {
-        Bounds::new(point(px((ox + x).round()), px((oy + y).round())), gsize(px(rw.max(0.0)), px(rh.max(0.0))))
+        Bounds::new(
+            point(px((ox + x).round()), px((oy + y).round())),
+            gsize(px(rw.max(0.0)), px(rh.max(0.0))),
+        )
     };
     let ui = font(font_token::UI);
     let ui_bold = font(font_token::UI).bold();
@@ -323,11 +370,20 @@ fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale,
 
     window.paint_layer(bounds, |window| {
         // Ruler.
-        window.paint_quad(fill(rect(0.0, lanes.ruler.0, w, lanes.ruler.1), color::SURFACE));
+        window.paint_quad(fill(
+            rect(0.0, lanes.ruler.0, w, lanes.ruler.1),
+            color::SURFACE,
+        ));
         window.paint_quad(fill(rect(0.0, lanes.ruler.1 - 1.0, w, 1.0), color::BORDER));
         for tick in layout::ticks(&scale, w, data.sr) {
-            window.paint_quad(fill(rect(tick.x, lanes.ruler.1, 1.0, h - lanes.ruler.1), theme::alpha(color::TEXT, 0.06)));
-            window.paint_quad(fill(rect(tick.x, lanes.ruler.1 - space::S3, 1.0, space::S3), color::TEXT_MUTED));
+            window.paint_quad(fill(
+                rect(tick.x, lanes.ruler.1, 1.0, h - lanes.ruler.1),
+                theme::alpha(color::TEXT, 0.06),
+            ));
+            window.paint_quad(fill(
+                rect(tick.x, lanes.ruler.1 - space::S3, 1.0, space::S3),
+                color::TEXT_MUTED,
+            ));
             paint_text(
                 window,
                 cx,
@@ -368,7 +424,10 @@ fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale,
             // Never thinner than a sliver, so a short take stays visible when zoomed out.
             let block_w = (x2 - x1).max(space::S1);
             let (background, border) = if take.recording {
-                (theme::mix(color::SURFACE_RAISED, color::RECORD, 0.3), color::RECORD_LIVE)
+                (
+                    theme::mix(color::SURFACE_RAISED, color::RECORD, 0.3),
+                    color::RECORD_LIVE,
+                )
             } else {
                 (color::SURFACE_RAISED, color::BORDER)
             };
@@ -397,7 +456,11 @@ fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale,
                     text::LABEL * 1.4,
                     Align::Left,
                 );
-                let detail_color = if take.recording { color::TEXT } else { color::TEXT_MUTED };
+                let detail_color = if take.recording {
+                    color::TEXT
+                } else {
+                    color::TEXT_MUTED
+                };
                 if measure(window, &take.detail, &mono, text::CAPTION) <= available {
                     paint_text(
                         window,
@@ -434,9 +497,15 @@ fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale,
         if let Some((start, end)) = data.loop_range {
             let (xa, xb) = (scale.x_of(start), scale.x_of(end));
             if xb >= 0.0 && xa <= w {
-                window.paint_quad(fill(rect(xa, below_ruler, xb - xa, h - below_ruler), color::ACCENT_TINT));
+                window.paint_quad(fill(
+                    rect(xa, below_ruler, xb - xa, h - below_ruler),
+                    color::ACCENT_TINT,
+                ));
                 for x in [xa, xb - size::FOCUS_RING] {
-                    window.paint_quad(fill(rect(x, below_ruler, size::FOCUS_RING, h - below_ruler), color::ACCENT));
+                    window.paint_quad(fill(
+                        rect(x, below_ruler, size::FOCUS_RING, h - below_ruler),
+                        color::ACCENT,
+                    ));
                 }
                 if xb - xa.max(0.0) >= space::S7 {
                     loop_label(window, cx, xa.max(0.0), "LOOP");
@@ -445,7 +514,10 @@ fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale,
         } else if let Some(start) = data.loop_pending {
             let xa = scale.x_of(start);
             if (0.0..=w).contains(&xa) {
-                window.paint_quad(fill(rect(xa, below_ruler, size::FOCUS_RING, h - below_ruler), color::ACCENT));
+                window.paint_quad(fill(
+                    rect(xa, below_ruler, size::FOCUS_RING, h - below_ruler),
+                    color::ACCENT,
+                ));
                 loop_label(window, cx, xa, "LOOP START");
             }
         }
@@ -467,22 +539,36 @@ fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale,
             })
             .collect();
         let placed = layout::place_labels(
-            &visible.iter().map(|(_, x, _, label_w)| (*x, *label_w)).collect::<Vec<_>>(),
+            &visible
+                .iter()
+                .map(|(_, x, _, label_w)| (*x, *label_w))
+                .collect::<Vec<_>>(),
             space::S1,
         );
         // All lines first, so that no line crosses another marker's name tag.
         let lane_bottom = lanes.takes.0;
         for (flag, x, _, _) in &visible {
             let c = flag_color(flag.kind);
-            window.paint_quad(fill(rect(*x, tag_y, size::FOCUS_RING, lane_bottom - tag_y), c));
-            window.paint_quad(fill(rect(*x, lane_bottom, size::FOCUS_RING, h - lane_bottom), theme::alpha(c, 0.45)));
+            window.paint_quad(fill(
+                rect(*x, tag_y, size::FOCUS_RING, lane_bottom - tag_y),
+                c,
+            ));
+            window.paint_quad(fill(
+                rect(*x, lane_bottom, size::FOCUS_RING, h - lane_bottom),
+                theme::alpha(c, 0.45),
+            ));
         }
         for ((flag, x, label, label_w), show_label) in visible.iter().zip(placed) {
             let c = flag_color(flag.kind);
             if show_label && tag_h >= caption_line {
                 window.paint_quad(quad(
                     rect(*x, tag_y, *label_w, tag_h),
-                    Corners { top_left: px(0.0), bottom_left: px(0.0), top_right: px(space::S1), bottom_right: px(space::S1) },
+                    Corners {
+                        top_left: px(0.0),
+                        bottom_left: px(0.0),
+                        top_right: px(space::S1),
+                        bottom_right: px(space::S1),
+                    },
                     color::SURFACE_RAISED,
                     px(1.0),
                     c,
@@ -507,11 +593,20 @@ fn paint_timeline(bounds: Bounds<Pixels>, data: &TimelineData, scale: TimeScale,
         // red and labelled.
         let x = scale.x_of(data.playhead);
         if (-space::S2..=w + space::S2).contains(&x) {
-            let c = if data.recording { color::RECORD_LIVE } else { color::TEXT };
+            let c = if data.recording {
+                color::RECORD_LIVE
+            } else {
+                color::TEXT
+            };
             window.paint_quad(fill(rect(x - 1.0, 0.0, size::FOCUS_RING, h), c));
             window.paint_quad(quad(
                 rect(x - space::S2, 0.0, space::S4, space::S3),
-                Corners { top_left: px(0.0), top_right: px(0.0), bottom_left: px(space::S1), bottom_right: px(space::S1) },
+                Corners {
+                    top_left: px(0.0),
+                    top_right: px(0.0),
+                    bottom_left: px(space::S1),
+                    bottom_right: px(space::S1),
+                },
                 c,
                 px(0.0),
                 color::TRANSPARENT,
@@ -600,8 +695,12 @@ impl Render for TimelineView {
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_fit(cx))),
             );
 
-        let (scale_cell, fit, bounds_cell, last_playhead) =
-            (self.scale.clone(), self.fit.clone(), self.bounds.clone(), self.last_playhead.clone());
+        let (scale_cell, fit, bounds_cell, last_playhead) = (
+            self.scale.clone(),
+            self.fit.clone(),
+            self.bounds.clone(),
+            self.last_playhead.clone(),
+        );
         let dragging = self.drag.is_pressed();
         let paint_data = data.clone();
         let timeline = div()
@@ -638,7 +737,10 @@ impl Render for TimelineView {
                         scale_cell.set(Some(scale));
                         (scale, paint_data)
                     },
-                    move |bounds: Bounds<Pixels>, (scale, data): (TimeScale, TimelineData), window: &mut Window, cx: &mut App| {
+                    move |bounds: Bounds<Pixels>,
+                          (scale, data): (TimeScale, TimelineData),
+                          window: &mut Window,
+                          cx: &mut App| {
                         paint_timeline(bounds, &data, scale, window, cx);
                     },
                 )
@@ -696,7 +798,12 @@ impl Render for TimelineView {
                     range
                         .filter_map(|index| {
                             let marker = markers.get(index)?;
-                            Some(this.render_marker_row(index, marker, marker.position == playhead, sr))
+                            Some(this.render_marker_row(
+                                index,
+                                marker,
+                                marker.position == playhead,
+                                sr,
+                            ))
                         })
                         .collect::<Vec<_>>()
                 }),
@@ -769,8 +876,10 @@ impl Render for TimelineView {
                         .flex()
                         .flex_col()
                         .gap(px(space::S3))
-                        .child(timeline)
-                        .child(loop_bar),
+                        // The loop buttons sit above the timeline: toasts appear over the
+                        // bottom edge of a view and must not cover controls.
+                        .child(loop_bar)
+                        .child(timeline),
                 )
                 .child(side),
         )

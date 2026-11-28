@@ -64,23 +64,124 @@ struct PlotLine {
 }
 
 const fn line(name: &'static str, color: usize, voice: Voice, level_db: f32) -> PlotLine {
-    PlotLine { name, color, voice, level_db }
+    PlotLine {
+        name,
+        color,
+        voice,
+        level_db,
+    }
 }
 
 /// A 48-channel festival stage plot.
 const STAGE_PLOT: [PlotLine; 48] = [
-    line("Kick In", 0, Voice::Hit { every: 4, offset: 0 }, -6.0),
-    line("Kick Out", 0, Voice::Hit { every: 4, offset: 0 }, -9.0),
-    line("Snare Top", 0, Voice::Hit { every: 8, offset: 4 }, -4.0),
-    line("Snare Bot", 0, Voice::Hit { every: 8, offset: 4 }, -12.0),
-    line("Hi-Hat", 0, Voice::Hit { every: 2, offset: 0 }, -18.0),
-    line("Rack Tom 1", 0, Voice::Hit { every: 32, offset: 26 }, -10.0),
-    line("Rack Tom 2", 0, Voice::Hit { every: 32, offset: 28 }, -10.0),
-    line("Floor Tom", 0, Voice::Hit { every: 32, offset: 30 }, -9.0),
-    line("Ride", 0, Voice::Hit { every: 4, offset: 2 }, -22.0),
-    line("OH L", 1, Voice::Hit { every: 2, offset: 0 }, -14.0),
-    line("OH R", 1, Voice::Hit { every: 2, offset: 0 }, -15.0),
-    line("Congas", 1, Voice::Hit { every: 3, offset: 1 }, -16.0),
+    line(
+        "Kick In",
+        0,
+        Voice::Hit {
+            every: 4,
+            offset: 0,
+        },
+        -6.0,
+    ),
+    line(
+        "Kick Out",
+        0,
+        Voice::Hit {
+            every: 4,
+            offset: 0,
+        },
+        -9.0,
+    ),
+    line(
+        "Snare Top",
+        0,
+        Voice::Hit {
+            every: 8,
+            offset: 4,
+        },
+        -4.0,
+    ),
+    line(
+        "Snare Bot",
+        0,
+        Voice::Hit {
+            every: 8,
+            offset: 4,
+        },
+        -12.0,
+    ),
+    line(
+        "Hi-Hat",
+        0,
+        Voice::Hit {
+            every: 2,
+            offset: 0,
+        },
+        -18.0,
+    ),
+    line(
+        "Rack Tom 1",
+        0,
+        Voice::Hit {
+            every: 32,
+            offset: 26,
+        },
+        -10.0,
+    ),
+    line(
+        "Rack Tom 2",
+        0,
+        Voice::Hit {
+            every: 32,
+            offset: 28,
+        },
+        -10.0,
+    ),
+    line(
+        "Floor Tom",
+        0,
+        Voice::Hit {
+            every: 32,
+            offset: 30,
+        },
+        -9.0,
+    ),
+    line(
+        "Ride",
+        0,
+        Voice::Hit {
+            every: 4,
+            offset: 2,
+        },
+        -22.0,
+    ),
+    line(
+        "OH L",
+        1,
+        Voice::Hit {
+            every: 2,
+            offset: 0,
+        },
+        -14.0,
+    ),
+    line(
+        "OH R",
+        1,
+        Voice::Hit {
+            every: 2,
+            offset: 0,
+        },
+        -15.0,
+    ),
+    line(
+        "Congas",
+        1,
+        Voice::Hit {
+            every: 3,
+            offset: 1,
+        },
+        -16.0,
+    ),
     line("Bass DI", 7, Voice::Sustain, -10.0),
     line("Bass Mic", 7, Voice::Sustain, -13.0),
     line("Gtr 1", 4, Voice::Sustain, -12.0),
@@ -96,7 +197,15 @@ const STAGE_PLOT: [PlotLine; 48] = [
     line("Synth R", 3, Voice::Steady, -17.0),
     line("Tracks L", 8, Voice::Steady, -13.0),
     line("Tracks R", 8, Voice::Steady, -13.0),
-    line("Click", 8, Voice::Hit { every: 4, offset: 0 }, -20.0),
+    line(
+        "Click",
+        8,
+        Voice::Hit {
+            every: 4,
+            offset: 0,
+        },
+        -20.0,
+    ),
     line("Sax", 2, Voice::Phrase, -12.0),
     line("Trumpet", 2, Voice::Phrase, -10.0),
     line("Trombone", 2, Voice::Phrase, -13.0),
@@ -123,7 +232,10 @@ const STAGE_PLOT: [PlotLine; 48] = [
 const HOT_CHANNEL: usize = 2;
 
 fn plot_color(index: usize) -> Rgb {
-    DEFAULT_TRACK_PALETTE.get(index).copied().unwrap_or(NEUTRAL_TRACK_COLOR)
+    DEFAULT_TRACK_PALETTE
+        .get(index)
+        .copied()
+        .unwrap_or(NEUTRAL_TRACK_COLOR)
 }
 
 /// Something the demo does by itself at a given time, to exercise alerts.
@@ -222,7 +334,11 @@ impl DemoCore {
         let main_device = DeviceInfo {
             id: DeviceId {
                 backend: "demo".into(),
-                name: if big { "Dante PCIe-R".into() } else { "Dante Virtual Soundcard".into() },
+                name: if big {
+                    "Dante PCIe-R".into()
+                } else {
+                    "Dante Virtual Soundcard".into()
+                },
             },
             max_inputs: tracks.max(64),
             max_outputs: tracks.max(64),
@@ -233,7 +349,10 @@ impl DemoCore {
             is_default_output: false,
         };
         let builtin = DeviceInfo {
-            id: DeviceId { backend: "demo".into(), name: "Built-in Audio".into() },
+            id: DeviceId {
+                backend: "demo".into(),
+                name: "Built-in Audio".into(),
+            },
             max_inputs: 2,
             max_outputs: 2,
             sample_rates: vec![44_100, 48_000],
@@ -270,7 +389,9 @@ impl DemoCore {
             rng: 0x2545_F491_4F6C_DD1D,
             stopped: false,
         };
-        core.events.push(EngineEvent::Devices { devices: core.devices.clone() });
+        core.events.push(EngineEvent::Devices {
+            devices: core.devices.clone(),
+        });
         if config.open_device {
             core.open_device(device);
         }
@@ -288,7 +409,9 @@ impl DemoCore {
             state: ConsoleState::Connected,
             description: "Yamaha DM5 Compact (demo)".into(),
         });
-        core.events.push(EngineEvent::Transport { state: TransportState::Stopped });
+        core.events.push(EngineEvent::Transport {
+            state: TransportState::Stopped,
+        });
         core.refresh_status();
         core
     }
@@ -325,12 +448,20 @@ impl DemoCore {
     }
 
     fn sample_rate(&self) -> SampleRate {
-        self.session.as_ref().map(|s| s.sample_rate).unwrap_or(SampleRate::SR_48000)
+        self.session
+            .as_ref()
+            .map(|s| s.sample_rate)
+            .unwrap_or(SampleRate::SR_48000)
     }
 
     fn alert(&mut self, severity: Severity, kind: AlertKind, message: impl Into<String>) {
-        self.events
-            .push(EngineEvent::Alert { alert: Alert { severity, kind, message: message.into() } });
+        self.events.push(EngineEvent::Alert {
+            alert: Alert {
+                severity,
+                kind,
+                message: message.into(),
+            },
+        });
     }
 
     fn reject(&mut self, message: impl Into<String>) {
@@ -346,7 +477,10 @@ impl DemoCore {
         match session.apply(&event) {
             Ok(()) => {
                 self.seq += 1;
-                self.events.push(EngineEvent::Session { seq: self.seq, event });
+                self.events.push(EngineEvent::Session {
+                    seq: self.seq,
+                    event,
+                });
                 true
             }
             Err(err) => {
@@ -372,7 +506,10 @@ impl DemoCore {
         self.status.output_channels = config.outputs;
         let buffer_frames = config.buffer_frames.unwrap_or(256);
         self.device = Some(config.clone());
-        self.events.push(EngineEvent::DeviceOpened { config, buffer_frames });
+        self.events.push(EngineEvent::DeviceOpened {
+            config,
+            buffer_frames,
+        });
     }
 
     /// Handle one command.
@@ -382,7 +519,9 @@ impl DemoCore {
         }
         match command {
             EngineCommand::RefreshDevices => {
-                self.events.push(EngineEvent::Devices { devices: self.devices.clone() });
+                self.events.push(EngineEvent::Devices {
+                    devices: self.devices.clone(),
+                });
             }
             EngineCommand::OpenDevice { config } => {
                 if self.recording.is_some() {
@@ -413,7 +552,10 @@ impl DemoCore {
                 self.alert(
                     Severity::Info,
                     AlertKind::Other,
-                    format!("Demo engine: cannot open {} (no disk access).", file.display()),
+                    format!(
+                        "Demo engine: cannot open {} (no disk access).",
+                        file.display()
+                    ),
                 );
             }
             EngineCommand::SaveSession => {
@@ -461,14 +603,17 @@ impl DemoCore {
             }
             EngineCommand::SetPreRecordSecs { secs } => {
                 self.pre_record_target = secs.min(120) as f32;
-                self.status.pre_record_secs = self.status.pre_record_secs.min(self.pre_record_target);
+                self.status.pre_record_secs =
+                    self.status.pre_record_secs.min(self.pre_record_target);
             }
             EngineCommand::ClearClips => {
                 self.input_meters.clear_all_clips();
                 self.output_meters.clear_all_clips();
             }
             EngineCommand::RunPreflight => {
-                self.events.push(EngineEvent::Preflight { checks: self.preflight() });
+                self.events.push(EngineEvent::Preflight {
+                    checks: self.preflight(),
+                });
             }
             EngineCommand::Export { request } => {
                 let what = match request.format {
@@ -483,7 +628,11 @@ impl DemoCore {
                         format!("{what} exported to the session's Exports folder (demo)."),
                     );
                 } else {
-                    self.alert(Severity::Warning, AlertKind::ExportFailed, "No session is open.");
+                    self.alert(
+                        Severity::Warning,
+                        AlertKind::ExportFailed,
+                        "No session is open.",
+                    );
                 }
             }
             EngineCommand::Shutdown => {
@@ -544,13 +693,18 @@ impl DemoCore {
             let (state, description) = match console {
                 Some(config) if !config.host.trim().is_empty() => (
                     ConsoleState::Connected,
-                    format!("Yamaha DM5 Compact at {}:{} (demo)", config.host.trim(), config.port),
+                    format!(
+                        "Yamaha DM5 Compact at {}:{} (demo)",
+                        config.host.trim(),
+                        config.port
+                    ),
                 ),
                 Some(_) => (ConsoleState::Connecting, "No console host set".to_string()),
                 None => (ConsoleState::Disabled, "Console link off".to_string()),
             };
             self.status.console = state;
-            self.events.push(EngineEvent::ConsoleChanged { state, description });
+            self.events
+                .push(EngineEvent::ConsoleChanged { state, description });
         }
     }
 
@@ -566,8 +720,12 @@ impl DemoCore {
             self.reject("No session is open. Create a session, then press RECORD.");
             return;
         };
-        let armed: Vec<(usize, &Track)> =
-            session.tracks.iter().enumerate().filter(|(_, t)| t.armed).collect();
+        let armed: Vec<(usize, &Track)> = session
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.armed)
+            .collect();
         if armed.is_empty() {
             self.reject("No tracks are armed. Arm at least one track, then press RECORD.");
             return;
@@ -668,8 +826,16 @@ impl DemoCore {
                     None => "No device open. Choose one in Setup.".to_string(),
                 },
             ),
-            check("Sample rate", CheckStatus::Pass, "48 kHz, matches the session".into()),
-            check("Disk write speed", CheckStatus::Pass, "212 MB/s (need 7 MB/s)".into()),
+            check(
+                "Sample rate",
+                CheckStatus::Pass,
+                "48 kHz, matches the session".into(),
+            ),
+            check(
+                "Disk write speed",
+                CheckStatus::Pass,
+                "212 MB/s (need 7 MB/s)".into(),
+            ),
             check(
                 "Disk space",
                 if self.status.disk_remaining_secs.unwrap_or(0) < 3600 {
@@ -690,12 +856,19 @@ impl DemoCore {
                 CheckStatus::Warn,
                 "Sleep is not blocked in the demo engine.".into(),
             ),
-            check("Console link", CheckStatus::Pass, "Yamaha DM5 Compact (demo) connected".into()),
+            check(
+                "Console link",
+                CheckStatus::Pass,
+                "Yamaha DM5 Compact (demo) connected".into(),
+            ),
         ]
     }
 
     fn armed_count(&self) -> usize {
-        self.session.as_ref().map(|s| s.armed_tracks().count()).unwrap_or(0)
+        self.session
+            .as_ref()
+            .map(|s| s.armed_tracks().count())
+            .unwrap_or(0)
     }
 
     fn refresh_status(&mut self) {
@@ -718,7 +891,9 @@ impl DemoCore {
 
     fn run_script(&mut self) {
         while self.script.front().is_some_and(|(at, _)| *at <= self.clock) {
-            let Some((_, action)) = self.script.pop_front() else { break };
+            let Some((_, action)) = self.script.pop_front() else {
+                break;
+            };
             match action {
                 DemoAction::Alert(alert) => self.events.push(EngineEvent::Alert { alert }),
                 DemoAction::Dropout => self.simulate_dropout(),
@@ -734,7 +909,11 @@ impl DemoCore {
             let at = self.status.take_frames;
             self.commit(SessionEvent::TakeDropout {
                 id,
-                dropout: Dropout { at, frames: lost, kind: DropoutKind::DeviceXrun },
+                dropout: Dropout {
+                    at,
+                    frames: lost,
+                    kind: DropoutKind::DeviceXrun,
+                },
             });
         }
         self.alert(
@@ -764,7 +943,10 @@ impl DemoCore {
                 self.status.take_frames += frames;
                 self.status.position += frames;
                 let (format, channels) = match self.session.as_ref() {
-                    Some(s) => (s.sample_format, s.recording_take().map_or(0, |t| t.files.len())),
+                    Some(s) => (
+                        s.sample_format,
+                        s.recording_take().map_or(0, |t| t.files.len()),
+                    ),
                     None => (SampleFormat::Pcm24, 0),
                 };
                 let written = frames * format.bytes_per_sample() as u64 * channels as u64;
@@ -834,7 +1016,13 @@ impl DemoCore {
             let (voice, level_db) = match STAGE_PLOT.get(ch) {
                 Some(line) => (line.voice, line.level_db),
                 None => match ch % 5 {
-                    0 => (Voice::Hit { every: 4, offset: (ch % 4) as u32 }, -12.0),
+                    0 => (
+                        Voice::Hit {
+                            every: 4,
+                            offset: (ch % 4) as u32,
+                        },
+                        -12.0,
+                    ),
                     1 | 2 => (Voice::Sustain, -16.0),
                     3 => (Voice::Phrase, -14.0),
                     _ => (Voice::Steady, -22.0),
@@ -857,8 +1045,14 @@ impl DemoCore {
                 Voice::Phrase => {
                     // Sing for three bars out of four, offset per channel.
                     let singing = (bar + ch as u32) % 4 != 3;
-                    let syllable = (self.clock as f32 * (2.1 + (ch % 3) as f32 * 0.4)).sin().abs();
-                    if singing { 0.25 + 0.75 * syllable } else { 0.004 }
+                    let syllable = (self.clock as f32 * (2.1 + (ch % 3) as f32 * 0.4))
+                        .sin()
+                        .abs();
+                    if singing {
+                        0.25 + 0.75 * syllable
+                    } else {
+                        0.004
+                    }
                 }
                 Voice::Steady => 0.6 + 0.2 * (self.clock as f32 * 0.7 + ch as f32).sin(),
                 Voice::Ambient => 0.5 + 0.5 * (self.clock as f32 * 0.31 + ch as f32).sin().abs(),
@@ -880,7 +1074,8 @@ impl DemoCore {
         if self.status.transport == TransportState::Playing {
             for ch in 0..outputs {
                 let reading = self.input_meters.peek(ch % channels.max(1));
-                self.output_meters.report(ch, reading.peak, reading.rms * reading.rms, false);
+                self.output_meters
+                    .report(ch, reading.peak, reading.rms * reading.rms, false);
             }
         } else {
             self.output_meters.silence();
@@ -900,7 +1095,10 @@ fn demo_session(tracks: u16, prepopulate: bool) -> Session {
         .map(|i| {
             let (name, color) = match STAGE_PLOT.get(i) {
                 Some(line) => (line.name.to_string(), plot_color(line.color)),
-                None => (format!("Ch {}", i + 1), plot_color(i % DEFAULT_TRACK_PALETTE.len())),
+                None => (
+                    format!("Ch {}", i + 1),
+                    plot_color(i % DEFAULT_TRACK_PALETTE.len()),
+                ),
             };
             Track {
                 id: TrackId(base + i as u32),
@@ -911,7 +1109,10 @@ fn demo_session(tracks: u16, prepopulate: bool) -> Session {
                 armed: true,
                 muted: false,
                 soloed: false,
-                source: Some(ConsoleSource { kind: ConsoleChannelKind::Input, index: i as u16 }),
+                source: Some(ConsoleSource {
+                    kind: ConsoleChannelKind::Input,
+                    index: i as u16,
+                }),
                 name_locked: false,
                 color_locked: false,
                 note: String::new(),
@@ -946,7 +1147,9 @@ fn demo_session(tracks: u16, prepopulate: bool) -> Session {
 }
 
 fn apply(session: &mut Session, event: SessionEvent) {
-    session.apply(&event).expect("demo session events are valid");
+    session
+        .apply(&event)
+        .expect("demo session events are valid");
 }
 
 /// Append a completed take of `frames` on all armed tracks; returns its timeline start.
@@ -980,8 +1183,11 @@ fn add_finished_take(session: &mut Session, name: &str, frames: Frames) -> Frame
         family_uid: Uuid::new_v4(),
     };
     apply(session, SessionEvent::TakeStarted { take });
-    let marker =
-        session.marker_added_event(start, Some(name.to_string()), MarkerKind::TakeStart { take: id });
+    let marker = session.marker_added_event(
+        start,
+        Some(name.to_string()),
+        MarkerKind::TakeStart { take: id },
+    );
     apply(session, marker);
     apply(
         session,
@@ -1037,7 +1243,6 @@ impl DemoEngine {
             .expect("spawn demo engine thread");
         Arc::new(DemoEngine { shared })
     }
-
 }
 
 impl Drop for DemoEngine {
@@ -1047,7 +1252,9 @@ impl Drop for DemoEngine {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn run(shared: Arc<Shared>) {
@@ -1111,7 +1318,11 @@ mod tests {
     use super::*;
 
     fn core(tracks: u16) -> (DemoCore, Vec<EngineEvent>) {
-        let mut core = DemoCore::new(DemoConfig { tracks, prepopulate: false, ..DemoConfig::default() });
+        let mut core = DemoCore::new(DemoConfig {
+            tracks,
+            prepopulate: false,
+            ..DemoConfig::default()
+        });
         let mut events = Vec::new();
         core.drain_events(&mut events);
         (core, events)
@@ -1140,7 +1351,11 @@ mod tests {
                 EngineEvent::SessionOpened { session, .. } => *mirror = Some((**session).clone()),
                 EngineEvent::SessionClosed => *mirror = None,
                 EngineEvent::Session { event, .. } => {
-                    mirror.as_mut().expect("session open").apply(event).expect("event applies");
+                    mirror
+                        .as_mut()
+                        .expect("session open")
+                        .apply(event)
+                        .expect("event applies");
                 }
                 _ => {}
             }
@@ -1159,7 +1374,11 @@ mod tests {
             .expect("devices event");
         assert_eq!(devices.len(), 2);
         assert!(devices[0].max_inputs >= 48);
-        assert!(events.iter().any(|e| matches!(e, EngineEvent::DeviceOpened { .. })));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, EngineEvent::DeviceOpened { .. }))
+        );
         let session = events
             .iter()
             .find_map(|e| match e {
@@ -1175,7 +1394,11 @@ mod tests {
         assert!(session.tracks.iter().all(|t| t.armed));
         let colors: std::collections::HashSet<u32> =
             session.tracks.iter().map(|t| t.color.to_u32()).collect();
-        assert!(colors.len() >= 6, "colours should vary, got {}", colors.len());
+        assert!(
+            colors.len() >= 6,
+            "colours should vary, got {}",
+            colors.len()
+        );
 
         let status = core.status();
         assert_eq!(status.transport, TransportState::Stopped);
@@ -1207,7 +1430,12 @@ mod tests {
         let core = DemoCore::new(DemoConfig::default());
         let session = core.session().expect("session");
         assert_eq!(session.takes.len(), 2);
-        assert!(session.takes.iter().all(|t| t.status == TakeStatus::Complete));
+        assert!(
+            session
+                .takes
+                .iter()
+                .all(|t| t.status == TakeStatus::Complete)
+        );
         assert!(session.markers.len() >= 5);
         assert!(session.end_frame() > 0);
         assert!(session.recording_take().is_none());
@@ -1221,11 +1449,12 @@ mod tests {
 
         core.handle(EngineCommand::Record);
         let events = drain(&mut core);
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, EngineEvent::Transport { state: TransportState::Recording }))
-        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            EngineEvent::Transport {
+                state: TransportState::Recording
+            }
+        )));
         let started = session_events(&events)
             .into_iter()
             .find_map(|e| match e {
@@ -1244,7 +1473,11 @@ mod tests {
         }
         let status = core.status().clone();
         assert!(status.is_recording());
-        assert!((119_000..=121_000).contains(&status.take_frames), "{}", status.take_frames);
+        assert!(
+            (119_000..=121_000).contains(&status.take_frames),
+            "{}",
+            status.take_frames
+        );
         assert_eq!(status.position, started.timeline_start + status.take_frames);
         assert!(status.capture_fill > 0.0 && status.capture_fill < 0.2);
         assert!(status.disk_free_bytes.expect("disk") < DISK_FREE_AT_START);
@@ -1259,7 +1492,10 @@ mod tests {
         assert_eq!(progress.len(), 2, "one checkpoint per second");
         assert!(progress[0] < progress[1]);
         mirror(&events, &mut ui);
-        assert_eq!(ui.as_ref().unwrap().recording_take().unwrap().frames, progress[1]);
+        assert_eq!(
+            ui.as_ref().unwrap().recording_take().unwrap().frames,
+            progress[1]
+        );
 
         // A second Record is ignored while recording; Play and Locate are refused or ignored.
         core.handle(EngineCommand::Record);
@@ -1284,11 +1520,12 @@ mod tests {
             })
             .expect("take finished");
         assert_eq!(finished, (status.take_frames, TakeStatus::Complete));
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, EngineEvent::Transport { state: TransportState::Stopped }))
-        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            EngineEvent::Transport {
+                state: TransportState::Stopped
+            }
+        )));
         mirror(&events, &mut ui);
         assert_eq!(core.status().take_frames, 0);
         // The mirror and the engine's session agree.
@@ -1301,7 +1538,9 @@ mod tests {
     #[test]
     fn record_needs_an_armed_track() {
         let (mut core, _) = core(4);
-        core.handle(EngineCommand::Edit { event: SessionEvent::AllTracksArmChanged { armed: false } });
+        core.handle(EngineCommand::Edit {
+            event: SessionEvent::AllTracksArmChanged { armed: false },
+        });
         drain(&mut core);
         core.handle(EngineCommand::Record);
         let events = drain(&mut core);
@@ -1324,29 +1563,46 @@ mod tests {
         assert_eq!(core.status().position, 24_000);
         assert_eq!(core.status().playback_fill, 1.0);
 
-        core.handle(EngineCommand::SetLoop { range: Some((48_000, 96_000)) });
+        core.handle(EngineCommand::SetLoop {
+            range: Some((48_000, 96_000)),
+        });
         assert_eq!(core.status().loop_range, Some((48_000, 96_000)));
         core.handle(EngineCommand::Locate { position: 90_000 });
         core.advance(0.25);
-        assert_eq!(core.status().position, 48_000 + 6_000, "wrapped to the loop start");
-        core.handle(EngineCommand::SetLoop { range: Some((10, 10)) });
-        assert_eq!(core.status().loop_range, Some((48_000, 96_000)), "empty loop refused");
+        assert_eq!(
+            core.status().position,
+            48_000 + 6_000,
+            "wrapped to the loop start"
+        );
+        core.handle(EngineCommand::SetLoop {
+            range: Some((10, 10)),
+        });
+        assert_eq!(
+            core.status().loop_range,
+            Some((48_000, 96_000)),
+            "empty loop refused"
+        );
         core.handle(EngineCommand::SetLoop { range: None });
         assert_eq!(core.status().loop_range, None);
 
-        core.handle(EngineCommand::Locate { position: end + 1_000_000 });
+        core.handle(EngineCommand::Locate {
+            position: end + 1_000_000,
+        });
         assert_eq!(core.status().position, end, "locate clamps to the end");
-        core.handle(EngineCommand::Locate { position: end - 4_800 });
+        core.handle(EngineCommand::Locate {
+            position: end - 4_800,
+        });
         drain(&mut core);
         core.advance(0.5);
         assert_eq!(core.status().position, end);
         assert_eq!(core.status().transport, TransportState::Stopped);
         let events = drain(&mut core);
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, EngineEvent::Transport { state: TransportState::Stopped }))
-        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            EngineEvent::Transport {
+                state: TransportState::Stopped
+            }
+        )));
         // Play at the end restarts from the top.
         core.handle(EngineCommand::Play);
         assert_eq!(core.status().position, 0);
@@ -1359,7 +1615,11 @@ mod tests {
         let (mut core, _) = core(8);
         core.handle(EngineCommand::Play);
         assert_eq!(core.status().transport, TransportState::Stopped);
-        assert!(drain(&mut core).iter().any(|e| matches!(e, EngineEvent::Alert { .. })));
+        assert!(
+            drain(&mut core)
+                .iter()
+                .any(|e| matches!(e, EngineEvent::Alert { .. }))
+        );
     }
 
     #[test]
@@ -1368,7 +1628,9 @@ mod tests {
         drain(&mut core);
         core.handle(EngineCommand::Locate { position: 96_000 });
         core.handle(EngineCommand::AddMarker { name: None });
-        core.handle(EngineCommand::AddMarker { name: Some("Solo".into()) });
+        core.handle(EngineCommand::AddMarker {
+            name: Some("Solo".into()),
+        });
         let events = drain(&mut core);
         let added: Vec<_> = session_events(&events)
             .into_iter()
@@ -1378,7 +1640,11 @@ mod tests {
             })
             .collect();
         assert_eq!(added.len(), 2);
-        assert!(added.iter().all(|m| m.position == 96_000 && m.kind == MarkerKind::User));
+        assert!(
+            added
+                .iter()
+                .all(|m| m.position == 96_000 && m.kind == MarkerKind::User)
+        );
         assert!(added[0].name.starts_with("Marker "));
         assert_eq!(added[1].name, "Solo");
         assert_ne!(added[0].id, added[1].id);
@@ -1408,7 +1674,10 @@ mod tests {
 
         // Unknown track: rejected with an alert, nothing echoed.
         core.handle(EngineCommand::Edit {
-            event: SessionEvent::TrackArmChanged { id: TrackId(9_999), armed: true },
+            event: SessionEvent::TrackArmChanged {
+                id: TrackId(9_999),
+                armed: true,
+            },
         });
         let events = drain(&mut core);
         assert!(session_events(&events).is_empty());
@@ -1419,7 +1688,10 @@ mod tests {
 
         // The UI cannot forge take events.
         core.handle(EngineCommand::Edit {
-            event: SessionEvent::TakeProgress { id: TakeId(1), frames: 10 },
+            event: SessionEvent::TakeProgress {
+                id: TakeId(1),
+                frames: 10,
+            },
         });
         assert!(session_events(&drain(&mut core)).is_empty());
     }
@@ -1428,7 +1700,7 @@ mod tests {
     fn meters_move_and_the_hot_channel_clips() {
         let (mut core, _) = core(48);
         let bank = core.input_meters();
-        let mut max_peak = vec![0.0f32; 48];
+        let mut max_peak = [0.0f32; 48];
         let mut clipped = false;
         for _ in 0..400 {
             core.advance(0.01);
@@ -1440,7 +1712,11 @@ mod tests {
             }
         }
         assert!(max_peak[0] > 0.2, "kick should be loud: {}", max_peak[0]);
-        assert!(max_peak[31] > 0.05, "lead vocal should move: {}", max_peak[31]);
+        assert!(
+            max_peak[31] > 0.05,
+            "lead vocal should move: {}",
+            max_peak[31]
+        );
         assert_eq!(max_peak[47], 0.0, "spare channel is silent");
         assert!(clipped, "the hot channel clips within the first seconds");
         assert!(bank.peek(HOT_CHANNEL).clipped);
@@ -1471,14 +1747,25 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(severities, vec![Severity::Info, Severity::Warning, Severity::Critical]);
+        assert_eq!(
+            severities,
+            vec![Severity::Info, Severity::Warning, Severity::Critical]
+        );
         assert_eq!(core.status().dropouts, 1);
         assert!(
             session_events(&events)
                 .iter()
                 .any(|e| matches!(e, SessionEvent::TakeDropout { .. }))
         );
-        assert_eq!(core.session().unwrap().recording_take().unwrap().dropouts.len(), 1);
+        assert_eq!(
+            core.session()
+                .unwrap()
+                .recording_take()
+                .unwrap()
+                .dropouts
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -1488,7 +1775,10 @@ mod tests {
         assert_eq!(core.status().device, DeviceState::Closed);
         core.handle(EngineCommand::Record);
         assert!(!core.status().is_recording(), "no device, no recording");
-        let builtin = DeviceId { backend: "demo".into(), name: "Built-in Audio".into() };
+        let builtin = DeviceId {
+            backend: "demo".into(),
+            name: "Built-in Audio".into(),
+        };
         core.handle(EngineCommand::OpenDevice {
             config: DeviceConfig {
                 device: builtin,
@@ -1514,10 +1804,16 @@ mod tests {
         assert_eq!(core.session().unwrap().tracks.len(), 16);
         core.handle(EngineCommand::RunPreflight);
         let events = drain(&mut core);
-        assert!(events.iter().any(|e| matches!(e, EngineEvent::SessionOpened { .. })));
-        assert!(events.iter().any(
-            |e| matches!(e, EngineEvent::Preflight { checks } if checks.len() >= 4)
-        ));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, EngineEvent::SessionOpened { .. }))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, EngineEvent::Preflight { checks } if checks.len() >= 4))
+        );
 
         core.handle(EngineCommand::Record);
         core.advance(0.1);
@@ -1540,11 +1836,18 @@ mod tests {
 
     #[test]
     fn threaded_engine_answers_through_the_trait() {
-        let engine: Arc<dyn EngineControl> =
-            DemoEngine::start(DemoConfig { tracks: 16, prepopulate: false, ..DemoConfig::default() });
+        let engine: Arc<dyn EngineControl> = DemoEngine::start(DemoConfig {
+            tracks: 16,
+            prepopulate: false,
+            ..DemoConfig::default()
+        });
         let mut events = Vec::new();
         engine.poll_events(&mut events);
-        assert!(events.iter().any(|e| matches!(e, EngineEvent::SessionOpened { .. })));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, EngineEvent::SessionOpened { .. }))
+        );
         assert_eq!(engine.input_meters().len(), 16);
         engine.send(EngineCommand::Record);
         let deadline = Instant::now() + Duration::from_secs(5);

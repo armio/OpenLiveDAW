@@ -7,14 +7,23 @@ use oldaw_core::{FrameRate, Frames, SampleRate, Timecode};
 /// `HH:MM:SS` for the primary time display (whole seconds, always with hours).
 pub fn clock_hms(frames: Frames, sr: SampleRate) -> String {
     let total = frames / sr.hz() as u64;
-    format!("{:02}:{:02}:{:02}", total / 3600, (total / 60) % 60, total % 60)
+    format!(
+        "{:02}:{:02}:{:02}",
+        total / 3600,
+        (total / 60) % 60,
+        total % 60
+    )
 }
 
 /// `MM:SS` or `H:MM:SS` for compact lists and toasts.
 pub fn clock_short(frames: Frames, sr: SampleRate) -> String {
     let total = frames / sr.hz() as u64;
     let (h, m, s) = (total / 3600, (total / 60) % 60, total % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
 }
 
 /// SMPTE timecode of a timeline position.
@@ -66,13 +75,21 @@ pub fn buffer_urgency(fill: f32) -> Urgency {
 
 /// A `0.0..=1.0` fraction as a whole percentage, e.g. `"7%"`.
 pub fn percent(fraction: f32) -> String {
-    let p = if fraction.is_finite() { (fraction.clamp(0.0, 1.0) * 100.0).round() as u32 } else { 0 };
+    let p = if fraction.is_finite() {
+        (fraction.clamp(0.0, 1.0) * 100.0).round() as u32
+    } else {
+        0
+    };
     format!("{p}%")
 }
 
 /// Sample rate for the status cluster: `"48 kHz"`, `"44.1 kHz"`.
 pub fn sample_rate_short(hz: u32) -> String {
-    if hz % 1000 == 0 { format!("{} kHz", hz / 1000) } else { format!("{:.1} kHz", hz as f64 / 1000.0) }
+    if hz.is_multiple_of(1000) {
+        format!("{} kHz", hz / 1000)
+    } else {
+        format!("{:.1} kHz", hz as f64 / 1000.0)
+    }
 }
 
 /// Dropout count: `"No drops"`, `"1 drop"`, `"12 drops"`.
@@ -157,7 +174,11 @@ pub fn ellipsize(text: &str, max_chars: usize) -> String {
 
 /// Inclusive 1-based range label for a page of tracks: `"1–64"`.
 pub fn track_range(first_index: usize, count: usize) -> String {
-    if count == 0 { "–".to_string() } else { format!("{}–{}", first_index + 1, first_index + count) }
+    if count == 0 {
+        "–".to_string()
+    } else {
+        format!("{}–{}", first_index + 1, first_index + count)
+    }
 }
 
 #[cfg(test)]
@@ -178,7 +199,10 @@ mod tests {
 
     #[test]
     fn timecode_has_frames() {
-        assert_eq!(timecode(48_000 + 1920 * 3, SR, FrameRate::Fps25), "00:00:01:03");
+        assert_eq!(
+            timecode(48_000 + 1920 * 3, SR, FrameRate::Fps25),
+            "00:00:01:03"
+        );
     }
 
     #[test]
@@ -208,7 +232,10 @@ mod tests {
         assert_eq!(db(-60.0, -60.0), "  -inf dB");
         assert_eq!(db(-12.34, -60.0).len(), db(-3.0, -60.0).len());
         assert_eq!(transport_label(TransportState::Recording), "REC");
-        assert_eq!(device_label(DeviceState::Closed, Some("X"), Some(48_000)), "No device");
+        assert_eq!(
+            device_label(DeviceState::Closed, Some("X"), Some(48_000)),
+            "No device"
+        );
         assert_eq!(
             device_label(DeviceState::Running, Some("Dante"), Some(48_000)),
             "48 kHz · Dante"

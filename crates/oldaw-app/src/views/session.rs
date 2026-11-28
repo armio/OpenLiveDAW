@@ -40,7 +40,11 @@ fn status_parts(status: TakeStatus) -> (Icon, &'static str, Tone) {
 impl SessionView {
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         let _observe = cx.observe(&model, |_, _, cx| cx.notify());
-        SessionView { model, take_scroll: UniformListScrollHandle::new(), _observe }
+        SessionView {
+            model,
+            take_scroll: UniformListScrollHandle::new(),
+            _observe,
+        }
     }
 
     /// [Open session]: the platform file dialog (stubbed in demo mode), then the engine.
@@ -63,10 +67,17 @@ impl SessionView {
 
     fn page_takes(&mut self, forward: bool, cx: &mut Context<Self>) {
         let handle = self.take_scroll.0.borrow().base_handle.clone();
-        let page = (f32::from(handle.bounds().size.height) / size::ROW_H).floor().max(1.0) * size::ROW_H;
+        let page = (f32::from(handle.bounds().size.height) / size::ROW_H)
+            .floor()
+            .max(1.0)
+            * size::ROW_H;
         let max = f32::from(handle.max_offset().height).max(0.0);
         let current = f32::from(handle.offset().y);
-        let target = if forward { current - page } else { current + page };
+        let target = if forward {
+            current - page
+        } else {
+            current + page
+        };
         handle.set_offset(point(px(0.0), px(target.clamp(-max, 0.0))));
         cx.notify();
     }
@@ -81,7 +92,11 @@ impl SessionView {
             Button::new("session-new")
                 .label("New session")
                 .icon(Icon::Plus)
-                .variant(if with_save { ButtonVariant::Neutral } else { ButtonVariant::Accent })
+                .variant(if with_save {
+                    ButtonVariant::Neutral
+                } else {
+                    ButtonVariant::Accent
+                })
                 .on_click(act(&self.model, |m, now| m.open_new_session_dialog(now)))
                 .into_any_element(),
         ];
@@ -100,7 +115,11 @@ impl SessionView {
 
 fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
     let (status_icon, word, tone) = status_parts(take.status);
-    let frames = if take.status == TakeStatus::Recording { take.frames.max(live_frames) } else { take.frames };
+    let frames = if take.status == TakeStatus::Recording {
+        take.frames.max(live_frames)
+    } else {
+        take.frames
+    };
     let dropouts = take.dropouts.len();
     div()
         .flex()
@@ -155,9 +174,8 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
                     d.text_color(color::WARNING)
                         .font_weight(FontWeight::BOLD)
                         .child(icon(Icon::Alert, size::ICON_SM, color::WARNING))
-                })
-                .when(dropouts == 0, |d| d.text_color(color::TEXT_MUTED))
-                .child(format::dropouts(dropouts as u64)),
+                        .child(format::dropouts(dropouts as u64))
+                }),
         )
         .child(
             div()
@@ -175,7 +193,8 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
 }
 
 impl Render for SessionView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = f32::from(window.viewport_size().width) < size::COMPACT_BELOW_W;
         let model_entity = self.model.clone();
         let model = model_entity.read(cx);
         let Some(session) = model.session.as_ref() else {
@@ -191,13 +210,22 @@ impl Render for SessionView {
             .as_ref()
             .map(|dir| dir.display().to_string())
             .unwrap_or_else(|| "Not saved yet".to_string());
-        let recorded = format::clock_hms(session.recorded_frames().max(model.status.take_frames), sr);
-        let summary = format!(
-            "{} tracks · {} takes · {} recorded",
-            session.tracks.len(),
-            session.takes.len(),
-            recorded
-        );
+        let recorded =
+            format::clock_hms(session.recorded_frames().max(model.status.take_frames), sr);
+        let summary = if compact {
+            format!(
+                "{} tracks · {} takes",
+                session.tracks.len(),
+                session.takes.len()
+            )
+        } else {
+            format!(
+                "{} tracks · {} takes · {} recorded",
+                session.tracks.len(),
+                session.takes.len(),
+                recorded
+            )
+        };
 
         let facts = card("Session")
             .child(field_label("Name (tap to rename)"))
@@ -217,29 +245,52 @@ impl Render for SessionView {
                     session.frame_rate.label()
                 ),
             ))
-            .child(fact("Created", session.created_utc.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()))
+            .child(fact(
+                "Created",
+                session
+                    .created_utc
+                    .with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string(),
+            ))
             .child(fact("Markers", session.markers.len().to_string()));
 
         let export_button = |id: &'static str, label: &'static str, format: ExportFormat| {
-            Button::new(id).label(label).icon(Icon::Export).on_click(act(&self.model, move |m, now| m.export(format, now)))
+            Button::new(id)
+                .label(label)
+                .icon(Icon::Export)
+                .on_click(act(&self.model, move |m, now| m.export(format, now)))
         };
-        let export = card("Export")
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(space::S3))
-                    .child(export_button("export-aaf", "Export AAF", ExportFormat::Aaf))
-                    .child(export_button("export-reaper", "Export Reaper project", ExportFormat::ReaperProject))
-                    .child(export_button("export-csv", "Export markers CSV", ExportFormat::MarkersCsv)),
-            )
-            .child(
-                div()
-                    .text_size(px(text::CAPTION))
-                    .text_color(color::TEXT_MUTED)
-                    .child("Exports are written to the Exports folder inside the session folder."),
-            );
+        // Short labels on a narrow window keep the three buttons on one row.
+        let labels = if compact {
+            ["AAF", "Reaper", "Markers CSV"]
+        } else {
+            ["Export AAF", "Export Reaper project", "Export markers CSV"]
+        };
+        let export = card(if compact {
+            "Export to the Exports folder"
+        } else {
+            "Export to the session's Exports folder"
+        })
+        .flex_none()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(space::S3))
+                .child(export_button("export-aaf", labels[0], ExportFormat::Aaf))
+                .child(export_button(
+                    "export-reaper",
+                    labels[1],
+                    ExportFormat::ReaperProject,
+                ))
+                .child(export_button(
+                    "export-csv",
+                    labels[2],
+                    ExportFormat::MarkersCsv,
+                )),
+        );
 
         // Newest take first: during a show that is the one being asked about.
         let mut takes: Vec<Take> = session.takes.clone();
@@ -247,7 +298,10 @@ impl Render for SessionView {
         let take_count = takes.len();
         let live_frames = model.status.take_frames;
         let handle = self.take_scroll.0.borrow().base_handle.clone();
-        let (offset, max) = (f32::from(handle.offset().y), f32::from(handle.max_offset().height));
+        let (offset, max) = (
+            f32::from(handle.offset().y),
+            f32::from(handle.max_offset().height),
+        );
         let list: AnyElement = if takes.is_empty() {
             div()
                 .flex_1()
@@ -260,9 +314,17 @@ impl Render for SessionView {
                 .child("No takes yet. Press RECORD to start the first take.")
                 .into_any_element()
         } else {
-            uniform_list("take-rows", take_count, move |range: std::ops::Range<usize>, _window, _cx| {
-                range.filter_map(|index| takes.get(index).map(|take| take_row(take, live_frames, sr))).collect::<Vec<_>>()
-            })
+            uniform_list(
+                "take-rows",
+                take_count,
+                move |range: std::ops::Range<usize>, _window, _cx| {
+                    range
+                        .filter_map(|index| {
+                            takes.get(index).map(|take| take_row(take, live_frames, sr))
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
             .track_scroll(self.take_scroll.clone())
             .flex_1()
             .min_h_0()
@@ -272,8 +334,8 @@ impl Render for SessionView {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
+            .w_full()
             .overflow_hidden()
             .rounded(px(radius::CARD))
             .bg(color::SURFACE)
@@ -316,24 +378,34 @@ impl Render for SessionView {
             )
             .child(list);
 
-        page_root().child(view_header("Session", summary).children(self.file_buttons(cx, true))).child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_row()
-                .gap(px(space::S3))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .w(gpui::relative(0.42))
-                        .gap(px(space::S3))
-                        .child(facts)
-                        .child(export),
-                )
-                .child(take_card),
-        )
+        page_root()
+            .child(view_header("Session", summary).children(self.file_buttons(cx, true)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_row()
+                    .gap(px(space::S3))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w(gpui::relative(0.42))
+                            .child(facts),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .gap(px(space::S3))
+                            .child(take_card)
+                            .child(export),
+                    ),
+            )
     }
 }

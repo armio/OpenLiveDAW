@@ -17,7 +17,12 @@ pub mod tracks;
 
 /// The padded column every view is built in.
 pub fn page_root() -> Div {
-    div().size_full().flex().flex_col().gap(px(space::S3)).p(px(space::S4))
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap(px(space::S3))
+        .p(px(space::S4))
 }
 
 /// A click handler that runs `f` on the model and redraws.
@@ -31,6 +36,19 @@ pub fn act(
             f(m, Instant::now());
             cx.notify();
         });
+    }
+}
+
+/// Like [`act`] for a control that sits inside another tappable element (an Edit button in
+/// a row that locates): the tap does not reach the element around it.
+pub fn act_inner(
+    model: &Entity<AppModel>,
+    f: impl Fn(&mut AppModel, Instant) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let inner = act(model, f);
+    move |event, window, cx| {
+        cx.stop_propagation();
+        inner(event, window, cx);
     }
 }
 

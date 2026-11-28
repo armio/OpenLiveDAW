@@ -33,18 +33,33 @@ const BUFFER_DEFAULT: u32 = 256;
 /// The buffer sizes of [`BUFFER_STEPS`] a device supports.
 pub fn buffer_options(range: Option<(u32, u32)>) -> Vec<u32> {
     let (min, max) = range.unwrap_or((BUFFER_STEPS[0], BUFFER_STEPS[BUFFER_STEPS.len() - 1]));
-    let options: Vec<u32> = BUFFER_STEPS.iter().copied().filter(|b| (min..=max).contains(b)).collect();
-    if options.is_empty() { vec![min] } else { options }
+    let options: Vec<u32> = BUFFER_STEPS
+        .iter()
+        .copied()
+        .filter(|b| (min..=max).contains(b))
+        .collect();
+    if options.is_empty() {
+        vec![min]
+    } else {
+        options
+    }
 }
 
 /// The option nearest to `wanted`.
 pub fn nearest_buffer(options: &[u32], wanted: u32) -> u32 {
-    options.iter().copied().min_by_key(|b| b.abs_diff(wanted)).unwrap_or(wanted)
+    options
+        .iter()
+        .copied()
+        .min_by_key(|b| b.abs_diff(wanted))
+        .unwrap_or(wanted)
 }
 
 /// "5.3 ms" for a buffer at a sample rate.
 pub fn latency_label(buffer_frames: u32, sample_rate_hz: u32) -> String {
-    format!("{:.1} ms", buffer_frames as f64 * 1000.0 / sample_rate_hz.max(1) as f64)
+    format!(
+        "{:.1} ms",
+        buffer_frames as f64 * 1000.0 / sample_rate_hz.max(1) as f64
+    )
 }
 
 /// "44.1 / 48 / 96 kHz".
@@ -54,7 +69,11 @@ pub fn rates_label(rates: &[u32]) -> String {
     }
     let list: Vec<String> = rates
         .iter()
-        .map(|hz| format::sample_rate_short(*hz).trim_end_matches(" kHz").to_string())
+        .map(|hz| {
+            format::sample_rate_short(*hz)
+                .trim_end_matches(" kHz")
+                .to_string()
+        })
         .collect();
     format!("{} kHz", list.join(" / "))
 }
@@ -73,15 +92,27 @@ pub struct SetupView {
 impl SetupView {
     pub fn new(model: Entity<AppModel>, cx: &mut Context<Self>) -> Self {
         let _observe = cx.observe(&model, |_, _, cx| cx.notify());
-        SetupView { model, scroll: ScrollHandle::new(), selected: None, rate: None, buffer: None, _observe }
+        SetupView {
+            model,
+            scroll: ScrollHandle::new(),
+            selected: None,
+            rate: None,
+            buffer: None,
+            _observe,
+        }
     }
 
     fn page(&mut self, forward: bool, cx: &mut Context<Self>) {
         let page = (f32::from(self.scroll.bounds().size.height) - size::ROW_H).max(size::ROW_H);
         let max = f32::from(self.scroll.max_offset().height).max(0.0);
         let current = f32::from(self.scroll.offset().y);
-        let target = if forward { current - page } else { current + page };
-        self.scroll.set_offset(point(px(0.0), px(target.clamp(-max, 0.0))));
+        let target = if forward {
+            current - page
+        } else {
+            current + page
+        };
+        self.scroll
+            .set_offset(point(px(0.0), px(target.clamp(-max, 0.0))));
         cx.notify();
     }
 
@@ -104,29 +135,49 @@ impl SetupView {
             .unwrap_or(48_000);
         let options = buffer_options(info.buffer_frames_range);
         let open_buffer = open.filter(|_| is_open).and_then(|c| c.buffer_frames);
-        let buffer = nearest_buffer(&options, self.buffer.or(open_buffer).unwrap_or(BUFFER_DEFAULT));
+        let buffer = nearest_buffer(
+            &options,
+            self.buffer.or(open_buffer).unwrap_or(BUFFER_DEFAULT),
+        );
         Some((info, rate, buffer))
     }
 
     fn step_buffer(&mut self, up: bool, cx: &mut Context<Self>) {
-        let Some((info, _, buffer)) = self.choice(self.model.read(cx)) else { return };
+        let Some((info, _, buffer)) = self.choice(self.model.read(cx)) else {
+            return;
+        };
         let options = buffer_options(info.buffer_frames_range);
         let index = options.iter().position(|b| *b == buffer).unwrap_or(0);
-        let next = if up { (index + 1).min(options.len() - 1) } else { index.saturating_sub(1) };
+        let next = if up {
+            (index + 1).min(options.len() - 1)
+        } else {
+            index.saturating_sub(1)
+        };
         self.buffer = Some(options[next]);
         cx.notify();
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
-        let Some((info, rate, buffer)) = self.choice(self.model.read(cx)) else { return };
-        let Ok(rate) = SampleRate::new(rate) else { return };
+        let Some((info, rate, buffer)) = self.choice(self.model.read(cx)) else {
+            return;
+        };
+        let Ok(rate) = SampleRate::new(rate) else {
+            return;
+        };
         self.model.update(cx, |m, cx| {
             m.open_device(&info, rate, Some(buffer), Instant::now());
             cx.notify();
         });
     }
 
-    fn device_row(&self, index: usize, info: &DeviceInfo, selected: bool, open: bool, cx: &Context<Self>) -> Stateful<Div> {
+    fn device_row(
+        &self,
+        index: usize,
+        info: &DeviceInfo,
+        selected: bool,
+        open: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let id = info.id.clone();
         div()
             .id(("device-row", index))
@@ -138,8 +189,16 @@ impl SetupView {
             .px(px(space::S3))
             .rounded(px(radius::CONTROL))
             .border_2()
-            .border_color(if selected { color::ACCENT } else { color::BORDER })
-            .bg(if selected { color::ACCENT_TINT } else { color::SURFACE_RAISED })
+            .border_color(if selected {
+                color::ACCENT
+            } else {
+                color::BORDER
+            })
+            .bg(if selected {
+                color::ACCENT_TINT
+            } else {
+                color::SURFACE_RAISED
+            })
             .cursor_pointer()
             .active(|style| style.bg(color::SURFACE_PRESSED))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -149,9 +208,17 @@ impl SetupView {
                 cx.notify();
             }))
             .child(icon(
-                if selected { Icon::RadioOn } else { Icon::RadioOff },
+                if selected {
+                    Icon::RadioOn
+                } else {
+                    Icon::RadioOff
+                },
                 size::ICON,
-                if selected { color::ACCENT } else { color::TEXT_MUTED },
+                if selected {
+                    color::ACCENT
+                } else {
+                    color::TEXT_MUTED
+                },
             ))
             .child(
                 div()
@@ -177,9 +244,14 @@ impl SetupView {
                             .text_size(px(text::CAPTION))
                             .text_color(color::TEXT_MUTED)
                             .when(open, |line| {
-                                line.child(icon(Icon::Check, size::ICON_SM, color::PLAY)).child(
-                                    div().flex_none().font_weight(FontWeight::BOLD).text_color(color::PLAY).child("OPEN"),
-                                )
+                                line.child(icon(Icon::Check, size::ICON_SM, color::PLAY))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(color::PLAY)
+                                            .child("OPEN"),
+                                    )
                             })
                             .child(format!(
                                 "{} in / {} out · {}",
@@ -205,7 +277,8 @@ impl SetupView {
         }
         for (index, info) in model.devices.iter().enumerate() {
             let selected = choice.as_ref().is_some_and(|(c, _, _)| c.id == info.id);
-            body = body.child(self.device_row(index, info, selected, open_id == Some(&info.id), cx));
+            body =
+                body.child(self.device_row(index, info, selected, open_id == Some(&info.id), cx));
         }
         if let Some((info, rate, buffer)) = choice {
             let options = buffer_options(info.buffer_frames_range);
@@ -217,17 +290,27 @@ impl SetupView {
                 });
             body = body
                 .child(field_label("Sample rate"))
-                .child(div().flex().flex_row().flex_wrap().gap(px(space::S2)).children(
-                    info.sample_rates.iter().enumerate().map(|(i, hz)| {
-                        let hz = *hz;
-                        choice_button(("device-rate", i), format::sample_rate_short(hz), hz == rate).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.rate = Some(hz);
-                                cx.notify();
-                            }),
-                        )
-                    }),
-                ))
+                // Explicit rows of two (no flex wrap): the card's height must not depend on
+                // how a wrapping row is measured.
+                .children(info.sample_rates.chunks(2).enumerate().map(|(row, pair)| {
+                    div().flex().flex_row().gap(px(space::S2)).children(
+                        pair.iter().enumerate().map(|(i, hz)| {
+                            let hz = *hz;
+                            choice_button(
+                                ("device-rate", row * 2 + i),
+                                format::sample_rate_short(hz),
+                                hz == rate,
+                            )
+                            .min_width(size::DIALOG_BTN_MIN_W)
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.rate = Some(hz);
+                                    cx.notify();
+                                },
+                            ))
+                        }),
+                    )
+                }))
                 .child(field_label("Buffer"))
                 .child(
                     div()
@@ -253,13 +336,16 @@ impl SetupView {
                     div()
                         .flex()
                         .flex_row()
-                        .flex_wrap()
                         .gap(px(space::S3))
                         .child(
                             Button::new("device-open")
                                 .label(if is_open { "Apply" } else { "Open device" })
                                 .icon(Icon::Check)
-                                .variant(if unchanged { ButtonVariant::Neutral } else { ButtonVariant::Accent })
+                                .variant(if unchanged {
+                                    ButtonVariant::Neutral
+                                } else {
+                                    ButtonVariant::Accent
+                                })
                                 .disabled(unchanged)
                                 .on_click(cx.listener(|this, _, _, cx| this.open_selected(cx))),
                         )
@@ -268,13 +354,15 @@ impl SetupView {
                                 .label("Close device")
                                 .disabled(model.status.device == DeviceState::Closed)
                                 .on_click(act(&self.model, |m, now| m.close_device(now))),
-                        )
-                        .child(
-                            Button::new("device-refresh")
-                                .label("Refresh")
-                                .icon(Icon::Refresh)
-                                .on_click(act(&self.model, |m, _| m.refresh_devices())),
                         ),
+                )
+                .child(
+                    div().flex().flex_row().child(
+                        Button::new("device-refresh")
+                            .label("Refresh device list")
+                            .icon(Icon::Refresh)
+                            .on_click(act(&self.model, |m, _| m.refresh_devices())),
+                    ),
                 );
         }
         body
@@ -288,7 +376,9 @@ impl SetupView {
             _ => TimelineMode::default(),
         };
         card("Recording")
-            .child(field_label("Pre-record (audio kept from before RECORD is pressed)"))
+            .child(field_label(
+                "Pre-record (audio kept from before RECORD is pressed)",
+            ))
             .child(
                 div()
                     .flex()
@@ -304,9 +394,12 @@ impl SetupView {
                         act(&self.model, |m, _| m.step_pre_record(true)),
                     ))
                     .child(
-                        numeric(format!("holding {:.0} s", model.status.pre_record_secs.floor()))
-                            .text_size(px(text::CAPTION))
-                            .text_color(color::TEXT_MUTED),
+                        numeric(format!(
+                            "holding {:.0} s",
+                            model.status.pre_record_secs.floor()
+                        ))
+                        .text_size(px(text::CAPTION))
+                        .text_color(color::TEXT_MUTED),
                     ),
             )
             .child(field_label("Timeline mode (where a new take is placed)"))
@@ -314,17 +407,28 @@ impl SetupView {
                 div()
                     .flex()
                     .flex_row()
-                    .flex_wrap()
                     .gap(px(space::S2))
                     .child(
-                        choice_button("timeline-sequential", "Sequential", matches!(mode, Some(TimelineMode::Sequential { .. })))
-                            .disabled(mode.is_none())
-                            .on_click(act(&self.model, move |m, now| m.set_timeline_mode(sequential, now))),
+                        choice_button(
+                            "timeline-sequential",
+                            "Sequential",
+                            matches!(mode, Some(TimelineMode::Sequential { .. })),
+                        )
+                        .disabled(mode.is_none())
+                        .on_click(act(&self.model, move |m, now| {
+                            m.set_timeline_mode(sequential, now)
+                        })),
                     )
                     .child(
-                        choice_button("timeline-time-of-day", "Time of day", mode == Some(TimelineMode::TimeOfDay))
-                            .disabled(mode.is_none())
-                            .on_click(act(&self.model, |m, now| m.set_timeline_mode(TimelineMode::TimeOfDay, now))),
+                        choice_button(
+                            "timeline-time-of-day",
+                            "Time of day",
+                            mode == Some(TimelineMode::TimeOfDay),
+                        )
+                        .disabled(mode.is_none())
+                        .on_click(act(&self.model, |m, now| {
+                            m.set_timeline_mode(TimelineMode::TimeOfDay, now)
+                        })),
                     ),
             )
     }
@@ -338,7 +442,11 @@ impl SetupView {
             ConsoleState::Connected => (Icon::Check, "Connected", Tone::Play),
             ConsoleState::Lost => (Icon::Alert, "Connection lost, retrying", Tone::Warning),
         };
-        let host = if draft.host.is_empty() { String::new() } else { format!("{}:{}", draft.host, draft.port) };
+        let host = if draft.host.is_empty() {
+            String::new()
+        } else {
+            format!("{}:{}", draft.host, draft.port)
+        };
         card("Console")
             .child(
                 div()
@@ -359,13 +467,18 @@ impl SetupView {
                     ),
             )
             .child(field_label("Protocol"))
-            .child(div().flex().flex_row().flex_wrap().gap(px(space::S2)).children(
-                CONSOLE_PROTOCOLS.iter().enumerate().map(|(i, (id, label, _))| {
-                    let id: &'static str = id;
-                    choice_button(("console-protocol", i), *label, draft.protocol == id)
-                        .on_click(act(&self.model, move |m, _| m.set_console_protocol(id)))
-                }),
-            ))
+            .child(
+                div().flex().flex_row().gap(px(space::S2)).children(
+                    CONSOLE_PROTOCOLS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (id, label, _))| {
+                            let id: &'static str = id;
+                            choice_button(("console-protocol", i), *label, draft.protocol == id)
+                                .on_click(act(&self.model, move |m, _| m.set_console_protocol(id)))
+                        }),
+                ),
+            )
             .child(field_label("Host (tap to edit)"))
             .child(field_button(
                 "console-host",
@@ -373,43 +486,52 @@ impl SetupView {
                 "No host set",
                 act(&self.model, |m, _| m.open_dialog(Dialog::ConsoleHost)),
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .child(if enabled {
-                        Button::new("console-disconnect")
-                            .label("Disconnect")
-                            .min_width(size::DIALOG_BTN_MIN_W)
-                            .on_click(act(&self.model, |m, now| m.set_console_connected(false, now)))
-                    } else {
-                        Button::new("console-connect")
-                            .label("Connect")
-                            .variant(ButtonVariant::Accent)
-                            .min_width(size::DIALOG_BTN_MIN_W)
-                            .on_click(act(&self.model, |m, now| m.set_console_connected(true, now)))
-                    }),
-            )
+            .child(div().flex().flex_row().child(if enabled {
+                Button::new("console-disconnect")
+                    .label("Disconnect")
+                    .min_width(size::DIALOG_BTN_MIN_W)
+                    .on_click(act(&self.model, |m, now| {
+                        m.set_console_connected(false, now)
+                    }))
+            } else {
+                Button::new("console-connect")
+                    .label("Connect")
+                    .variant(ButtonVariant::Accent)
+                    .min_width(size::DIALOG_BTN_MIN_W)
+                    .on_click(act(&self.model, |m, now| {
+                        m.set_console_connected(true, now)
+                    }))
+            }))
             .child(field_label("Follow the console"))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .flex_wrap()
                     .gap(px(space::S2))
                     .child(
                         check_option("console-sync-names", "Sync names", draft.sync_names)
-                            .on_click(act(&self.model, |m, _| m.toggle_console_option(ConsoleOption::SyncNames))),
+                            .on_click(act(&self.model, |m, _| {
+                                m.toggle_console_option(ConsoleOption::SyncNames)
+                            })),
                     )
                     .child(
                         check_option("console-sync-colors", "Sync colours", draft.sync_colors)
-                            .on_click(act(&self.model, |m, _| m.toggle_console_option(ConsoleOption::SyncColors))),
-                    )
-                    .child(
-                        check_option("console-scene-markers", "Scene markers", draft.scene_markers).on_click(
-                            act(&self.model, |m, _| m.toggle_console_option(ConsoleOption::SceneMarkers)),
-                        ),
+                            .on_click(act(&self.model, |m, _| {
+                                m.toggle_console_option(ConsoleOption::SyncColors)
+                            })),
                     ),
+            )
+            .child(
+                div().flex().flex_row().child(
+                    check_option(
+                        "console-scene-markers",
+                        "Scene markers",
+                        draft.scene_markers,
+                    )
+                    .on_click(act(&self.model, |m, _| {
+                        m.toggle_console_option(ConsoleOption::SceneMarkers)
+                    })),
+                ),
             )
     }
 
@@ -447,7 +569,11 @@ impl SetupView {
 }
 
 /// A choice button; a thin wrapper so the cards read like a form.
-fn choice_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, selected: bool) -> Button {
+fn choice_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+) -> Button {
     choice(id, label, selected)
 }
 
@@ -501,9 +627,16 @@ impl Render for SetupView {
         let model_entity = self.model.clone();
         let model = model_entity.read(cx);
         let compact = f32::from(window.viewport_size().width) < size::COMPACT_BELOW_W;
-        let summary = format::device_label(model.status.device, model.device_name(), model.status.sample_rate);
+        let summary = format::device_label(
+            model.status.device,
+            model.device_name(),
+            model.status.sample_rate,
+        );
 
-        let (offset, max) = (f32::from(self.scroll.offset().y), f32::from(self.scroll.max_offset().height));
+        let (offset, max) = (
+            f32::from(self.scroll.offset().y),
+            f32::from(self.scroll.max_offset().height),
+        );
         let scrollable = max > 0.5;
         let header = view_header("Setup", summary)
             .child(
@@ -521,14 +654,34 @@ impl Render for SetupView {
                     .on_click(cx.listener(|this, _, _, cx| this.page(true, cx))),
             );
 
-        let column = || div().flex().flex_col().flex_1().min_w_0().gap(px(space::S3));
+        let column = || {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(space::S3))
+        };
         let device = self.device_card(model, cx);
         let recording = self.recording_card(model);
         let console = self.console_card(model);
         let preflight = self.preflight_card(model);
-        let columns = div().flex().flex_row().items_start().gap(px(space::S3)).w_full();
+        // The scroll container is itself the row of columns; `items_start` keeps every
+        // column (and so every card) at its own height when another column is taller.
+        let columns = div()
+            .id("setup-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(space::S3));
         let columns = if compact {
-            columns.child(column().child(device).child(recording)).child(column().child(console).child(preflight))
+            columns
+                .child(column().child(device).child(recording))
+                .child(column().child(console).child(preflight))
         } else {
             columns
                 .child(column().child(device))
@@ -536,15 +689,7 @@ impl Render for SetupView {
                 .child(column().child(console))
         };
 
-        page_root().child(header).child(
-            div()
-                .id("setup-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(columns),
-        )
+        page_root().child(header).child(columns)
     }
 }
 
@@ -554,9 +699,16 @@ mod tests {
 
     #[test]
     fn buffer_options_respect_the_device_range() {
-        assert_eq!(buffer_options(Some((64, 2048))), vec![64, 128, 256, 512, 1024, 2048]);
+        assert_eq!(
+            buffer_options(Some((64, 2048))),
+            vec![64, 128, 256, 512, 1024, 2048]
+        );
         assert_eq!(buffer_options(Some((100, 300))), vec![128, 256]);
-        assert_eq!(buffer_options(Some((48, 48))), vec![48], "odd fixed size is kept");
+        assert_eq!(
+            buffer_options(Some((48, 48))),
+            vec![48],
+            "odd fixed size is kept"
+        );
         assert_eq!(buffer_options(None).len(), BUFFER_STEPS.len());
     }
 

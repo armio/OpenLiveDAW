@@ -6,11 +6,15 @@
 
 use std::time::Instant;
 
-use gpui::{Context, Entity, FontWeight, IntoElement, Render, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, FontWeight, IntoElement, Render, Subscription, Window, div, prelude::*, px,
+};
 use oldaw_core::engine_api::{ConsoleState, DeviceState, TransportState};
 
 use crate::assets::Icon;
-use crate::components::{Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, numeric};
+use crate::components::{
+    Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, numeric,
+};
 use crate::format::{self, Urgency};
 use crate::model::{AppModel, ViewId};
 use crate::theme::{color, size, space, text};
@@ -52,9 +56,14 @@ impl TopLeft {
 }
 
 impl Render for TopLeft {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = is_compact(window);
         let model = self.model.read(cx);
-        let name = model.session.as_ref().map(|s| s.name.clone()).unwrap_or_else(|| "No session".into());
+        let name = model
+            .session
+            .as_ref()
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "No session".into());
         let chip = match model.status.transport {
             TransportState::Stopped => Chip::new(format::transport_label(TransportState::Stopped))
                 .icon(Icon::Stop)
@@ -62,10 +71,32 @@ impl Render for TopLeft {
             TransportState::Playing => Chip::new(format::transport_label(TransportState::Playing))
                 .icon(Icon::Play)
                 .tone(Tone::Play),
-            TransportState::Recording => Chip::new(format::transport_label(TransportState::Recording))
-                .icon(Icon::Record)
-                .tone(Tone::Record),
+            TransportState::Recording => {
+                Chip::new(format::transport_label(TransportState::Recording))
+                    .icon(Icon::Record)
+                    .tone(Tone::Record)
+            }
         };
+        if compact {
+            // A narrow window leaves about 120 px here: the name goes under the chip, cut by
+            // character count (`truncate()` needs a definite width, which a flex row lacks).
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_start()
+                .justify_center()
+                .gap(px(space::S1))
+                .overflow_hidden()
+                .child(chip)
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_size(px(text::CAPTION))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format::ellipsize(&name, 12)),
+                );
+        }
         div()
             .size_full()
             .flex()
@@ -104,7 +135,11 @@ impl Render for ClockView {
         let model = self.model.read(cx);
         let face = model.clock.clone();
         let recording = model.is_recording();
-        let secondary_px = if is_compact(window) { text::TITLE } else { text::TIME_SECONDARY };
+        let secondary_px = if is_compact(window) {
+            text::TITLE
+        } else {
+            text::TIME_SECONDARY
+        };
         div()
             .flex()
             .flex_none()
@@ -127,7 +162,11 @@ impl Render for ClockView {
                             .text_size(px(text::BODY))
                             .line_height(px(text::BODY + space::S1))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(if recording { color::RECORD_LIVE } else { color::TEXT_MUTED })
+                            .text_color(if recording {
+                                color::RECORD_LIVE
+                            } else {
+                                color::TEXT_MUTED
+                            })
                             .whitespace_nowrap()
                             .child(face.caption),
                     )
@@ -169,17 +208,28 @@ impl Render for StatusCluster {
         let compact = is_compact(window);
         let (item_w, _) = Self::widths(window);
         let text_px = if compact { text::CAPTION } else { text::BODY };
-        let item = |icon: Icon, value: String| StatusItem::new(icon, value).width(item_w).text_px(text_px);
+        let item =
+            |icon: Icon, value: String| StatusItem::new(icon, value).width(item_w).text_px(text_px);
 
-        let disk = item(Icon::Disk, format::disk_remaining(status.disk_remaining_secs))
-            .mono(true)
-            .urgency(format::disk_urgency(status.disk_remaining_secs));
-        let buffer = item(Icon::Buffer, format!("Buf {}", format::percent(status.capture_fill)))
-            .mono(true)
-            .urgency(format::buffer_urgency(status.capture_fill));
+        let disk = item(
+            Icon::Disk,
+            format::disk_remaining(status.disk_remaining_secs),
+        )
+        .mono(true)
+        .urgency(format::disk_urgency(status.disk_remaining_secs));
+        let buffer = item(
+            Icon::Buffer,
+            format!("Buf {}", format::percent(status.capture_fill)),
+        )
+        .mono(true)
+        .urgency(format::buffer_urgency(status.capture_fill));
         let drops = item(Icon::Check, format::dropouts(status.dropouts))
             .mono(true)
-            .urgency(if status.dropouts > 0 { Urgency::Critical } else { Urgency::Normal });
+            .urgency(if status.dropouts > 0 {
+                Urgency::Critical
+            } else {
+                Urgency::Normal
+            });
         let device = item(
             Icon::Device,
             format::device_label(status.device, model.device_name(), status.sample_rate),
@@ -189,13 +239,19 @@ impl Render for StatusCluster {
             DeviceState::Closed => Urgency::Warning,
             DeviceState::Reconnecting => Urgency::Critical,
         });
-        let console = item(Icon::Console, format::console_label(status.console).to_string()).urgency(
-            match status.console {
-                ConsoleState::Lost => Urgency::Warning,
-                _ => Urgency::Normal,
-            },
-        );
-        let load = item(Icon::Load, format!("Load {}", format::percent(status.callback_load))).mono(true);
+        let console = item(
+            Icon::Console,
+            format::console_label(status.console).to_string(),
+        )
+        .urgency(match status.console {
+            ConsoleState::Lost => Urgency::Warning,
+            _ => Urgency::Normal,
+        });
+        let load = item(
+            Icon::Load,
+            format!("Load {}", format::percent(status.callback_load)),
+        )
+        .mono(true);
 
         let row = || div().flex().flex_row().items_center().gap(px(space::S3));
         div()
@@ -251,7 +307,11 @@ impl Render for NavRail {
                         .w(px(space::S1))
                         .h(px(size::NAV_ITEM_H - space::S4))
                         .rounded(px(space::S1))
-                        .bg(if is_active { color::ACCENT } else { color::TRANSPARENT }),
+                        .bg(if is_active {
+                            color::ACCENT
+                        } else {
+                            color::TRANSPARENT
+                        }),
                 )
                 .child(
                     Button::new(("nav", view as usize))
@@ -260,7 +320,11 @@ impl Render for NavRail {
                         .size(ButtonSize::Nav)
                         .variant(ButtonVariant::Ghost)
                         .selected(is_active)
-                        .icon_color(if is_active { color::ACCENT } else { color::TEXT_MUTED })
+                        .icon_color(if is_active {
+                            color::ACCENT
+                        } else {
+                            color::TEXT_MUTED
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             act(&this.model, cx, |m, _| m.set_view(view));
                         })),
@@ -309,30 +373,46 @@ impl Render for TransportBar {
             .icon(Icon::Prev)
             .size(ButtonSize::TransportWide)
             .disabled(recording || !has_session)
-            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.locate_prev_marker(now))));
+            .on_click(cx.listener(|this, _, _, cx| {
+                act(&this.model, cx, |m, now| m.locate_prev_marker(now))
+            }));
         let next = Button::new("transport-next")
             .label("NEXT")
             .icon(Icon::Next)
             .size(ButtonSize::TransportWide)
             .disabled(recording || !has_session)
-            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.locate_next_marker(now))));
+            .on_click(cx.listener(|this, _, _, cx| {
+                act(&this.model, cx, |m, now| m.locate_next_marker(now))
+            }));
 
         // While the lock is on, STOP looks disabled and only explains itself when tapped.
         let stop = Button::new("transport-stop")
             .label("STOP")
-            .icon(if recording && locked { Icon::Lock } else { Icon::Stop })
+            .icon(if recording && locked {
+                Icon::Lock
+            } else {
+                Icon::Stop
+            })
             .size(ButtonSize::Transport)
             .disabled((recording && locked) || (!recording && !playing))
-            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_stop(now))));
+            .on_click(
+                cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_stop(now))),
+            );
         let play = Button::new("transport-play")
             .label("PLAY")
             .icon(Icon::Play)
             .size(ButtonSize::Transport)
-            .variant(if playing { ButtonVariant::Play } else { ButtonVariant::Neutral })
+            .variant(if playing {
+                ButtonVariant::Play
+            } else {
+                ButtonVariant::Neutral
+            })
             .icon_color(color::PLAY)
             .selected(playing)
             .disabled(recording || !has_session)
-            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_play(now))));
+            .on_click(
+                cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_play(now))),
+            );
         // The one primary action: the only solid red control.
         let record = Button::new("transport-record")
             .label(if recording { "REC" } else { "RECORD" })
@@ -340,19 +420,25 @@ impl Render for TransportBar {
             .size(ButtonSize::Record)
             .variant(ButtonVariant::PrimaryRecord)
             .selected(recording)
-            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_record(now))));
+            .on_click(
+                cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_record(now))),
+            );
 
         let marker = Button::new("transport-marker")
             .label("+ MARKER")
             .icon(Icon::MarkerAdd)
             .size(ButtonSize::TransportWide)
             .disabled(!has_session)
-            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.add_marker(now))));
+            .on_click(
+                cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.add_marker(now))),
+            );
         let lock = Toggle::new("transport-lock", locked)
             .labels("LOCKED", "LOCK")
             .icons(Icon::Lock, Icon::Unlock)
             .size(ButtonSize::TransportWide)
-            .on_click(cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.toggle_record_lock(now))));
+            .on_click(cx.listener(|this, _, _, cx| {
+                act(&this.model, cx, |m, now| m.toggle_record_lock(now))
+            }));
 
         div()
             .size_full()

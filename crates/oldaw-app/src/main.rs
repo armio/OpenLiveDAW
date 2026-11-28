@@ -136,7 +136,12 @@ impl log::Log for StderrLog {
     }
 
     fn log(&self, record: &log::Record) {
-        eprintln!("[{}] {}: {}", record.level(), record.target(), record.args());
+        eprintln!(
+            "[{}] {}: {}",
+            record.level(),
+            record.target(),
+            record.args()
+        );
     }
 
     fn flush(&self) {}
@@ -145,7 +150,12 @@ impl log::Log for StderrLog {
 static LOGGER: StderrLog = StderrLog;
 
 fn init_logging() {
-    let level = match std::env::var("OLDAW_LOG").ok().as_deref().map(str::to_ascii_lowercase).as_deref() {
+    let level = match std::env::var("OLDAW_LOG")
+        .ok()
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("trace") => log::LevelFilter::Trace,
         Some("debug") => log::LevelFilter::Debug,
         Some("info") => log::LevelFilter::Info,
@@ -174,11 +184,18 @@ fn create_engine(options: &Options) -> EngineChoice {
     let engine = DemoEngine::start(DemoConfig {
         tracks: options.tracks,
         prepopulate: options.prepopulate,
-        script: if options.demo_alerts { DemoConfig::sample_alert_script() } else { Vec::new() },
+        script: if options.demo_alerts {
+            DemoConfig::sample_alert_script()
+        } else {
+            Vec::new()
+        },
         open_session: options.open_session,
         open_device: options.open_device,
     });
-    EngineChoice { engine, is_demo: true }
+    EngineChoice {
+        engine,
+        is_demo: true,
+    }
 }
 
 fn main() {
@@ -196,50 +213,55 @@ fn main() {
     init_logging();
     let EngineChoice { engine, is_demo } = create_engine(&options);
 
-    Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
-        shell::bind_keys(cx);
-        text_input::bind_keys(cx);
-        // The window is the application: closing it quits.
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+    Application::new()
+        .with_assets(assets::Assets)
+        .run(move |cx: &mut App| {
+            shell::bind_keys(cx);
+            text_input::bind_keys(cx);
+            // The window is the application: closing it quits.
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
 
-        let (width, height) = options.window_size;
-        let window_size = size(px(width), px(height));
-        // Centre on the primary display, but never above or left of its origin.
-        let mut bounds = Bounds::centered(None, window_size, cx);
-        bounds.origin = point(bounds.origin.x.max(px(0.0)), bounds.origin.y.max(px(0.0)));
-        let window_options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("OpenLiveDAW".into()), ..Default::default() }),
-            window_min_size: Some(size(
-                px(theme::size::WINDOW_MIN_W),
-                px(theme::size::WINDOW_MIN_H),
-            )),
-            app_id: Some("openlivedaw".into()),
-            ..Default::default()
-        };
-        let start_view = options.view;
-        let opened = cx.open_window(window_options, move |window, cx| {
-            let model = cx.new(|_| {
-                let mut model = AppModel::new(engine);
-                model.demo_mode = is_demo;
-                model.set_view(start_view);
-                model
+            let (width, height) = options.window_size;
+            let window_size = size(px(width), px(height));
+            // Centre on the primary display, but never above or left of its origin.
+            let mut bounds = Bounds::centered(None, window_size, cx);
+            bounds.origin = point(bounds.origin.x.max(px(0.0)), bounds.origin.y.max(px(0.0)));
+            let window_options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("OpenLiveDAW".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(
+                    px(theme::size::WINDOW_MIN_W),
+                    px(theme::size::WINDOW_MIN_H),
+                )),
+                app_id: Some("openlivedaw".into()),
+                ..Default::default()
+            };
+            let start_view = options.view;
+            let opened = cx.open_window(window_options, move |window, cx| {
+                let model = cx.new(|_| {
+                    let mut model = AppModel::new(engine);
+                    model.demo_mode = is_demo;
+                    model.set_view(start_view);
+                    model
+                });
+                cx.new(|cx| Shell::new(model, window, cx))
             });
-            cx.new(|cx| Shell::new(model, window, cx))
-        });
-        match opened {
-            Ok(_) => cx.activate(true),
-            Err(err) => {
-                eprintln!("openlivedaw: could not open the window: {err:#}");
-                cx.quit();
+            match opened {
+                Ok(_) => cx.activate(true),
+                Err(err) => {
+                    eprintln!("openlivedaw: could not open the window: {err:#}");
+                    cx.quit();
+                }
             }
-        }
-    });
+        });
 }
 
 #[cfg(test)]
@@ -253,7 +275,9 @@ mod tests {
     #[test]
     fn defaults() {
         assert_eq!(parse(&[]), Ok(Invocation::Run(Options::default())));
-        let Ok(Invocation::Run(options)) = parse(&["--demo"]) else { panic!() };
+        let Ok(Invocation::Run(options)) = parse(&["--demo"]) else {
+            panic!()
+        };
         assert!(options.demo);
         assert_eq!(options.tracks, 48);
         assert_eq!(options.window_size, (1440.0, 900.0));
