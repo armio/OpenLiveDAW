@@ -14,6 +14,8 @@
 //! 3. **Sync thread**: pushes written audio to stable storage so that a slow
 //!    `fsync` can never back up the capture ring (see `sync`).
 //! 4. **Reader thread** for playback (not part of the record path).
+//! 6. **Peak thread**: a background thread that regenerates missing or stale
+//!    waveform peak files from the audio (see `peaks`); it pauses while recording.
 //! 5. **Control thread**: owns the stream, the [`SessionStore`] and every state
 //!    machine; it is the only thread that commits session events (see `service`).
 //!
@@ -27,6 +29,7 @@ pub mod backend;
 mod capture;
 mod disk;
 mod engine;
+mod peaks;
 mod playback;
 mod prerecord;
 mod service;

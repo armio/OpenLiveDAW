@@ -5,7 +5,7 @@
 //! normal one, where the block goes into the ring, and the overflow one, where the
 //! block is dropped and a gap is reported.
 
-use oldaw_engine::testing::CaptureRig;
+use oldaw_engine::testing::{CaptureRig, PlaybackRig};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -138,4 +138,59 @@ fn the_input_callback_never_touches_the_heap() {
     });
     assert_eq!(calls, 0);
     assert_eq!(rig.drain(), (16 * BLOCK_FRAMES as u64, 0));
+}
+
+#[test]
+fn the_output_callback_never_touches_the_heap() {
+    const CHANNELS: usize = 64;
+    const BLOCK_FRAMES: usize = 512;
+
+    let mut rig = PlaybackRig::new(CHANNELS, 48_000);
+    let mut block = vec![0f32; BLOCK_FRAMES * CHANNELS];
+    let odd = (BLOCK_FRAMES / 3) * CHANNELS;
+
+    // Warm up: silence before anything is queued, then audio.
+    (rig.callback)(&mut block);
+    assert!(block.iter().all(|&s| s == 0.0));
+    assert_eq!(rig.feed(20 * BLOCK_FRAMES, 0.25), 20 * BLOCK_FRAMES);
+    (rig.callback)(&mut block);
+    assert!(block.iter().all(|&s| s == 0.25));
+
+    // Steady state, a gain change, odd block sizes and the underrun at the end.
+    rig.set_gain(3, 0.0);
+    let calls = heap_calls_during(|| {
+        for i in 0..40 {
+            if i % 7 == 3 {
+                (rig.callback)(&mut block[..odd]);
+            } else {
+                (rig.callback)(&mut block);
+            }
+        }
+    });
+    assert_eq!(calls, 0, "the output callback used the heap {calls} times");
+    assert_eq!(rig.playhead(), 20 * BLOCK_FRAMES as u64);
+    assert!(rig.underruns() >= 1, "the ring ran dry");
+    assert!(rig.meters.blocks() >= 42);
+
+    // The muted channel is silent, its neighbours are not.
+    assert_eq!(rig.feed(4 * BLOCK_FRAMES, 0.5), 4 * BLOCK_FRAMES);
+    (rig.callback)(&mut block);
+    assert_eq!(block[3], 0.0);
+    assert_eq!(block[2], 0.5);
+
+    // The flush path: queued audio is dropped, silence comes out.
+    rig.flush();
+    let calls = heap_calls_during(|| {
+        for _ in 0..4 {
+            (rig.callback)(&mut block);
+        }
+    });
+    assert_eq!(calls, 0);
+    assert!(block.iter().all(|&s| s == 0.0));
+    // And audio queued after the flush plays from its own start.
+    assert_eq!(rig.feed(BLOCK_FRAMES, 0.125), BLOCK_FRAMES);
+    let calls = heap_calls_during(|| (rig.callback)(&mut block));
+    assert_eq!(calls, 0);
+    assert_eq!(block[0], 0.125);
+    assert_eq!(rig.playhead(), BLOCK_FRAMES as u64);
 }

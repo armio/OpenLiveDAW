@@ -77,3 +77,59 @@ impl CaptureRig {
         }
     }
 }
+
+/// The engine's real output callback with the reader end in the caller's hands
+/// (see [`CaptureRig`]).
+pub struct PlaybackRig {
+    /// Exactly the closure the engine hands to a backend.
+    pub callback: crate::backend::OutputCallback,
+    pub meters: Arc<MeterBank>,
+    feeder: crate::playback::Feeder,
+    shared: Arc<crate::playback::PlaybackShared>,
+    started: bool,
+}
+
+impl PlaybackRig {
+    pub fn new(channels: usize, sample_rate: u32) -> Self {
+        let meters = Arc::new(MeterBank::new(channels));
+        let (feeder, callback, shared) =
+            crate::playback::playback_pair(channels, sample_rate, meters.clone());
+        PlaybackRig {
+            callback,
+            meters,
+            feeder,
+            shared,
+            started: false,
+        }
+    }
+
+    /// Queue up to `frames` frames of a constant, as the reader thread would queue
+    /// audio. Returns the number of frames that fitted.
+    pub fn feed(&mut self, frames: usize, value: f32) -> usize {
+        let first = !std::mem::replace(&mut self.started, true);
+        crate::playback::rig::feed(&mut self.feeder, frames, value, first)
+    }
+
+    /// Request a flush, as a seek or a stop does.
+    pub fn flush(&mut self) {
+        crate::playback::rig::flush(&self.feeder);
+        self.started = false;
+    }
+
+    pub fn set_gain(&self, channel: usize, gain: f32) {
+        self.shared.set_gain(channel, gain);
+    }
+
+    /// Timeline position of the next frame to be played.
+    pub fn playhead(&self) -> u64 {
+        self.shared.playhead.load(Ordering::Acquire)
+    }
+
+    pub fn underruns(&self) -> u64 {
+        self.shared.underruns.load(Ordering::Relaxed)
+    }
+
+    pub fn capacity_frames(&self) -> usize {
+        self.shared.capacity_frames
+    }
+}

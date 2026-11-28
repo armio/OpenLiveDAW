@@ -9,6 +9,8 @@
 use crate::backend::{AudioBackend, AudioStream, StreamCallbacks, StreamError};
 use crate::capture::{CaptureShared, capture_pair};
 use crate::engine::{DeviceSlots, EngineConfig, Msg, Shared};
+use crate::peaks::{PeakRebuilder, RebuildJob};
+use crate::playback::{PlaybackShared, ReaderCmd, ReaderEvent, playback_pair, spawn_reader};
 use crate::writer::{self, FinishCause, TakeSpec, TrackSpec, WriterCmd, WriterConfig, WriterEvent};
 use crossbeam_channel::{Receiver, Sender, bounded, never, select};
 use oldaw_core::engine_api::{
@@ -17,6 +19,7 @@ use oldaw_core::engine_api::{
 };
 use oldaw_core::journal::{OpenReport, SessionStore};
 use oldaw_core::meter::MeterBank;
+use oldaw_core::peaks::peak_path_for;
 use oldaw_core::session::{
     AUDIO_DIR, Dropout, DropoutKind, MarkerKind, Take, TakeFile, TakeStatus,
 };
@@ -47,6 +50,27 @@ const DISK_RESERVE_SECS: u64 = 30;
 const DISK_RESERVE_BYTES: u64 = 256 << 20;
 const DROPOUT_ALERT_INTERVAL: Duration = Duration::from_secs(2);
 const XRUN_COMMIT_INTERVAL: Duration = Duration::from_secs(1);
+/// How often a lost device is tried again.
+const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
+
+mod preflight;
+mod transport;
+
+/// The control thread's end of a playback half.
+struct PlaybackLink {
+    shared: Arc<PlaybackShared>,
+    tx: Sender<ReaderCmd>,
+    events: Receiver<ReaderEvent>,
+    join: Option<JoinHandle<()>>,
+}
+
+/// A device that went away and is being looked for.
+struct Reconnect {
+    config: DeviceConfig,
+    next_try: Instant,
+    /// A take was cut short: record again as soon as the device is back.
+    resume: bool,
+}
 
 /// The control thread's end of a capture half.
 struct CaptureLink {
@@ -62,6 +86,7 @@ struct OpenDevice {
     /// `None` after the device was lost.
     stream: Option<Box<dyn AudioStream>>,
     capture: Option<CaptureLink>,
+    playback: Option<PlaybackLink>,
     errors: Receiver<StreamError>,
     /// Keeps the error channel connected while the stream is gone.
     _errors_tx: Sender<StreamError>,
@@ -133,6 +158,19 @@ pub(crate) fn run(
         dropout_frames_pending: 0,
         dropout_alert_at: None,
         xrun_commit_at: None,
+        playing: false,
+        loop_range: None,
+        reader_token: 0,
+        reconnect: None,
+        reconnect_interval: Some(RECONNECT_INTERVAL),
+        quiet: false,
+        rebuilder: match PeakRebuilder::spawn() {
+            Ok(rebuilder) => Some(rebuilder),
+            Err(e) => {
+                log::warn!("no thread to rebuild waveform peaks ({e}); recording is not affected");
+                None
+            }
+        },
     };
     service.main_loop();
 }
@@ -154,6 +192,20 @@ struct Service {
     dropout_frames_pending: u64,
     dropout_alert_at: Option<Instant>,
     xrun_commit_at: Option<Instant>,
+    /// Playback is running (transport `Playing`).
+    playing: bool,
+    loop_range: Option<(u64, u64)>,
+    /// Numbers the commands sent to the reader thread.
+    reader_token: u64,
+    /// Set while a lost device is being looked for.
+    reconnect: Option<Reconnect>,
+    /// `None` disables automatic reconnection (tests).
+    reconnect_interval: Option<Duration>,
+    /// Alerts are only logged (during automatic reconnection attempts).
+    quiet: bool,
+    /// Background thread that regenerates waveform peak files; `None` when it
+    /// could not be started (peaks are a cache, the engine works without).
+    rebuilder: Option<PeakRebuilder>,
 }
 
 impl Service {
@@ -188,6 +240,7 @@ impl Service {
                             let _ = link.tx.send(WriterCmd::Pause(duration));
                         }
                     }
+                    Ok(Msg::ReconnectInterval(interval)) => self.reconnect_interval = interval,
                     Ok(Msg::Command(command)) => self.command(command),
                 },
                 recv(writer_rx) -> event => match event {
@@ -201,6 +254,10 @@ impl Service {
                 }
                 default(TICK) => {}
             }
+            // Peaks are rebuilt only while nothing is being recorded.
+            if let Some(rebuilder) = &self.rebuilder {
+                rebuilder.set_paused(self.rec.is_some() || self.starting.is_some());
+            }
             self.tick();
         }
     }
@@ -208,8 +265,18 @@ impl Service {
     fn command(&mut self, command: EngineCommand) {
         match command {
             EngineCommand::RefreshDevices => self.refresh_devices(),
-            EngineCommand::OpenDevice { config } => self.open_device(config),
-            EngineCommand::CloseDevice => self.close_device(),
+            EngineCommand::OpenDevice { config } => {
+                // The operator takes over from the automatic reconnection.
+                self.reconnect = None;
+                self.open_device(config);
+            }
+            EngineCommand::CloseDevice => {
+                if self.reconnect.take().is_some() && self.device.is_none() {
+                    self.shared.set_device(DeviceState::Closed);
+                    self.emit(EngineEvent::DeviceClosed);
+                }
+                self.close_device();
+            }
             EngineCommand::NewSession { session } => self.new_session(session),
             EngineCommand::OpenSession { file } => self.open_session(file),
             EngineCommand::SaveSession => self.save_session(),
@@ -233,12 +300,16 @@ impl Service {
                 inputs.clear_all_clips();
                 outputs.clear_all_clips();
             }
-            // ---- the playback half and the tools around it plug in here ----
-            EngineCommand::Play => self.not_available("Playback"),
-            EngineCommand::Locate { .. } => self.not_available("Locate"),
-            EngineCommand::SetLoop { .. } => self.not_available("Loop playback"),
-            EngineCommand::RunPreflight => self.not_available("The pre-flight check"),
-            EngineCommand::Export { .. } => self.not_available("Export"),
+            EngineCommand::Play => self.play(),
+            EngineCommand::Locate { position } => self.locate(position),
+            EngineCommand::SetLoop { range } => self.set_loop(range),
+            EngineCommand::RunPreflight => self.run_preflight(),
+            EngineCommand::Export { .. } => self.alert(
+                Severity::Warning,
+                AlertKind::ExportFailed,
+                "Export is provided by the oldaw-export crate and is not wired into this engine \
+                 build. Use the application's export function.",
+            ),
             // Handled by the main loop.
             EngineCommand::Shutdown => {}
         }
@@ -246,6 +317,7 @@ impl Service {
 
     fn tick(&mut self) {
         self.watchdog();
+        self.playback_tick();
         self.flush_dropout_alert();
         if self
             .disk_checked
@@ -265,6 +337,10 @@ impl Service {
 
     fn alert(&self, severity: Severity, kind: AlertKind, message: impl Into<String>) {
         let message = message.into();
+        if self.quiet {
+            log::debug!("(reconnecting) {kind:?}: {message}");
+            return;
+        }
         match severity {
             Severity::Info => log::info!("{kind:?}: {message}"),
             Severity::Warning => log::warn!("{kind:?}: {message}"),
@@ -283,12 +359,6 @@ impl Service {
         self.alert(Severity::Warning, AlertKind::CommandRejected, message);
     }
 
-    fn not_available(&self, what: &str) {
-        self.reject(format!(
-            "{what} is not available yet in this build; recording is unaffected."
-        ));
-    }
-
     fn capture(&self) -> Option<&CaptureLink> {
         self.device.as_ref().and_then(|d| d.capture.as_ref())
     }
@@ -300,6 +370,7 @@ impl Service {
             .as_mut()
             .ok_or_else(|| "no session is open".to_string())?;
         let seq = store.commit(event.clone()).map_err(|e| e.to_string())?;
+        self.after_commit(&event);
         self.emit(EngineEvent::Session { seq, event });
         Ok(seq)
     }
@@ -499,9 +570,34 @@ impl Service {
                 }
             }
         }
-        // Playback half: silence until the playback engine exists.
-        let output =
-            (config.outputs > 0).then(|| crate::playback::silence_callback(output_meters.clone()));
+        // Playback half: ring, reader thread, output callback.
+        let mut playback = None;
+        let mut output = None;
+        if config.outputs > 0 {
+            let (feeder, callback, shared) =
+                playback_pair(config.outputs as usize, rate, output_meters.clone());
+            match spawn_reader(feeder) {
+                Ok(handle) => {
+                    playback = Some(PlaybackLink {
+                        shared,
+                        tx: handle.tx,
+                        events: handle.events,
+                        join: Some(handle.join),
+                    });
+                    output = Some(callback);
+                }
+                Err(e) => {
+                    if let Some(link) = capture {
+                        Self::stop_writer(link);
+                    }
+                    self.reject(format!(
+                        "Cannot open {name}: the playback reader thread could not be started \
+                         ({e}). Close other applications and try again."
+                    ));
+                    return;
+                }
+            }
+        }
         let callback_tx = error_tx.clone();
         let callbacks = StreamCallbacks {
             input,
@@ -520,6 +616,9 @@ impl Service {
                 if let Some(link) = capture {
                     Self::stop_writer(link);
                 }
+                if let Some(link) = playback {
+                    Self::stop_reader(link);
+                }
                 self.alert(
                     Severity::Warning,
                     AlertKind::SampleRateMismatch,
@@ -535,6 +634,9 @@ impl Service {
                 if let Some(link) = capture {
                     Self::stop_writer(link);
                 }
+                if let Some(link) = playback {
+                    Self::stop_reader(link);
+                }
                 self.reject(format!(
                     "Cannot open {name}: {e}. Check that the device is connected and not in \
                      exclusive use by another application."
@@ -548,6 +650,7 @@ impl Service {
             input_meters,
             output_meters,
             capture: capture.as_ref().map(|c| c.shared.clone()),
+            playback: playback.as_ref().map(|p| p.shared.clone()),
         });
         self.shared.sample_rate.store(rate, Ordering::Relaxed);
         self.shared
@@ -563,6 +666,7 @@ impl Service {
             sample_rate: rate,
             stream: Some(stream),
             capture,
+            playback,
             errors,
             _errors_tx: error_tx,
             lost: false,
@@ -570,6 +674,7 @@ impl Service {
             watch_frames: 0,
             watch_since: Instant::now(),
         });
+        self.update_gains();
         self.emit(EngineEvent::DeviceOpened {
             config,
             buffer_frames,
@@ -600,12 +705,16 @@ impl Service {
         if self.device.is_none() {
             return;
         }
+        self.stop_playback();
         self.stop_take();
         if let Some(mut dev) = self.device.take() {
             // Stop the callbacks first, then let the writer drain and exit.
             dev.stream = None;
             if let Some(link) = dev.capture.take() {
                 Self::stop_writer(link);
+            }
+            if let Some(link) = dev.playback.take() {
+                Self::stop_reader(link);
             }
         }
         self.shared.set_device(DeviceState::Closed);
@@ -676,13 +785,15 @@ impl Service {
         let name = dev.config.device.to_string();
         self.shared.device_losses.fetch_add(1, Ordering::Relaxed);
         self.shared.set_device(DeviceState::Reconnecting);
+        self.abandon_playback();
         let closed = self.close_take_after_device_failure("Device lost");
+        let advice = self.begin_reconnect(!closed.is_empty());
         self.alert(
             Severity::Critical,
             AlertKind::DeviceLost,
             format!(
                 "The audio device {name} was lost ({reason}). {closed}Check the cable, the \
-                 network and Dante Virtual Soundcard, reopen the device and press Record again."
+                 network and Dante Virtual Soundcard. {advice}"
             ),
         );
     }
@@ -696,14 +807,15 @@ impl Service {
         let name = dev.config.device.to_string();
         self.shared.device_losses.fetch_add(1, Ordering::Relaxed);
         self.shared.set_device(DeviceState::Reconnecting);
+        self.abandon_playback();
         let closed = self.close_take_after_device_failure("Device stalled");
+        let advice = self.begin_reconnect(!closed.is_empty());
         self.alert(
             Severity::Critical,
             AlertKind::DeviceLost,
             format!(
                 "The audio device {name} stopped delivering audio. {closed}Check the network \
-                 and the console; when audio is back, press Record to start a new take, or \
-                 reopen the device if it does not return."
+                 and the console. {advice}"
             ),
         );
     }
@@ -727,17 +839,12 @@ impl Service {
         "The take was closed safely with everything recorded so far. "
     }
 
-    /// Hook for automatic reconnection: called on every tick while the device is
-    /// lost. Reopening the device (`open_device` with the stored configuration) and
-    /// starting a follow-up take belongs here.
-    fn try_reconnect(&mut self) {}
-
     fn watchdog(&mut self) {
+        self.try_reconnect();
         let Some(dev) = self.device.as_mut() else {
             return;
         };
         if dev.lost {
-            self.try_reconnect();
             return;
         }
         let Some(link) = dev.capture.as_ref() else {
@@ -752,14 +859,8 @@ impl Service {
                 dev.stalled = false;
                 let name = dev.config.device.to_string();
                 self.shared.set_device(DeviceState::Running);
-                self.alert(
-                    Severity::Info,
-                    AlertKind::DeviceRestored,
-                    format!(
-                        "The audio device {name} is delivering audio again. Press Record to \
-                         start a new take."
-                    ),
-                );
+                let resume = self.reconnect.take().is_some_and(|r| r.resume);
+                self.device_restored(&name, resume);
             }
             return;
         }
@@ -906,6 +1007,9 @@ impl Service {
             .store(store.session().end_frame(), Ordering::Relaxed);
         let session_rate = store.session().sample_rate.hz();
         self.store = Some(store);
+        self.update_gains();
+        // Waveform caches that are missing, damaged or older than a repaired file.
+        self.queue_peak_rebuild(None);
         self.disk_low_warned = false;
         self.check_disk();
         if let Some(dev) = &self.device
@@ -941,14 +1045,52 @@ impl Service {
         }
     }
 
+    /// Have the peak files of one closed take (or of every closed take) checked
+    /// and regenerated in the background where needed.
+    fn queue_peak_rebuild(&self, only: Option<TakeId>) {
+        let (Some(rebuilder), Some(store)) = (&self.rebuilder, &self.store) else {
+            return;
+        };
+        let jobs = store
+            .session()
+            .takes
+            .iter()
+            // Never the take being recorded: the writer thread owns its peak files.
+            .filter(|take| take.status != TakeStatus::Recording)
+            .filter(|take| self.rec.as_ref().is_none_or(|rec| rec.id != take.id))
+            .filter(|take| only.is_none_or(|id| id == take.id))
+            .flat_map(|take| take.files.iter())
+            .map(|file| RebuildJob {
+                audio: store.resolve(&file.path),
+                peaks: store.resolve(&peak_path_for(&file.path)),
+                frames: file.frames,
+            })
+            .collect();
+        rebuilder.submit(jobs);
+    }
+
+    /// Stop rebuilding peak files: the session they belong to is going away.
+    fn cancel_peak_rebuild(&self) {
+        if let Some(rebuilder) = &self.rebuilder {
+            rebuilder.cancel();
+        }
+    }
+
     fn close_session(&mut self) {
+        self.stop_playback();
         self.stop_take();
+        self.cancel_peak_rebuild();
         if self.store.is_some() {
             self.save_session();
         }
         self.store = None;
         self.shared.set_disk(None, None);
         self.shared.playhead.store(0, Ordering::Relaxed);
+        self.loop_range = None;
+        self.shared.set_loop(None);
+        if let Some(reconnect) = self.reconnect.as_mut() {
+            reconnect.resume = false;
+        }
         self.emit(EngineEvent::SessionClosed);
     }
 
@@ -998,6 +1140,8 @@ impl Service {
             self.reject("Already recording. Press Stop before starting another take.");
             return;
         }
+        // Recording has priority: playback gives way.
+        self.stop_playback();
         let Some(store) = &self.store else {
             self.reject("Cannot record: no session is open. Create or open a session first.");
             return;
@@ -1093,6 +1237,7 @@ impl Service {
                 number: display as u32,
                 channel: track.input.unwrap_or(0) as usize,
                 path: store.resolve(&relative),
+                peak_path: Some(store.resolve(&peak_path_for(&relative))),
             });
             files.push((track.id, relative));
         }
@@ -1161,7 +1306,11 @@ impl Service {
     }
 
     fn stop(&mut self) {
-        // Stopping playback plugs in here once the playback half exists.
+        // Stop also withdraws the intent to record again after a device loss.
+        if let Some(reconnect) = self.reconnect.as_mut() {
+            reconnect.resume = false;
+        }
+        self.stop_playback();
         self.stop_take();
     }
 
@@ -1215,6 +1364,10 @@ impl Service {
         };
         self.commit_own(event, "end of the take");
         self.after_take(&rec, frames);
+        if inspect_files {
+            // The writer no longer holds the files (otherwise they are left alone).
+            self.queue_peak_rebuild(Some(rec.id));
+        }
         self.alert(
             Severity::Critical,
             AlertKind::WriteError,
@@ -1511,6 +1664,8 @@ impl Service {
                     "end of the take",
                 );
                 self.after_take(&rec, frames);
+                // A track that failed or a full disk leaves a peak file to redo.
+                self.queue_peak_rebuild(Some(rec.id));
                 match cause {
                     FinishCause::Requested => {}
                     FinishCause::DiskFull => self.alert(
@@ -1638,7 +1793,10 @@ impl Service {
     // ------------------------------------------------------------------
 
     fn shutdown(&mut self) {
+        self.reconnect = None;
+        self.stop_playback();
         self.stop_take();
+        self.cancel_peak_rebuild();
         if self.store.is_some() {
             self.save_session();
         }
@@ -1659,6 +1817,7 @@ impl Service {
             }
             dev.stream = None;
         }
+        self.cancel_peak_rebuild();
         self.store = None;
         self.rec = None;
         self.emit(EngineEvent::Stopped);

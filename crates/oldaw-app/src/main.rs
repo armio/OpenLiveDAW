@@ -5,6 +5,7 @@
 //! ones); `--demo` selects the in-memory [`demo_engine::DemoEngine`], which needs no audio
 //! hardware and no disk. Both are constructed in [`create_engine`] and nowhere else.
 
+mod arrange_layout;
 mod assets;
 mod chrome;
 mod components;
@@ -16,11 +17,13 @@ mod format;
 mod gesture;
 mod meter_layout;
 mod model;
+mod prefs;
 mod shell;
 mod text_input;
 mod theme;
 mod timeline_layout;
 mod views;
+mod waveform;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,7 +58,7 @@ Options:
   --demo-alerts         Demo: raise one toast, one warning and one dropout after start
   --no-session          Demo: start without a session (shows the empty state)
   --no-device           Demo: start without an open audio device
-  --view NAME           Start on a view: meters, tracks, timeline, session, setup
+  --view NAME           Start on a view: meters, tracks, session, setup
   --window-size WxH     Initial window size in logical pixels (default 1440x900)
   -h, --help            Show this help
 
@@ -340,6 +343,13 @@ fn main() {
                 let model = cx.new(|_| {
                     let mut model = AppModel::new(engine);
                     model.demo_mode = is_demo;
+                    // The demo keeps its layout fixed (screenshots) unless a preferences
+                    // directory is named explicitly.
+                    if (!is_demo || prefs::has_override())
+                        && let Some(path) = prefs::default_path()
+                    {
+                        model.load_prefs(path);
+                    }
                     model.session_parent_override = session_dir.clone();
                     model.set_view(start_view);
                     // The real engine lists devices only when asked.

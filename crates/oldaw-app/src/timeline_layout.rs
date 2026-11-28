@@ -1,12 +1,8 @@
-//! Coordinate maths of the timeline view: frames to pixels, zooming, panning, ruler ticks,
-//! lanes and label placement. Nothing here needs a window.
+//! Coordinate maths of the time axis of the arrange view: frames to pixels, zooming, panning,
+//! ruler ticks and label placement. Nothing here needs a window.
 
 use oldaw_core::{Frames, SampleRate};
 
-/// Height of the time ruler.
-pub const RULER_H: f32 = 36.0;
-/// Height of the lane holding the marker flags' labels.
-pub const MARKER_LANE_H: f32 = 40.0;
 /// Shortest span the whole width may show, in seconds (the zoom-in limit).
 pub const MIN_VISIBLE_SECS: f64 = 5.0;
 /// Shortest session length the view is laid out for, so an empty session still has a ruler.
@@ -184,27 +180,6 @@ pub fn ruler_label(secs: u64) -> String {
     }
 }
 
-/// Vertical bands of the timeline canvas: `(top, height)` each, relative to the canvas.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Lanes {
-    pub ruler: (f32, f32),
-    pub markers: (f32, f32),
-    pub takes: (f32, f32),
-}
-
-impl Lanes {
-    pub fn compute(height: f32) -> Lanes {
-        let ruler = RULER_H.min(height);
-        let markers = MARKER_LANE_H.min((height - ruler).max(0.0));
-        let top = ruler + markers;
-        Lanes {
-            ruler: (0.0, ruler),
-            markers: (ruler, markers),
-            takes: (top, (height - top).max(0.0)),
-        }
-    }
-}
-
 /// Decide which labels are drawn so that none overlap: `(left edge, width)` per label, in
 /// ascending order of `left`. A label that would touch the previous drawn one is dropped
 /// (its flag line is still drawn).
@@ -350,18 +325,6 @@ mod tests {
         assert_eq!(tick_step_secs(&close, SR), 1.0);
         assert_eq!(ticks(&close, 1000.0, SR)[0].label, "1:31");
         assert_eq!(ruler_label(3_725), "1:02:05");
-    }
-
-    #[test]
-    fn lanes_stack_and_fill_the_height() {
-        let lanes = Lanes::compute(300.0);
-        assert_eq!(lanes.ruler, (0.0, RULER_H));
-        assert_eq!(lanes.markers, (RULER_H, MARKER_LANE_H));
-        assert_eq!(
-            lanes.takes,
-            (RULER_H + MARKER_LANE_H, 300.0 - RULER_H - MARKER_LANE_H)
-        );
-        assert_eq!(Lanes::compute(20.0).takes.1, 0.0);
     }
 
     #[test]

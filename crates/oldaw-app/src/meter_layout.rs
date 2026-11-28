@@ -11,6 +11,35 @@ use crate::theme::{meter, space};
 /// Strips this wide or wider have comfortably readable names; one row is used only when
 /// every strip can be at least this wide.
 pub const COMFORT_W: f32 = 52.0;
+/// Strip widths the size stepper of the Meters view moves through. A step is the NARROWEST a
+/// strip may be; the slim steps stay slim, the regular ones stretch to fill the row.
+pub const STRIP_WIDTHS: [f32; 7] = [12.0, 16.0, 20.0, 28.0, 40.0, 52.0, 72.0];
+/// Index of the default strip width (the layout the bridge always had).
+pub const DEFAULT_STRIP_STEP: usize = 3;
+/// Steps below this width are "slim": their strips do not stretch to fill the row.
+pub const SLIM_BELOW_W: f32 = 28.0;
+/// Strips narrower than this drop the name under the meter (the number and the colour stay;
+/// the name shows in the detail strip when a meter is tapped).
+pub const NAME_MIN_W: f32 = 32.0;
+
+/// One step of the meter size stepper.
+pub fn step_strip_width(step: usize, up: bool) -> usize {
+    if up {
+        (step + 1).min(STRIP_WIDTHS.len() - 1)
+    } else {
+        step.saturating_sub(1)
+    }
+}
+
+/// Every how many strips a track number is drawn when a number is `number_w` wide and
+/// strips are `pitch` apart: 1 when every number fits, else 2, 4 or 8 (numbers 1, 9, 17 ...).
+pub fn number_stride(number_w: f32, pitch: f32) -> usize {
+    [1usize, 2, 4, 8]
+        .into_iter()
+        .find(|k| *k as f32 * pitch >= number_w + 2.0)
+        .unwrap_or(8)
+}
+
 /// Rows of the bridge.
 pub const MAX_ROWS: usize = 2;
 /// Horizontal gap between strips.
@@ -79,18 +108,38 @@ pub struct BridgeLayout {
     pub row_h: f32,
     /// Width reserved for the dB scale at the left of each row.
     pub scale_w: f32,
+    /// Whether the strips are wide enough for the name under the meter.
+    pub show_names: bool,
 }
 
 impl BridgeLayout {
-    /// Compute the layout for `tracks` strips in a bridge of `width` x `height`.
+    /// The layout at the default meter size.
+    #[cfg(test)]
     pub fn compute(tracks: usize, width: f32, height: f32) -> BridgeLayout {
+        Self::compute_sized(tracks, width, height, DEFAULT_STRIP_STEP)
+    }
+
+    /// Compute the layout for `tracks` strips in a bridge of `width` x `height`, with strips
+    /// at least `STRIP_WIDTHS[step]` wide. Rows and pages follow from that width.
+    pub fn compute_sized(tracks: usize, width: f32, height: f32, step: usize) -> BridgeLayout {
+        let min_w = STRIP_WIDTHS[step.min(STRIP_WIDTHS.len() - 1)];
+        let slim = min_w < SLIM_BELOW_W;
+        // Slim strips stay slim; regular ones grow to fill the row.
+        let max_w = if slim {
+            (min_w * 1.25).floor()
+        } else {
+            meter::STRIP_MAX_W.max(min_w)
+        };
+        // Regular sizes use one row only when the names stay comfortably readable; a slim
+        // size is chosen to see everything at once, so one row whenever it fits.
+        let one_row_w = if slim { min_w } else { COMFORT_W.max(min_w) };
+
         let scale_w = meter::SCALE_W;
-        let usable = (width - scale_w).max(meter::STRIP_MIN_W);
-        let max_per_row =
-            (((usable + STRIP_GAP) / (meter::STRIP_MIN_W + STRIP_GAP)).floor() as usize).max(1);
+        let usable = (width - scale_w).max(min_w);
+        let max_per_row = (((usable + STRIP_GAP) / (min_w + STRIP_GAP)).floor() as usize).max(1);
         let tracks_or_one = tracks.max(1);
 
-        let one_row_fits = tracks_or_one as f32 * (COMFORT_W + STRIP_GAP) <= usable + STRIP_GAP;
+        let one_row_fits = tracks_or_one as f32 * (one_row_w + STRIP_GAP) <= usable + STRIP_GAP;
         let rows = if one_row_fits { 1 } else { MAX_ROWS };
         let page_cap = rows * max_per_row;
         let pages = tracks_or_one.div_ceil(page_cap);
@@ -100,7 +149,7 @@ impl BridgeLayout {
             .min(max_per_row);
         let per_page = per_row * rows;
 
-        let pitch = ((usable + STRIP_GAP) / per_row as f32).min(meter::STRIP_MAX_W + STRIP_GAP);
+        let pitch = ((usable + STRIP_GAP) / per_row as f32).min(max_w + STRIP_GAP);
         let strip_w = pitch - STRIP_GAP;
         let row_h = ((height - ROW_GAP * (rows as f32 - 1.0)) / rows as f32).max(1.0);
         BridgeLayout {
@@ -112,6 +161,7 @@ impl BridgeLayout {
             strip_w,
             row_h,
             scale_w,
+            show_names: strip_w >= NAME_MIN_W,
         }
     }
 
@@ -152,11 +202,12 @@ impl BridgeLayout {
             w: r.w,
             h: HEADER_H,
         };
+        let name_h = if self.show_names { NAME_H } else { 0.0 };
         let name = Rect {
             x: r.x,
-            y: r.bottom() - NAME_H,
+            y: r.bottom() - name_h,
             w: r.w,
-            h: NAME_H,
+            h: name_h,
         };
         let badge = Rect {
             x: r.x,
@@ -314,5 +365,80 @@ mod tests {
             None,
             "slot beyond the page's strips"
         );
+    }
+
+    #[test]
+    fn the_size_stepper_stops_at_both_ends() {
+        assert_eq!(STRIP_WIDTHS[DEFAULT_STRIP_STEP], meter::STRIP_MIN_W);
+        assert_eq!(*STRIP_WIDTHS.first().unwrap(), 12.0);
+        assert_eq!(*STRIP_WIDTHS.last().unwrap(), meter::STRIP_MAX_W);
+        assert!(STRIP_WIDTHS.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(step_strip_width(0, false), 0);
+        assert_eq!(step_strip_width(0, true), 1);
+        let last = STRIP_WIDTHS.len() - 1;
+        assert_eq!(step_strip_width(last, true), last);
+        assert_eq!(step_strip_width(last, false), last - 1);
+    }
+
+    #[test]
+    fn the_slim_end_shows_48_tracks_in_one_row_and_128_in_two() {
+        for window_w in [1440.0, 1920.0] {
+            let l = BridgeLayout::compute_sized(48, bridge_w(window_w), 540.0, 0);
+            assert_eq!((l.pages, l.rows, l.per_row), (1, 1, 48), "{window_w}");
+            assert!(l.strip_w >= 12.0 && l.strip_w <= 15.0, "slim stays slim");
+            assert!(!l.show_names);
+            let l = BridgeLayout::compute_sized(128, bridge_w(window_w), 540.0, 0);
+            assert_eq!((l.pages, l.rows, l.per_row), (1, 2, 64), "{window_w}");
+        }
+        // The minimum window pages rather than going below the chosen width.
+        let l = BridgeLayout::compute_sized(128, bridge_w(1024.0), 340.0, 0);
+        assert!(l.strip_w >= 12.0);
+        assert!(l.pages * l.per_page >= 128);
+    }
+
+    #[test]
+    fn every_size_keeps_its_minimum_width_and_shows_every_track() {
+        for step in 0..STRIP_WIDTHS.len() {
+            for tracks in [1usize, 8, 48, 64, 128] {
+                for window_w in [1024.0, 1440.0, 1920.0] {
+                    let l = BridgeLayout::compute_sized(tracks, bridge_w(window_w), 500.0, step);
+                    assert!(
+                        l.strip_w + 0.01 >= STRIP_WIDTHS[step],
+                        "{step} {tracks} {window_w}: {}",
+                        l.strip_w
+                    );
+                    assert!(l.rows <= MAX_ROWS);
+                    assert!(l.pages * l.per_page >= tracks);
+                    let row_w = l.scale_w + l.per_row as f32 * l.pitch - STRIP_GAP;
+                    assert!(
+                        row_w <= bridge_w(window_w) + 0.01,
+                        "{step} {tracks} {window_w}"
+                    );
+                    assert_eq!(l.show_names, l.strip_w >= NAME_MIN_W);
+                }
+            }
+        }
+        // A wider choice never needs fewer pages.
+        let pages: Vec<usize> = (0..STRIP_WIDTHS.len())
+            .map(|s| BridgeLayout::compute_sized(128, bridge_w(1440.0), 500.0, s).pages)
+            .collect();
+        assert!(pages.windows(2).all(|w| w[0] <= w[1]), "{pages:?}");
+    }
+
+    #[test]
+    fn narrow_strips_drop_the_name_and_thin_out_the_numbers() {
+        let slim = BridgeLayout::compute_sized(48, 1320.0, 540.0, 1);
+        let parts = slim.strip_parts(0);
+        assert_eq!(parts.name.h, 0.0);
+        let regular = BridgeLayout::compute_sized(48, 1320.0, 540.0, DEFAULT_STRIP_STEP);
+        assert_eq!(regular.strip_parts(0).name.h, NAME_H);
+        assert!(
+            parts.well.h > regular.strip_parts(0).well.h,
+            "the meter gets the room"
+        );
+        assert_eq!(number_stride(16.0, 54.0), 1);
+        assert_eq!(number_stride(24.0, 16.0), 2);
+        assert_eq!(number_stride(24.0, 12.0), 4);
+        assert_eq!(number_stride(60.0, 4.0), 8);
     }
 }

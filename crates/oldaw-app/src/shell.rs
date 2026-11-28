@@ -21,11 +21,10 @@ use crate::model::actions::{NEW_SESSION_MAX_TRACKS, NEW_SESSION_RATES};
 use crate::model::{AppModel, Dialog, ToastTone, ViewId};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{color, font, size, space, text};
+use crate::views::arrange::ArrangeView;
 use crate::views::meters::MetersView;
 use crate::views::session::SessionView;
 use crate::views::setup::SetupView;
-use crate::views::timeline::TimelineView;
-use crate::views::tracks::TracksView;
 
 actions!(
     oldaw,
@@ -38,7 +37,6 @@ actions!(
         Dismiss,
         ShowMeters,
         ShowTracks,
-        ShowTimeline,
         ShowSession,
         ShowSetup,
     ]
@@ -64,14 +62,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Dismiss, ctx),
         KeyBinding::new("cmd-1", ShowMeters, ctx),
         KeyBinding::new("cmd-2", ShowTracks, ctx),
-        KeyBinding::new("cmd-3", ShowTimeline, ctx),
-        KeyBinding::new("cmd-4", ShowSession, ctx),
-        KeyBinding::new("cmd-5", ShowSetup, ctx),
+        KeyBinding::new("cmd-3", ShowSession, ctx),
+        KeyBinding::new("cmd-4", ShowSetup, ctx),
         KeyBinding::new("ctrl-1", ShowMeters, ctx),
         KeyBinding::new("ctrl-2", ShowTracks, ctx),
-        KeyBinding::new("ctrl-3", ShowTimeline, ctx),
-        KeyBinding::new("ctrl-4", ShowSession, ctx),
-        KeyBinding::new("ctrl-5", ShowSetup, ctx),
+        KeyBinding::new("ctrl-3", ShowSession, ctx),
+        KeyBinding::new("ctrl-4", ShowSetup, ctx),
         // The text field handles Escape itself while it has the focus; this covers the rest.
         KeyBinding::new("escape", Dismiss, Some(KEY_CONTEXT_EDITING)),
     ]);
@@ -86,8 +82,7 @@ pub struct Shell {
     nav: Entity<NavRail>,
     transport: Entity<TransportBar>,
     meters: Entity<MetersView>,
-    tracks: Entity<TracksView>,
-    timeline: Entity<TimelineView>,
+    tracks: Entity<ArrangeView>,
     session: Entity<SessionView>,
     setup: Entity<SetupView>,
     /// The one text field, shared by every text dialog.
@@ -124,8 +119,7 @@ impl Shell {
             nav: cx.new(|cx| NavRail::new(model.clone(), cx)),
             transport: cx.new(|cx| TransportBar::new(model.clone(), cx)),
             meters: cx.new(|cx| MetersView::new(model.clone(), cx)),
-            tracks: cx.new(|cx| TracksView::new(model.clone(), cx)),
-            timeline: cx.new(|cx| TimelineView::new(model.clone(), cx)),
+            tracks: cx.new(|cx| ArrangeView::new(model.clone(), cx)),
             session: cx.new(|cx| SessionView::new(model.clone(), cx)),
             setup: cx.new(|cx| SetupView::new(model.clone(), cx)),
             input: input.clone(),
@@ -514,7 +508,6 @@ impl Render for Shell {
         let content: AnyView = match view {
             ViewId::Meters => self.meters.clone().into(),
             ViewId::Tracks => self.tracks.clone().into(),
-            ViewId::Timeline => self.timeline.clone().into(),
             ViewId::Session => self.session.clone().into(),
             ViewId::Setup => self.setup.clone().into(),
         };
@@ -594,9 +587,6 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &ShowTracks, _, cx| {
                 this.act(cx, |m, _| m.set_view(ViewId::Tracks))
-            }))
-            .on_action(cx.listener(|this, _: &ShowTimeline, _, cx| {
-                this.act(cx, |m, _| m.set_view(ViewId::Timeline))
             }))
             .on_action(cx.listener(|this, _: &ShowSession, _, cx| {
                 this.act(cx, |m, _| m.set_view(ViewId::Session))

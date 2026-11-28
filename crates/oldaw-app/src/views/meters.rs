@@ -21,13 +21,15 @@ use oldaw_core::meter::MeterBallistics;
 
 use crate::assets::Icon;
 use crate::components::{
-    Button, ButtonSize, ButtonVariant, Chip, Toggle, ToggleTone, Tone, numeric,
+    Button, ButtonSize, ButtonVariant, Chip, Toggle, ToggleTone, Tone, field_label, numeric,
 };
 use crate::format;
-use crate::meter_layout::{BridgeLayout, NAME_LINE_H, Rect, STRIP_GAP};
+use crate::meter_layout::{
+    BridgeLayout, NAME_LINE_H, Rect, STRIP_GAP, STRIP_WIDTHS, number_stride,
+};
 use crate::model::AppModel;
 use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
-use crate::views::{no_device_state, no_session_state};
+use crate::views::{act, no_device_state, no_session_state};
 
 /// What the canvas needs to know about one track.
 #[derive(Clone)]
@@ -196,6 +198,12 @@ impl MetersView {
                 )
         });
         let any_clip = model.any_clip();
+        let step = model.prefs.meter_step;
+        // The width the strips actually have (a regular size stretches to fill the row).
+        let strip_w = match self.geometry.get() {
+            Some(g) => format!("{} px", g.layout.strip_w.round() as u32),
+            None => format!("{} px", STRIP_WIDTHS[step] as u32),
+        };
         div()
             .flex()
             .flex_none()
@@ -216,6 +224,37 @@ impl MetersView {
                     .child(summary),
             )
             .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::S2))
+                    .child(field_label("Size"))
+                    .child(
+                        Button::new("meters-size-smaller")
+                            .icon(Icon::Minus)
+                            .min_width(size::CONTROL_H)
+                            .disabled(step == 0)
+                            .on_click(act(&self.model, |m, _| m.step_meter_size(false))),
+                    )
+                    .child(
+                        numeric(strip_w)
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .w(px(size::CONTROL_H))
+                            .text_size(px(text::BODY)),
+                    )
+                    .child(
+                        Button::new("meters-size-larger")
+                            .icon(Icon::Plus)
+                            .min_width(size::CONTROL_H)
+                            .disabled(step + 1 >= STRIP_WIDTHS.len())
+                            .on_click(act(&self.model, |m, _| m.step_meter_size(true))),
+                    ),
+            )
             .children(paging)
             .child(
                 Button::new("meters-clear-clips")
@@ -375,6 +414,68 @@ impl MetersView {
     }
 }
 
+/// What the parts of a meter mean, in one compact line: each entry is a miniature of the
+/// part next to its name.
+fn legend() -> Div {
+    let low = color::METER_LOW;
+    let dim = theme::mix(color::SURFACE_SUNKEN, low, meter::PEAK_DIM);
+    let swatch = || {
+        div()
+            .relative()
+            .flex_none()
+            .w(px(space::S4))
+            .h(px(space::S4))
+            .rounded(px(2.0))
+            .bg(color::SURFACE_SUNKEN)
+    };
+    let entry = |swatch: Div, label: &'static str| {
+        div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S2))
+            .child(swatch)
+            .child(label)
+    };
+    let inner = |left: f32, top: f32, w: f32, h: f32, c: Rgba| {
+        div()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(w))
+            .h(px(h))
+            .bg(c)
+    };
+    div()
+        .flex()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S4))
+        .h(px(space::S5))
+        .text_size(px(text::CAPTION))
+        .text_color(color::TEXT_MUTED)
+        .child(entry(
+            swatch().child(inner(0.0, 3.0, 16.0, 13.0, dim)),
+            "wide dim bar = peak",
+        ))
+        .child(entry(
+            swatch()
+                .child(inner(0.0, 3.0, 16.0, 13.0, dim))
+                .child(inner(4.0, 7.0, 8.0, 9.0, low)),
+            "bright inner bar = RMS",
+        ))
+        .child(entry(
+            swatch().child(inner(0.0, 5.0, 16.0, meter::HOLD_LINE, low)),
+            "thin line = peak hold",
+        ))
+        .child(entry(
+            swatch().child(inner(0.0, 0.0, 16.0, 8.0, color::METER_CLIP)),
+            "red block at the top = CLIP (tap the meter to clear)",
+        ))
+}
+
 impl Render for MetersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Repaint at display rate while this view is on screen.
@@ -408,6 +509,7 @@ impl Render for MetersView {
 
         let strips = self.strips(model);
         let (page, pressed) = (self.page, self.pressed);
+        let meter_step = model.prefs.meter_step;
         let geometry = self.geometry.clone();
         let label_cache = self.label_cache.clone();
 
@@ -449,10 +551,11 @@ impl Render for MetersView {
             .child(
                 canvas(
                     move |bounds: Bounds<Pixels>, _window: &mut Window, _cx: &mut App| {
-                        let layout = BridgeLayout::compute(
+                        let layout = BridgeLayout::compute_sized(
                             strips.len(),
                             f32::from(bounds.size.width),
                             f32::from(bounds.size.height),
+                            meter_step,
                         );
                         let range = layout.page_range(page, strips.len());
                         geometry.set(Some(Geometry {
@@ -482,6 +585,7 @@ impl Render for MetersView {
 
         page_root
             .child(self.render_header(model, cx))
+            .child(legend())
             .child(bridge)
             .child(self.render_detail(model, cx))
     }
@@ -910,23 +1014,33 @@ impl BridgePaint<'_> {
             }
         }
 
+        // Slim strips are narrower than their number: then only every 2nd, 4th or 8th strip
+        // is numbered (1, 9, 17 ...), and that number may reach over its neighbours' chips.
+        let widest_number = self
+            .strips
+            .last()
+            .map(|s| measure(window, &s.number, &mono_bold, text::CAPTION))
+            .unwrap_or(0.0);
+        let stride = number_stride(widest_number, layout.pitch);
         for slot in 0..count {
             let index = self.range.start + slot;
             let strip = &self.strips[index];
             let parts = layout.strip_parts(slot);
             let center = ox + parts.header.x + parts.header.w / 2.0;
-            paint_text(
-                window,
-                cx,
-                &strip.number,
-                &mono_bold,
-                text::CAPTION,
-                strip.on_color,
-                center,
-                oy + parts.header.y,
-                parts.header.h,
-                Align::Center,
-            );
+            if index % stride == 0 {
+                paint_text(
+                    window,
+                    cx,
+                    &strip.number,
+                    &mono_bold,
+                    text::CAPTION,
+                    strip.on_color,
+                    center,
+                    oy + parts.header.y,
+                    parts.header.h,
+                    Align::Center,
+                );
+            }
             if strip.clip && parts.well.w >= meter::CLIP_TEXT_MIN_W {
                 paint_text(
                     window,
@@ -954,6 +1068,9 @@ impl BridgePaint<'_> {
                     parts.badge.h,
                     Align::Center,
                 );
+            }
+            if !layout.show_names {
+                continue;
             }
             let name_color = if self.selected == Some(index) {
                 color::TEXT

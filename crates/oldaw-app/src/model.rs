@@ -24,21 +24,22 @@ use crate::theme::timing;
 
 pub mod actions;
 
-/// The five destinations of the navigation rail.
+use crate::prefs::Prefs;
+
+/// The four destinations of the navigation rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ViewId {
     Meters,
+    /// The arrange view: track headers and lanes with waveforms on one time scale.
     Tracks,
-    Timeline,
     Session,
     Setup,
 }
 
 impl ViewId {
-    pub const ALL: [ViewId; 5] = [
+    pub const ALL: [ViewId; 4] = [
         ViewId::Meters,
         ViewId::Tracks,
-        ViewId::Timeline,
         ViewId::Session,
         ViewId::Setup,
     ];
@@ -47,7 +48,6 @@ impl ViewId {
         match self {
             ViewId::Meters => "Meters",
             ViewId::Tracks => "Tracks",
-            ViewId::Timeline => "Timeline",
             ViewId::Session => "Session",
             ViewId::Setup => "Setup",
         }
@@ -55,6 +55,13 @@ impl ViewId {
 
     /// Parse a command-line name (case-insensitive).
     pub fn parse(name: &str) -> Option<ViewId> {
+        // "timeline" and "arrange" are the Tracks view: the two were merged.
+        if ["timeline", "arrange"]
+            .iter()
+            .any(|alias| alias.eq_ignore_ascii_case(name))
+        {
+            return Some(ViewId::Tracks);
+        }
         ViewId::ALL
             .into_iter()
             .find(|v| v.label().eq_ignore_ascii_case(name))
@@ -198,6 +205,13 @@ pub struct AppModel {
     pub console_draft: ConsoleConfig,
     /// A loop start that was set before any loop end exists.
     pub loop_start_pending: Option<Frames>,
+    /// How many commands the engine has refused so far. A view that sends a stream of
+    /// commands (scrubbing) watches it and stops when it moves.
+    pub rejected_commands: u64,
+    /// Layout preferences of this computer (meter size, row height).
+    pub prefs: Prefs,
+    /// Where the preferences are saved; `None` = not saved (tests, plain demo runs).
+    pub prefs_path: Option<PathBuf>,
     /// Folder the New session dialog starts in when the command line or the environment
     /// names one (`--session-dir`, `OLDAW_SESSION_DIR`); it wins over the usual default.
     pub session_parent_override: Option<PathBuf>,
@@ -233,6 +247,9 @@ impl AppModel {
             pre_record_target: actions::PRE_RECORD_DEFAULT_SECS,
             console_draft: actions::default_console_config(),
             loop_start_pending: None,
+            rejected_commands: 0,
+            prefs: Prefs::default(),
+            prefs_path: None,
             session_parent_override: None,
         }
     }
@@ -530,6 +547,9 @@ impl AppModel {
     }
 
     fn show_alert(&mut self, alert: Alert, now: Instant) {
+        if alert.kind == AlertKind::CommandRejected {
+            self.rejected_commands += 1;
+        }
         let persistent = match alert.severity {
             Severity::Critical => true,
             // A refused command is feedback for a tap, not a standing condition.
@@ -1279,7 +1299,7 @@ mod tests {
 
     #[test]
     fn view_names_parse() {
-        assert_eq!(ViewId::parse("timeline"), Some(ViewId::Timeline));
+        assert_eq!(ViewId::parse("timeline"), Some(ViewId::Tracks));
         assert_eq!(ViewId::parse("SETUP"), Some(ViewId::Setup));
         assert_eq!(ViewId::parse("mixer"), None);
         assert_eq!(ViewId::ALL.len(), 5);

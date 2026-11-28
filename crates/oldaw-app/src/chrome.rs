@@ -196,34 +196,64 @@ impl StatusCluster {
 
     /// Width of one item and of the whole cluster for a window.
     pub fn widths(window: &Window) -> (f32, f32) {
-        let item = if is_compact(window) { 116.0 } else { 156.0 };
-        (item, 3.0 * item + 2.0 * space::S3)
+        if is_compact(window) {
+            (COMPACT_ITEM_W, 3.0 * COMPACT_ITEM_W + 2.0 * space::S3)
+        } else {
+            let total = WIDE_ROW.iter().sum::<f32>() + 3.0 * space::S3;
+            (WIDE_ROW[0], total)
+        }
     }
 }
+
+/// Compact window: a 3 x 2 grid of equal items.
+const COMPACT_ITEM_W: f32 = 116.0;
+/// Regular window, first row: disk, buffer, dropouts, load (each as wide as its longest
+/// text). The second row is the device, which gets all the room the console state leaves,
+/// so that "48 kHz · Dante Virtual Soundcard" is not cut short.
+const WIDE_ROW: [f32; 4] = [128.0, 104.0, 118.0, 110.0];
+const WIDE_CONSOLE_W: f32 = 150.0;
 
 impl Render for StatusCluster {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.model.read(cx);
         let status = &model.status;
         let compact = is_compact(window);
-        let (item_w, _) = Self::widths(window);
+        let (_, total_w) = Self::widths(window);
         let text_px = if compact { text::CAPTION } else { text::BODY };
-        let item =
-            |icon: Icon, value: String| StatusItem::new(icon, value).width(item_w).text_px(text_px);
+        // Widths by position: [disk, buffer, dropouts, load, device, console].
+        let widths = if compact {
+            [COMPACT_ITEM_W; 6]
+        } else {
+            [
+                WIDE_ROW[0],
+                WIDE_ROW[1],
+                WIDE_ROW[2],
+                WIDE_ROW[3],
+                total_w - WIDE_CONSOLE_W - space::S3,
+                WIDE_CONSOLE_W,
+            ]
+        };
+        let item = |slot: usize, icon: Icon, value: String| {
+            StatusItem::new(icon, value)
+                .width(widths[slot])
+                .text_px(text_px)
+        };
 
         let disk = item(
+            0,
             Icon::Disk,
             format::disk_remaining(status.disk_remaining_secs),
         )
         .mono(true)
         .urgency(format::disk_urgency(status.disk_remaining_secs));
         let buffer = item(
+            1,
             Icon::Buffer,
             format!("Buf {}", format::percent(status.capture_fill)),
         )
         .mono(true)
         .urgency(format::buffer_urgency(status.capture_fill));
-        let drops = item(Icon::Check, format::dropouts(status.dropouts))
+        let drops = item(2, Icon::Check, format::dropouts(status.dropouts))
             .mono(true)
             .urgency(if status.dropouts > 0 {
                 Urgency::Critical
@@ -231,6 +261,7 @@ impl Render for StatusCluster {
                 Urgency::Normal
             });
         let device = item(
+            4,
             Icon::Device,
             format::device_label(status.device, model.device_name(), status.sample_rate),
         )
@@ -240,6 +271,7 @@ impl Render for StatusCluster {
             DeviceState::Reconnecting => Urgency::Critical,
         });
         let console = item(
+            5,
             Icon::Console,
             format::console_label(status.console).to_string(),
         )
@@ -248,20 +280,32 @@ impl Render for StatusCluster {
             _ => Urgency::Normal,
         });
         let load = item(
+            3,
             Icon::Load,
             format!("Load {}", format::percent(status.callback_load)),
         )
         .mono(true);
 
         let row = || div().flex().flex_row().items_center().gap(px(space::S3));
+        let (first, second) = if compact {
+            (
+                row().child(disk).child(buffer).child(drops),
+                row().child(device).child(console).child(load),
+            )
+        } else {
+            (
+                row().child(disk).child(buffer).child(drops).child(load),
+                row().child(device).child(console),
+            )
+        };
         div()
             .size_full()
             .flex()
             .flex_col()
             .justify_center()
             .gap(px(space::S2))
-            .child(row().child(disk).child(buffer).child(drops))
-            .child(row().child(device).child(console).child(load))
+            .child(first)
+            .child(second)
     }
 }
 
@@ -284,7 +328,6 @@ fn nav_icon(view: ViewId) -> Icon {
     match view {
         ViewId::Meters => Icon::Meters,
         ViewId::Tracks => Icon::Tracks,
-        ViewId::Timeline => Icon::Timeline,
         ViewId::Session => Icon::Session,
         ViewId::Setup => Icon::Setup,
     }

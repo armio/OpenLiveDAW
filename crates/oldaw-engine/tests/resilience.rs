@@ -205,6 +205,8 @@ fn assert_take_is_whole(rig: &mut Rig) {
 #[test]
 fn a_lost_device_ends_the_take_cleanly() {
     let mut rig = Rig::new(config(0));
+    // This test is about the manual way back; automatic reconnection has its own.
+    rig.engine.set_reconnect_interval_for_test(None);
     rig.session_and_device(4);
     rig.record_frames(20_000);
     rig.sim.fail("cable pulled");
@@ -240,6 +242,7 @@ fn a_lost_device_ends_the_take_cleanly() {
 #[test]
 fn a_stalled_device_ends_the_take_cleanly() {
     let mut rig = Rig::new(config(0));
+    rig.engine.set_reconnect_interval_for_test(None);
     rig.session_and_device(4);
     rig.record_frames(20_000);
     // The device hangs for longer than the engine is willing to wait.

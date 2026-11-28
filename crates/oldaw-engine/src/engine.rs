@@ -2,6 +2,7 @@
 
 use crate::backend::AudioBackend;
 use crate::capture::CaptureShared;
+use crate::playback::PlaybackShared;
 use crossbeam_channel::{Receiver, Sender};
 use oldaw_core::engine_api::{
     ConsoleState, DeviceState, EngineCommand, EngineControl, EngineEvent, EngineStatus,
@@ -61,6 +62,8 @@ pub(crate) enum Msg {
     PauseWriter(Duration),
     /// Test hook, see [`Engine::abort_for_test`].
     Abort,
+    /// Test hook, see [`Engine::set_reconnect_interval_for_test`].
+    ReconnectInterval(Option<Duration>),
 }
 
 const UNKNOWN: u64 = u64::MAX;
@@ -70,6 +73,7 @@ pub(crate) struct DeviceSlots {
     pub input_meters: Arc<MeterBank>,
     pub output_meters: Arc<MeterBank>,
     pub capture: Option<Arc<CaptureShared>>,
+    pub playback: Option<Arc<PlaybackShared>>,
 }
 
 /// State published by the control thread for [`Engine::status`]. Everything is an
@@ -92,6 +96,8 @@ pub(crate) struct Shared {
     /// Device losses and stalls since the stream was opened.
     pub device_losses: AtomicU64,
     slots: RwLock<DeviceSlots>,
+    /// The loop range; held only to copy two numbers.
+    loop_range: Mutex<Option<(u64, u64)>>,
     stopped: Mutex<bool>,
     stopped_cv: Condvar,
 }
@@ -114,7 +120,9 @@ impl Shared {
                 input_meters: Arc::new(MeterBank::new(0)),
                 output_meters: Arc::new(MeterBank::new(0)),
                 capture: None,
+                playback: None,
             }),
+            loop_range: Mutex::new(None),
             stopped: Mutex::new(false),
             stopped_cv: Condvar::new(),
         }
@@ -170,7 +178,25 @@ impl Shared {
             input_meters: Arc::new(MeterBank::new(0)),
             output_meters: Arc::new(MeterBank::new(0)),
             capture: None,
+            playback: None,
         });
+    }
+
+    pub fn set_loop(&self, range: Option<(u64, u64)>) {
+        *self.loop_range.lock().unwrap_or_else(|e| e.into_inner()) = range;
+    }
+
+    pub fn loop_range(&self) -> Option<(u64, u64)> {
+        *self.loop_range.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Playback underruns of the open device (test and status use).
+    pub fn playback_underruns(&self) -> u64 {
+        let slots = self.slots.read().unwrap_or_else(|e| e.into_inner());
+        slots
+            .playback
+            .as_ref()
+            .map_or(0, |p| p.underruns.load(Ordering::Relaxed))
     }
 
     pub fn meters(&self) -> (Arc<MeterBank>, Arc<MeterBank>) {
@@ -193,7 +219,7 @@ impl Shared {
             console: ConsoleState::Disabled,
             position: self.playhead.load(Ordering::Relaxed),
             take_frames: 0,
-            loop_range: None,
+            loop_range: self.loop_range(),
             sample_rate: (rate != 0).then_some(rate),
             input_channels: self.input_channels.load(Ordering::Relaxed) as u16,
             output_channels: self.output_channels.load(Ordering::Relaxed) as u16,
@@ -221,6 +247,13 @@ impl Shared {
             status.dropouts += capture.overflow_events.load(Ordering::Relaxed)
                 + capture.xruns.load(Ordering::Relaxed);
             status.callback_load = capture.load();
+        }
+        if let Some(playback) = &slots.playback {
+            if transport == TransportState::Playing {
+                status.position = playback.playhead.load(Ordering::Acquire);
+            }
+            status.playback_fill = playback.fill();
+            status.dropouts += playback.underruns.load(Ordering::Relaxed);
         }
         status
     }
@@ -312,6 +345,20 @@ impl Engine {
     #[doc(hidden)]
     pub fn pause_writer_for_test(&self, duration: Duration) {
         let _ = self.inner.tx.send(Msg::PauseWriter(duration));
+    }
+
+    /// Test hook: how often a lost device is retried (`None`: never, so a test
+    /// can exercise the manual way back).
+    #[doc(hidden)]
+    pub fn set_reconnect_interval_for_test(&self, interval: Option<Duration>) {
+        let _ = self.inner.tx.send(Msg::ReconnectInterval(interval));
+    }
+
+    /// Test hook: blocks the output callback had to pad because the read-ahead
+    /// ring ran dry.
+    #[doc(hidden)]
+    pub fn playback_underruns_for_test(&self) -> u64 {
+        self.inner.shared.playback_underruns()
     }
 
     /// Test hook: end the engine threads the way a crash would. Files are not

@@ -414,6 +414,62 @@ impl AppModel {
         }
     }
 
+    // -------------------------------------------------------------- preferences
+
+    /// Read the preferences file and remember where to save changes.
+    pub fn load_prefs(&mut self, path: PathBuf) {
+        self.prefs = crate::prefs::Prefs::load(&path);
+        self.prefs_path = Some(path);
+    }
+
+    fn save_prefs(&self) {
+        if let Some(path) = self.prefs_path.as_ref()
+            && let Err(error) = self.prefs.save(path)
+        {
+            // Not worth an alert during a show: the choice still holds until the app quits.
+            eprintln!(
+                "openlivedaw: could not save preferences to {}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    /// [-] / [+] of the meter size stepper.
+    pub fn step_meter_size(&mut self, up: bool) {
+        let step = crate::meter_layout::step_strip_width(self.prefs.meter_step, up);
+        if step != self.prefs.meter_step {
+            self.prefs.meter_step = step;
+            self.save_prefs();
+        }
+    }
+
+    /// [-] / [+] of the row height stepper of the Tracks view.
+    pub fn step_row_height(&mut self, up: bool) {
+        let step = crate::arrange_layout::step_row_height(self.prefs.row_step, up);
+        if step != self.prefs.row_step {
+            self.prefs.row_step = step;
+            self.save_prefs();
+        }
+    }
+
+    /// One step of a scrub (drag in the ruler): like [`AppModel::locate`] without the
+    /// explanation, because the view has already said why a scrub cannot start.
+    pub fn locate_scrub(&mut self, position: Frames) {
+        if self.session.is_some() && !self.is_recording() {
+            self.engine.send(EngineCommand::Locate { position });
+        }
+    }
+
+    /// Set the loop to a range drawn or adjusted in the loop strip.
+    pub fn set_loop_range(&mut self, range: (Frames, Frames)) {
+        if self.session.is_none() || range.1 <= range.0 {
+            return;
+        }
+        self.loop_start_pending = None;
+        self.engine
+            .send(EngineCommand::SetLoop { range: Some(range) });
+    }
+
     /// The loop as the timeline should draw it: the active range, or a start waiting for
     /// its end.
     pub fn loop_display(&self) -> (Option<(Frames, Frames)>, Option<Frames>) {

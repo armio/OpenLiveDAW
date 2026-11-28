@@ -9,10 +9,10 @@ use crate::components::{Button, ButtonVariant, empty_state};
 use crate::model::{AppModel, ViewId};
 use crate::theme::space;
 
+pub mod arrange;
 pub mod meters;
 pub mod session;
 pub mod setup;
-pub mod timeline;
 pub mod tracks;
 
 /// The padded column every view is built in.

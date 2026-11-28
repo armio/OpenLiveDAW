@@ -1504,8 +1504,33 @@ mod tests {
                 };
                 assert_eq!(v, want, "frame {abs} of channel {channel}");
             }
+            // The peak file describes exactly this audio: pre-roll, live audio and
+            // the silence in place of the dropped blocks.
+            let stored: Vec<f32> = samples
+                .iter()
+                .map(|&v| oldaw_bwf::pcm24_to_f32(v))
+                .collect();
+            let mut want = Vec::new();
+            let mut acc = oldaw_core::peaks::PeakAccumulator::new(DEFAULT_FRAMES_PER_PEAK);
+            acc.push(&stored, &mut want);
+            acc.flush(&mut want);
+            let peak_path = path
+                .parent()
+                .unwrap()
+                .join("Peaks")
+                .join(path.with_extension("olpk").file_name().unwrap());
+            let mut reader = oldaw_core::peaks::PeakReader::open(&peak_path).unwrap();
+            assert_eq!(reader.sample_rate(), 48_000);
+            assert_eq!(reader.frames_per_peak(), DEFAULT_FRAMES_PER_PEAK);
+            let mut got = Vec::new();
+            reader.read_new(&mut got).unwrap();
+            assert_eq!(got.len() as u64, frames.div_ceil(1024));
+            assert_eq!(got, want, "peaks of channel {channel}");
         }
         assert_eq!(std::fs::read(&paths[2]).unwrap(), b"occupied");
+        // A file that could not be created has no peaks either.
+        let peaks_dir = paths[2].parent().unwrap().join("Peaks");
+        assert_eq!(std::fs::read_dir(&peaks_dir).unwrap().count(), 2);
 
         // What came after the take is in the pre-record buffer, and a second Stop is
         // answered politely.
