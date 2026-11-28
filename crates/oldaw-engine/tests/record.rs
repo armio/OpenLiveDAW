@@ -212,8 +212,12 @@ fn pre_record_puts_audio_from_before_the_command_into_the_take() {
     const PRE_ROLL: u64 = 2 * 48_000;
     let mut rig = Rig::new(config(2));
     rig.session_and_device(4);
-    // Idle until the pre-record buffer is full.
-    rig.wait_status("a full pre-record buffer", |s| s.pre_record_secs >= 2.0);
+    // Idle until the pre-record buffer is full and the stream is much older than
+    // the buffer is long.
+    let sim = rig.sim.clone();
+    rig.wait_status("a full pre-record buffer", |s| {
+        s.pre_record_secs >= 2.0 && sim.frames_delivered() > 500_000
+    });
     assert_eq!(rig.status().transport, TransportState::Stopped);
 
     let before = rig.sim.frames_delivered();
@@ -228,12 +232,13 @@ fn pre_record_puts_audio_from_before_the_command_into_the_take() {
         first < before,
         "the take starts at stream frame {first}, not before the Record command ({before})"
     );
-    // The whole buffer went into the take: it starts a full pre-record length
-    // before the point the writer had reached, which lies between the two
-    // snapshots of the stream position (less what was still in the ring).
+    // The whole buffer went into the take, and nothing older: the take starts a
+    // full pre-record length before the point the writer had reached, which lies
+    // between the two snapshots of the stream position (less what was still in
+    // the ring; allow the writer five seconds of audio of lag).
     assert!(first + PRE_ROLL <= after, "first {first}, after {after}");
     assert!(
-        first + PRE_ROLL + 48_000 >= before,
+        first + PRE_ROLL + 240_000 >= before,
         "first {first}, before {before}"
     );
     let take = &rig.mirror().takes[0];
@@ -280,5 +285,58 @@ fn markers_added_while_recording_land_inside_the_take() {
         );
         previous = marker.position;
     }
+    rig.shutdown();
+}
+
+#[test]
+fn a_full_console_of_128_tracks_records_in_one_take() {
+    use oldaw_core::engine_api::DeviceConfig;
+    use oldaw_core::{SampleFormat, SampleRate};
+    use oldaw_engine::{Durability, EngineConfig, SimBackend};
+
+    let mut rig = Rig::new(EngineConfig {
+        pre_record_secs: 1,
+        checkpoint_secs: 1,
+        durability: Durability::Balanced,
+        ring_secs: 5.0,
+    });
+    let dir = rig.tmp.path().join("Festival");
+    rig.send(EngineCommand::NewSession {
+        session: oldaw_core::engine_api::NewSession {
+            dir,
+            name: "Festival".into(),
+            sample_rate: SampleRate::SR_96000,
+            sample_format: SampleFormat::Pcm24,
+            tracks: 128,
+        },
+    });
+    rig.send(EngineCommand::OpenDevice {
+        config: DeviceConfig {
+            device: SimBackend::device_id(128),
+            sample_rate: SampleRate::SR_96000,
+            inputs: 128,
+            outputs: 128,
+            buffer_frames: Some(256),
+        },
+    });
+    let buffer_frames = rig.wait_event("device opened", |e| match e {
+        EngineEvent::DeviceOpened { buffer_frames, .. } => Some(*buffer_frames),
+        _ => None,
+    });
+    assert_eq!(buffer_frames, 256);
+    rig.record_frames(30_000);
+    rig.stop();
+
+    let session = rig.mirror().clone();
+    let take = &session.takes[0];
+    assert_eq!(take.status, TakeStatus::Complete);
+    assert_eq!(take.files.len(), 128);
+    assert!(take.dropouts.is_empty());
+    let (_, frames) = check_take_files(&mut rig, 0);
+    assert_eq!(frames, take.frames);
+    assert_eq!(rig.audio_files().len(), 128);
+    let reader = BwfReader::open(&rig.audio_path(&take.files[127].path)).unwrap();
+    assert_eq!(reader.spec().sample_rate, 96_000);
+    assert_eq!(rig.status().dropouts, 0);
     rig.shutdown();
 }

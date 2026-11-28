@@ -18,6 +18,7 @@ chrono.workspace = true
 uuid.workspace = true
 # Already in gpui 0.2.2's dependency graph (zero extra compile cost).
 log = "0.4"
+unicode-segmentation = "1.12"
 # Not used directly: a resolver guard. gpui 0.2.2 -> zed-async-tar -> xattr 0.2.3 needs
 # `libc::ENOATTR`, which libc 0.2.190 removed on Linux, so any newer libc in Cargo.lock breaks the
 # gpui build. This cap keeps the workspace on a libc that works for both gpui and cpal/alsa

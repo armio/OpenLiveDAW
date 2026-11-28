@@ -18,11 +18,11 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
     KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
     Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle,
-    Window, actions, div, fill, point, prelude::*, px, relative, rgb, rgba, size,
+    Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::theme;
+use crate::theme::{self, color, radius, space, text};
 
 actions!(
     text_input,
@@ -113,11 +113,19 @@ impl TextInput {
         self.content.clone()
     }
 
-    pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+    /// Start a new entry: `text` is shown fully selected, so typing replaces it.
+    pub fn reset(
+        &mut self,
+        text: impl Into<SharedString>,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         self.content = text.into();
-        self.selected_range = self.content.len()..self.content.len();
+        self.placeholder = placeholder.into();
+        self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
         self.marked_range = None;
+        self.is_selecting = false;
         cx.notify();
     }
 
@@ -504,7 +512,7 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), rgb(theme::TEXT_DIM).into())
+            (input.placeholder.clone(), color::TEXT_DISABLED.into())
         } else {
             (content, style.color)
         };
@@ -558,7 +566,7 @@ impl Element for TextElement {
                         point(bounds.left() + cursor_pos, bounds.top()),
                         size(px(2.), bounds.bottom() - bounds.top()),
                     ),
-                    rgb(theme::ACCENT),
+                    color::ACCENT,
                 )),
             )
         } else {
@@ -574,7 +582,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    rgba(0x3d8bfd60),
+                    theme::alpha(color::ACCENT, 0.35),
                 )),
                 None,
             )
@@ -651,20 +659,16 @@ impl Render for TextInput {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .flex()
             .items_center()
-            .h(px(theme::TOUCH))
+            .h(px(theme::size::CONTROL_H))
             .w_full()
-            .px_3()
-            .rounded_md()
+            .px(px(space::S4))
+            .rounded(px(radius::CONTROL))
             .border_2()
-            .border_color(rgb(if focused {
-                theme::ACCENT
-            } else {
-                theme::BORDER
-            }))
-            .bg(rgb(theme::BG))
-            .text_size(px(18.))
-            .line_height(px(24.))
-            .text_color(rgb(theme::TEXT))
+            .border_color(if focused { color::ACCENT } else { color::BORDER })
+            .bg(color::SURFACE_SUNKEN)
+            .text_size(px(text::LABEL))
+            .line_height(px(text::LABEL * 1.4))
+            .text_color(color::TEXT)
             .overflow_hidden()
             .child(TextElement { input: cx.entity() })
     }

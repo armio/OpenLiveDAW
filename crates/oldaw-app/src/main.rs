@@ -8,11 +8,14 @@ mod assets;
 mod chrome;
 mod components;
 mod demo_engine;
+mod file_dialog;
 mod format;
 mod meter_layout;
 mod model;
 mod shell;
+mod text_input;
 mod theme;
+mod timeline_layout;
 mod views;
 
 use std::sync::Arc;
@@ -37,6 +40,8 @@ Options:
   --tracks N            Demo: number of tracks, 1-512 (default 48)
   --empty               Demo: start without the two example takes and their markers
   --demo-alerts         Demo: raise one toast, one warning and one dropout after start
+  --no-session          Demo: start without a session (shows the empty state)
+  --no-device           Demo: start without an open audio device
   --view NAME           Start on a view: meters, tracks, timeline, session, setup
   --window-size WxH     Initial window size in logical pixels (default 1440x900)
   -h, --help            Show this help
@@ -52,6 +57,8 @@ struct Options {
     tracks: u16,
     prepopulate: bool,
     demo_alerts: bool,
+    open_session: bool,
+    open_device: bool,
     view: ViewId,
     window_size: (f32, f32),
 }
@@ -63,6 +70,8 @@ impl Default for Options {
             tracks: 48,
             prepopulate: true,
             demo_alerts: false,
+            open_session: true,
+            open_device: true,
             view: ViewId::Meters,
             window_size: (theme::size::WINDOW_W, theme::size::WINDOW_H),
         }
@@ -92,6 +101,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Invocation, Stri
             "--demo" => options.demo = true,
             "--empty" => options.prepopulate = false,
             "--demo-alerts" => options.demo_alerts = true,
+            "--no-session" => options.open_session = false,
+            "--no-device" => options.open_device = false,
             "--tracks" => {
                 let text = value("--tracks")?;
                 options.tracks = text
@@ -145,16 +156,28 @@ fn init_logging() {
     }
 }
 
-/// Create the engine. `--demo` forces the demo engine; it is also the only one so far.
-fn create_engine(options: &Options) -> Arc<dyn EngineControl> {
+/// The engine the UI talks to, and whether it is the in-memory demo (the UI then stubs the
+/// platform file dialogs, because the demo has no disk).
+struct EngineChoice {
+    engine: Arc<dyn EngineControl>,
+    is_demo: bool,
+}
+
+/// Create the engine. This is the ONLY place an engine is constructed: the real audio engine
+/// is to be selected here, behind the same trait. `--demo` forces the demo engine; it is
+/// also the only one so far.
+fn create_engine(options: &Options) -> EngineChoice {
     if !options.demo {
         log::info!("no audio engine is built in yet; using the demo engine");
     }
-    DemoEngine::start(DemoConfig {
+    let engine = DemoEngine::start(DemoConfig {
         tracks: options.tracks,
         prepopulate: options.prepopulate,
         script: if options.demo_alerts { DemoConfig::sample_alert_script() } else { Vec::new() },
-    })
+        open_session: options.open_session,
+        open_device: options.open_device,
+    });
+    EngineChoice { engine, is_demo: true }
 }
 
 fn main() {
@@ -170,10 +193,11 @@ fn main() {
         }
     };
     init_logging();
-    let engine = create_engine(&options);
+    let EngineChoice { engine, is_demo } = create_engine(&options);
 
     Application::new().with_assets(assets::Assets).run(move |cx: &mut App| {
         shell::bind_keys(cx);
+        text_input::bind_keys(cx);
         // The window is the application: closing it quits.
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
@@ -201,6 +225,7 @@ fn main() {
         let opened = cx.open_window(window_options, move |window, cx| {
             let model = cx.new(|_| {
                 let mut model = AppModel::new(engine);
+                model.demo_mode = is_demo;
                 model.set_view(start_view);
                 model
             });
@@ -241,6 +266,8 @@ mod tests {
             "128",
             "--empty",
             "--demo-alerts",
+            "--no-session",
+            "--no-device",
             "--view",
             "Tracks",
             "--window-size",
@@ -253,6 +280,8 @@ mod tests {
                 tracks: 128,
                 prepopulate: false,
                 demo_alerts: true,
+                open_session: false,
+                open_device: false,
                 view: ViewId::Tracks,
                 window_size: (1920.0, 1080.0),
             }))

@@ -142,7 +142,17 @@ pub mod size {
     /// Minimum width of a dialog button.
     pub const DIALOG_BTN_MIN_W: f32 = 140.0;
     pub const DIALOG_W: f32 = 520.0;
-    pub const TOAST_MAX_W: f32 = 640.0;
+    pub const TOAST_MAX_W: f32 = 720.0;
+    /// Width of an action button inside a toast.
+    pub const TOAST_ACTION_W: f32 = 104.0;
+    /// Width of the label column of a fact row.
+    pub const FACT_LABEL_W: f32 = 120.0;
+    /// Width of the value between the two buttons of a stepper.
+    pub const STEPPER_VALUE_W: f32 = 88.0;
+    /// Width of the marker list beside the timeline.
+    pub const SIDE_LIST_W: f32 = 340.0;
+    /// Width of the column of page buttons beside a list.
+    pub const PAGE_COLUMN_W: f32 = 96.0;
     pub const FOCUS_RING: f32 = 2.0;
     /// Pointer travel before a press becomes a drag.
     pub const DRAG_THRESHOLD: f32 = 6.0;

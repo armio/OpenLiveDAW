@@ -27,8 +27,8 @@ pub const NEW_SESSION_TRACK_STEP: u16 = 8;
 /// Largest track count offered in the New session dialog.
 pub const NEW_SESSION_MAX_TRACKS: u16 = 128;
 /// Sample rates offered for a new session.
-pub const NEW_SESSION_RATES: [SampleRate; 4] =
-    [SampleRate::SR_44100, SampleRate::SR_48000, SampleRate::SR_88200, SampleRate::SR_96000];
+pub const NEW_SESSION_RATES: [SampleRate; 3] =
+    [SampleRate::SR_44100, SampleRate::SR_48000, SampleRate::SR_96000];
 /// Console protocols offered in Setup: `(identifier, label, default port)`.
 pub const CONSOLE_PROTOCOLS: [(&str, &str, u16); 2] =
     [("yamaha-rcp", "Yamaha RCP", 49280), ("osc", "OSC", 10023)];

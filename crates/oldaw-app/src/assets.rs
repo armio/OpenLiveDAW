@@ -11,7 +11,7 @@ use gpui::{AssetSource, Result, SharedString};
 /// The embedded asset source.
 pub struct Assets;
 
-/// Every icon of the application (a few are for views that are not built yet).
+/// Every icon of the application.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -42,12 +42,27 @@ pub enum Icon {
     Tracks,
     Undo,
     Unlock,
+    Plus,
+    Minus,
+    Edit,
+    Trash,
+    ChevronUp,
+    ChevronDown,
+    RadioOn,
+    RadioOff,
+    CheckboxOn,
+    CheckboxOff,
+    Loop,
+    Refresh,
+    Export,
+    Save,
+    Fit,
 }
 
 impl Icon {
     /// All icons, for tests and galleries.
     #[cfg(test)]
-    pub const ALL: [Icon; 27] = [
+    pub const ALL: [Icon; 42] = [
         Icon::Alert,
         Icon::Buffer,
         Icon::Check,
@@ -75,6 +90,21 @@ impl Icon {
         Icon::Tracks,
         Icon::Undo,
         Icon::Unlock,
+        Icon::Plus,
+        Icon::Minus,
+        Icon::Edit,
+        Icon::Trash,
+        Icon::ChevronUp,
+        Icon::ChevronDown,
+        Icon::RadioOn,
+        Icon::RadioOff,
+        Icon::CheckboxOn,
+        Icon::CheckboxOff,
+        Icon::Loop,
+        Icon::Refresh,
+        Icon::Export,
+        Icon::Save,
+        Icon::Fit,
     ];
 
     /// Asset path of the icon.
@@ -107,6 +137,21 @@ impl Icon {
             Icon::Tracks => "icons/tracks.svg",
             Icon::Undo => "icons/undo.svg",
             Icon::Unlock => "icons/unlock.svg",
+            Icon::Plus => "icons/plus.svg",
+            Icon::Minus => "icons/minus.svg",
+            Icon::Edit => "icons/edit.svg",
+            Icon::Trash => "icons/trash.svg",
+            Icon::ChevronUp => "icons/chevron-up.svg",
+            Icon::ChevronDown => "icons/chevron-down.svg",
+            Icon::RadioOn => "icons/radio-on.svg",
+            Icon::RadioOff => "icons/radio-off.svg",
+            Icon::CheckboxOn => "icons/checkbox-on.svg",
+            Icon::CheckboxOff => "icons/checkbox-off.svg",
+            Icon::Loop => "icons/loop.svg",
+            Icon::Refresh => "icons/refresh.svg",
+            Icon::Export => "icons/export.svg",
+            Icon::Save => "icons/save.svg",
+            Icon::Fit => "icons/fit.svg",
         }
     }
 }
@@ -139,6 +184,21 @@ const FILES: &[(&str, &[u8])] = &[
     ("icons/tracks.svg", include_bytes!("../assets/icons/tracks.svg")),
     ("icons/undo.svg", include_bytes!("../assets/icons/undo.svg")),
     ("icons/unlock.svg", include_bytes!("../assets/icons/unlock.svg")),
+    ("icons/plus.svg", include_bytes!("../assets/icons/plus.svg")),
+    ("icons/minus.svg", include_bytes!("../assets/icons/minus.svg")),
+    ("icons/edit.svg", include_bytes!("../assets/icons/edit.svg")),
+    ("icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),
+    ("icons/chevron-up.svg", include_bytes!("../assets/icons/chevron-up.svg")),
+    ("icons/chevron-down.svg", include_bytes!("../assets/icons/chevron-down.svg")),
+    ("icons/radio-on.svg", include_bytes!("../assets/icons/radio-on.svg")),
+    ("icons/radio-off.svg", include_bytes!("../assets/icons/radio-off.svg")),
+    ("icons/checkbox-on.svg", include_bytes!("../assets/icons/checkbox-on.svg")),
+    ("icons/checkbox-off.svg", include_bytes!("../assets/icons/checkbox-off.svg")),
+    ("icons/loop.svg", include_bytes!("../assets/icons/loop.svg")),
+    ("icons/refresh.svg", include_bytes!("../assets/icons/refresh.svg")),
+    ("icons/export.svg", include_bytes!("../assets/icons/export.svg")),
+    ("icons/save.svg", include_bytes!("../assets/icons/save.svg")),
+    ("icons/fit.svg", include_bytes!("../assets/icons/fit.svg")),
 ];
 
 impl AssetSource for Assets {

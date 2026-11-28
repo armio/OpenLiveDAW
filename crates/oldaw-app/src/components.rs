@@ -749,21 +749,23 @@ pub struct ToastCard {
     id: ElementId,
     tone: Tone,
     text: SharedString,
-    action: Option<(SharedString, ClickHandler)>,
+    actions: Vec<(SharedString, Icon, ClickHandler)>,
     on_dismiss: Option<ClickHandler>,
 }
 
 impl ToastCard {
     pub fn new(id: impl Into<ElementId>, tone: Tone, text: impl Into<SharedString>) -> Self {
-        ToastCard { id: id.into(), tone, text: text.into(), action: None, on_dismiss: None }
+        ToastCard { id: id.into(), tone, text: text.into(), actions: Vec::new(), on_dismiss: None }
     }
 
+    /// Add an action button (Undo, Rename). At most two fit.
     pub fn action(
         mut self,
         label: impl Into<SharedString>,
+        icon: Icon,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.action = Some((label.into(), Box::new(handler)));
+        self.actions.push((label.into(), icon, Box::new(handler)));
         self
     }
 
@@ -794,7 +796,7 @@ impl RenderOnce for ToastCard {
             .min_h(px(size::CONTROL_H))
             .max_w(px(size::TOAST_MAX_W))
             .pl(px(space::S4))
-            .pr(px(if self.action.is_some() { space::S1 } else { space::S4 }))
+            .pr(px(if self.actions.is_empty() { space::S4 } else { space::S1 }))
             .py(px(space::S1))
             .rounded(px(radius::CARD))
             .bg(color::SURFACE_RAISED)
@@ -805,12 +807,12 @@ impl RenderOnce for ToastCard {
             .text_color(color::TEXT)
             .child(icon(tone_icon, size::ICON, self.tone.on_surface()))
             .child(div().flex_1().min_w_0().child(self.text))
-            .children(self.action.map(|(label, handler)| {
-                Button::new("toast-action")
+            .children(self.actions.into_iter().enumerate().map(|(index, (label, action_icon, handler))| {
+                Button::new(("toast-action", index))
                     .label(label)
-                    .icon(Icon::Undo)
+                    .icon(action_icon)
                     .size(ButtonSize::Compact)
-                    .min_width(96.0)
+                    .min_width(size::TOAST_ACTION_W)
                     .on_click(handler)
             }))
     }
@@ -907,4 +909,151 @@ pub fn empty_state(
             .child(div().text_size(px(text::BODY)).text_color(color::TEXT_MUTED).child(body.into()))
             .child(div().flex().flex_row().gap(px(space::S4)).children(actions)),
     )
+}
+
+// ---------------------------------------------------------------- cards and form parts
+
+/// A titled card: the container of every group of settings or facts.
+pub fn card(title: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::S3))
+        .p(px(space::S4))
+        .rounded(px(radius::CARD))
+        .bg(color::SURFACE)
+        .border_1()
+        .border_color(color::BORDER)
+        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).child(title.into()))
+}
+
+/// The heading of a view: title, a muted summary, then the view's buttons.
+pub fn view_header(title: impl Into<SharedString>, summary: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S3))
+        .min_h(px(size::CONTROL_H))
+        .child(div().flex_none().text_size(px(text::TITLE)).font_weight(FontWeight::BOLD).child(title.into()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(text::BODY))
+                .text_color(color::TEXT_MUTED)
+                .child(summary.into()),
+        )
+}
+
+/// A caption above or beside a control.
+pub fn field_label(label: impl Into<SharedString>) -> Div {
+    div().flex_none().text_size(px(text::CAPTION)).text_color(color::TEXT_MUTED).child(label.into())
+}
+
+/// One fact: a muted label and its value on one line.
+pub fn fact(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_baseline()
+        .gap(px(space::S3))
+        .child(field_label(label).w(px(size::FACT_LABEL_W)))
+        .child(div().flex_1().min_w_0().text_size(px(text::BODY)).child(value.into()))
+}
+
+/// One option of an exclusive group. The radio glyph carries the state, so the choice does
+/// not depend on colour, and the glyph is always there, so the size never changes.
+pub fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, selected: bool) -> Button {
+    Button::new(id)
+        .label(label)
+        .icon(if selected { Icon::RadioOn } else { Icon::RadioOff })
+        .selected(selected)
+}
+
+/// An on/off option: the checkbox glyph and the border carry the state.
+pub fn check_option(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Button {
+    Button::new(id)
+        .label(label)
+        .icon(if on { Icon::CheckboxOn } else { Icon::CheckboxOff })
+        .selected(on)
+}
+
+/// A value with a minus button and a plus button (the touch replacement for a spin box).
+pub fn stepper(
+    id: &'static str,
+    value: impl Into<SharedString>,
+    can_decrease: bool,
+    can_increase: bool,
+    on_decrease: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_increase: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S2))
+        .child(
+            Button::new((id, 0usize))
+                .icon(Icon::Minus)
+                .min_width(size::CONTROL_H)
+                .disabled(!can_decrease)
+                .on_click(on_decrease),
+        )
+        .child(
+            numeric(value)
+                .flex()
+                .justify_center()
+                .min_w(px(size::STEPPER_VALUE_W))
+                .text_size(px(text::LABEL))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(
+            Button::new((id, 1usize))
+                .icon(Icon::Plus)
+                .min_width(size::CONTROL_H)
+                .disabled(!can_increase)
+                .on_click(on_increase),
+        )
+}
+
+/// A tappable field that shows a value and opens the text entry dialog for it.
+pub fn field_button(
+    id: impl Into<ElementId>,
+    value: impl Into<SharedString>,
+    placeholder: impl Into<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let value: SharedString = value.into();
+    let empty = value.is_empty();
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S2))
+        .h(px(size::CONTROL_H))
+        .px(px(space::S4))
+        .rounded(px(radius::CONTROL))
+        .border_2()
+        .border_color(color::BORDER)
+        .bg(color::SURFACE_SUNKEN)
+        .cursor_pointer()
+        .active(|style| style.bg(color::SURFACE_PRESSED))
+        .on_click(on_click)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(text::LABEL))
+                .text_color(if empty { color::TEXT_DISABLED } else { color::TEXT })
+                .child(if empty { placeholder.into() } else { value }),
+        )
+        .child(icon(Icon::Edit, size::ICON_SM, color::TEXT_MUTED))
 }
