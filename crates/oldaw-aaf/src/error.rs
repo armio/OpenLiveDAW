@@ -16,7 +16,9 @@ pub enum AafError {
     InvalidSampleRate(u32),
 
     /// The timecode settings are not representable.
-    #[error("invalid timecode: {fps} fps, drop-frame {drop} (drop-frame needs 30 or 60 fps; fps must be non-zero)")]
+    #[error(
+        "invalid timecode: {fps} fps, drop-frame {drop} (drop-frame needs 30 or 60 fps; fps must be non-zero)"
+    )]
     InvalidTimecode {
         /// Nominal frames per second.
         fps: u16,
@@ -61,7 +63,9 @@ pub enum AafError {
     },
 
     /// A clip refers to a source that does not exist.
-    #[error("track {track} clip {clip} refers to source {source_index}, but there are only {sources} sources")]
+    #[error(
+        "track {track} clip {clip} refers to source {source_index}, but there are only {sources} sources"
+    )]
     BadSourceIndex {
         /// Track index.
         track: usize,
@@ -83,7 +87,9 @@ pub enum AafError {
     },
 
     /// A clip reads beyond the end of its source file.
-    #[error("track {track} clip {clip} reads samples {offset}..{end} of a source that is {source_length} samples long")]
+    #[error(
+        "track {track} clip {clip} reads samples {offset}..{end} of a source that is {source_length} samples long"
+    )]
     ClipOutsideSource {
         /// Track index.
         track: usize,
@@ -98,7 +104,9 @@ pub enum AafError {
     },
 
     /// Clips of a track must be sorted by start and must not overlap.
-    #[error("track {track} clip {clip} starts at {start}, before the previous clip ends at {previous_end} (clips must be sorted and non-overlapping)")]
+    #[error(
+        "track {track} clip {clip} starts at {start}, before the previous clip ends at {previous_end} (clips must be sorted and non-overlapping)"
+    )]
     ClipsOverlapOrUnsorted {
         /// Track index.
         track: usize,
@@ -116,7 +124,9 @@ pub enum AafError {
     OutOfRange(&'static str),
 
     /// A string or byte value exceeds the 65535-byte limit of one property.
-    #[error("value of property 0x{pid:04x} is too long (limit 65535 bytes; strings 32766 UTF-16 units)")]
+    #[error(
+        "value of property 0x{pid:04x} is too long (limit 65535 bytes; strings 32766 UTF-16 units)"
+    )]
     ValueTooLong {
         /// Local property id.
         pid: u16,

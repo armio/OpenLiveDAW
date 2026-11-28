@@ -83,7 +83,10 @@ impl<'a> Reader<'a> {
             }
             2 => {
                 let n = self.u32()? as usize;
-                Ok(("properties".to_string(), Node::Stream(self.take(n)?.to_vec())))
+                Ok((
+                    "properties".to_string(),
+                    Node::Stream(self.take(n)?.to_vec()),
+                ))
             }
             _ => Err(corrupt()),
         }

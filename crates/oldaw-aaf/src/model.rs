@@ -117,7 +117,9 @@ pub struct AafTimestamp {
 impl AafTimestamp {
     /// The current time (UTC).
     pub fn now() -> Self {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         let mut t = Self::from_unix_seconds(now.as_secs() as i64);
         t.hundredths = (now.subsec_millis() / 10) as u8;
         t
@@ -155,7 +157,11 @@ impl AafTimestamp {
             && self.minute < 60
             && self.second < 60
             && self.hundredths < 100;
-        if ok { Ok(()) } else { Err(AafError::InvalidTimestamp) }
+        if ok {
+            Ok(())
+        } else {
+            Err(AafError::InvalidTimestamp)
+        }
     }
 
     /// On-disk layout: `i16 year, u8 month, u8 day, u8 hour, u8 minute, u8 second, u8 fraction`.
@@ -292,14 +298,20 @@ impl AafComposition {
         for (ti, track) in self.tracks.iter().enumerate() {
             let mut previous_end: u64 = 0;
             for (ci, clip) in track.clips.iter().enumerate() {
-                let source = self.sources.get(clip.source).ok_or(AafError::BadSourceIndex {
-                    track: ti,
-                    clip: ci,
-                    source_index: clip.source,
-                    sources: self.sources.len(),
-                })?;
+                let source = self
+                    .sources
+                    .get(clip.source)
+                    .ok_or(AafError::BadSourceIndex {
+                        track: ti,
+                        clip: ci,
+                        source_index: clip.source,
+                        sources: self.sources.len(),
+                    })?;
                 if clip.length == 0 {
-                    return Err(AafError::EmptyClip { track: ti, clip: ci });
+                    return Err(AafError::EmptyClip {
+                        track: ti,
+                        clip: ci,
+                    });
                 }
                 let source_end = clip
                     .source_offset
@@ -339,12 +351,14 @@ impl AafComposition {
         }
         // the timecode track covers the same span, counted in frames
         let (num, den) = timecode_rate(self.timecode_fps, self.timecode_drop);
-        let frames = (u128::from(total) * num as u128)
-            .div_ceil(u128::from(self.sample_rate) * den as u128);
+        let frames =
+            (u128::from(total) * num as u128).div_ceil(u128::from(self.sample_rate) * den as u128);
         if frames > MAX as u128 {
             return Err(AafError::OutOfRange("composition length"));
         }
-        Ok(Validated { total_length: total })
+        Ok(Validated {
+            total_length: total,
+        })
     }
 }
 
@@ -355,13 +369,22 @@ mod tests {
     #[test]
     fn unix_time_conversion() {
         let t = AafTimestamp::from_unix_seconds(0);
-        assert_eq!((t.year, t.month, t.day, t.hour, t.minute, t.second), (1970, 1, 1, 0, 0, 0));
+        assert_eq!(
+            (t.year, t.month, t.day, t.hour, t.minute, t.second),
+            (1970, 1, 1, 0, 0, 0)
+        );
         // 2026-11-28T12:34:56Z
         let t = AafTimestamp::from_unix_seconds(1_795_869_296);
-        assert_eq!((t.year, t.month, t.day, t.hour, t.minute, t.second), (2026, 11, 28, 12, 34, 56));
+        assert_eq!(
+            (t.year, t.month, t.day, t.hour, t.minute, t.second),
+            (2026, 11, 28, 12, 34, 56)
+        );
         // leap day
         let t = AafTimestamp::from_unix_seconds(1_709_251_199);
-        assert_eq!((t.year, t.month, t.day, t.hour, t.minute, t.second), (2024, 2, 29, 23, 59, 59));
+        assert_eq!(
+            (t.year, t.month, t.day, t.hour, t.minute, t.second),
+            (2024, 2, 29, 23, 59, 59)
+        );
         assert_eq!(t.to_bytes(), [0xe8, 0x07, 2, 29, 23, 59, 59, 0]);
         assert!(AafTimestamp::now().validate().is_ok());
     }

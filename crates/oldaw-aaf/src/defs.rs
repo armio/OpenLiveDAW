@@ -4,21 +4,38 @@
 use crate::om::{Auid, auid};
 
 const fn class(n: u16) -> Auid {
-    auid(0x0d01_0101, 0x0101, n << 8, [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01])
+    auid(
+        0x0d01_0101,
+        0x0101,
+        n << 8,
+        [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01],
+    )
 }
 const fn label(d1: u32, d2: u16, d3: u16, last: u8) -> Auid {
     auid(d1, d2, d3, [0x06, 0x0e, 0x2b, 0x34, 0x04, 0x01, 0x01, last])
 }
 
 /// CLSID in the compound file header for 512-byte-sector AAF files ("AAFB").
-pub(crate) const FILE_KIND_512: Auid =
-    auid(0x4246_4141, 0x000d, 0x4d4f, [0x06, 0x0e, 0x2b, 0x34, 0x01, 0x01, 0x01, 0xff]);
+pub(crate) const FILE_KIND_512: Auid = auid(
+    0x4246_4141,
+    0x000d,
+    0x4d4f,
+    [0x06, 0x0e, 0x2b, 0x34, 0x01, 0x01, 0x01, 0xff],
+);
 /// CLSID in the compound file header for 4096-byte-sector AAF files.
-pub(crate) const FILE_KIND_4K: Auid =
-    auid(0x0d01_0201, 0x0200, 0x0000, [0x06, 0x0e, 0x2b, 0x34, 0x03, 0x02, 0x01, 0x01]);
+pub(crate) const FILE_KIND_4K: Auid = auid(
+    0x0d01_0201,
+    0x0200,
+    0x0000,
+    [0x06, 0x0e, 0x2b, 0x34, 0x03, 0x02, 0x01, 0x01],
+);
 /// CLSID of the root storage (the AAF `Root` class).
-pub(crate) const CLASS_ROOT: Auid =
-    auid(0xb3b3_98a5, 0x1c90, 0x11d4, [0x80, 0x53, 0x08, 0x00, 0x36, 0x21, 0x08, 0x04]);
+pub(crate) const CLASS_ROOT: Auid = auid(
+    0xb3b3_98a5,
+    0x1c90,
+    0x11d4,
+    [0x80, 0x53, 0x08, 0x00, 0x36, 0x21, 0x08, 0x04],
+);
 
 pub(crate) const CLASS_FILLER: Auid = class(0x09);
 pub(crate) const CLASS_SEQUENCE: Auid = class(0x0f);
@@ -111,22 +128,40 @@ pub(crate) const PID_TIMELINEMOBSLOT_ORIGIN: u16 = 0x4b02;
 
 /// Property paths (from the root object) of the two Dictionary sets weak
 /// references point into.
-pub(crate) const PATH_DATADEFINITIONS: [u16; 3] =
-    [PID_ROOT_HEADER, PID_HEADER_DICTIONARY, PID_DICT_DATADEFINITIONS];
-pub(crate) const PATH_CONTAINERDEFINITIONS: [u16; 3] =
-    [PID_ROOT_HEADER, PID_HEADER_DICTIONARY, PID_DICT_CONTAINERDEFINITIONS];
+pub(crate) const PATH_DATADEFINITIONS: [u16; 3] = [
+    PID_ROOT_HEADER,
+    PID_HEADER_DICTIONARY,
+    PID_DICT_DATADEFINITIONS,
+];
+pub(crate) const PATH_CONTAINERDEFINITIONS: [u16; 3] = [
+    PID_ROOT_HEADER,
+    PID_HEADER_DICTIONARY,
+    PID_DICT_CONTAINERDEFINITIONS,
+];
 
 // Data definitions
 pub(crate) const DATADEF_PICTURE: Auid = label(0x0103_0202, 0x0100, 0x0000, 0x01);
 pub(crate) const DATADEF_SOUND: Auid = label(0x0103_0202, 0x0200, 0x0000, 0x01);
 pub(crate) const DATADEF_TIMECODE: Auid = label(0x0103_0201, 0x0100, 0x0000, 0x01);
 pub(crate) const DATADEF_DESCRIPTIVE_METADATA: Auid = label(0x0103_0201, 0x1000, 0x0000, 0x01);
-pub(crate) const DATADEF_LEGACY_PICTURE: Auid =
-    auid(0x6f3c_8ce1, 0x6cef, 0x11d2, [0x80, 0x7d, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f]);
-pub(crate) const DATADEF_LEGACY_SOUND: Auid =
-    auid(0x78e1_ebe1, 0x6cef, 0x11d2, [0x80, 0x7d, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f]);
-pub(crate) const DATADEF_LEGACY_TIMECODE: Auid =
-    auid(0x7f27_5e81, 0x77e5, 0x11d2, [0x80, 0x7f, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f]);
+pub(crate) const DATADEF_LEGACY_PICTURE: Auid = auid(
+    0x6f3c_8ce1,
+    0x6cef,
+    0x11d2,
+    [0x80, 0x7d, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f],
+);
+pub(crate) const DATADEF_LEGACY_SOUND: Auid = auid(
+    0x78e1_ebe1,
+    0x6cef,
+    0x11d2,
+    [0x80, 0x7d, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f],
+);
+pub(crate) const DATADEF_LEGACY_TIMECODE: Auid = auid(
+    0x7f27_5e81,
+    0x77e5,
+    0x11d2,
+    [0x80, 0x7f, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f],
+);
 
 /// (id, name, description) of the data definitions written to the Dictionary.
 /// The modern ids are the ones referenced; the legacy ones are listed so that
@@ -145,7 +180,11 @@ pub(crate) const DATA_DEFINITIONS: [(Auid, &str, &str); 7] = [
         "DataDef_LegacyPicture",
         "Picture data (legacy)",
     ),
-    (DATADEF_LEGACY_SOUND, "DataDef_LegacySound", "Sound data (legacy)"),
+    (
+        DATADEF_LEGACY_SOUND,
+        "DataDef_LegacySound",
+        "Sound data (legacy)",
+    ),
     (
         DATADEF_LEGACY_TIMECODE,
         "DataDef_LegacyTimecode",
@@ -154,13 +193,25 @@ pub(crate) const DATA_DEFINITIONS: [(Auid, &str, &str); 7] = [
 ];
 
 /// `ContainerDef_AAF`: what Pro Tools puts on the descriptor of an external WAV.
-pub(crate) const CONTAINERDEF_AAF: Auid =
-    auid(0x4313_b571, 0xd8ba, 0x11d2, [0x80, 0x9b, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f]);
+pub(crate) const CONTAINERDEF_AAF: Auid = auid(
+    0x4313_b571,
+    0xd8ba,
+    0x11d2,
+    [0x80, 0x9b, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f],
+);
 /// `ContainerDef_External`.
-pub(crate) const CONTAINERDEF_EXTERNAL: Auid =
-    auid(0x4313_b572, 0xd8ba, 0x11d2, [0x80, 0x9b, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f]);
+pub(crate) const CONTAINERDEF_EXTERNAL: Auid = auid(
+    0x4313_b572,
+    0xd8ba,
+    0x11d2,
+    [0x80, 0x9b, 0x00, 0x60, 0x08, 0x14, 0x3e, 0x6f],
+);
 pub(crate) const CONTAINER_DEFINITIONS: [(Auid, &str, &str); 2] = [
-    (CONTAINERDEF_EXTERNAL, "ContainerDef_External", "External Container"),
+    (
+        CONTAINERDEF_EXTERNAL,
+        "ContainerDef_External",
+        "External Container",
+    ),
     (CONTAINERDEF_AAF, "ContainerDef_AAF", "AAF Container"),
 ];
 
@@ -180,6 +231,10 @@ pub(crate) const UMID_PREFIX: [u8; 16] = [
 /// Markers exported by Media Composer and Resolve always carry a colour next
 /// to the name, so importers may expect the pair.
 pub(crate) const MARKER_COLOR: [u8; 6] = {
-    let (r, g, b) = (41_471u16.to_le_bytes(), 12_134u16.to_le_bytes(), 6_564u16.to_le_bytes());
+    let (r, g, b) = (
+        41_471u16.to_le_bytes(),
+        12_134u16.to_le_bytes(),
+        6_564u16.to_le_bytes(),
+    );
     [r[0], r[1], g[0], g[1], b[0], b[1]]
 };

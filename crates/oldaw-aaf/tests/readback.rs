@@ -17,7 +17,14 @@ use serde_json::{Value, json};
 #[test]
 fn one_track_one_clip() {
     let mut comp = composition("One Clip", 48_000);
-    comp.sources.push(source("Vox_T01", "/Volumes/Rec/Show/Vox_T01.wav", 48_000, 24, false, 1_440_000));
+    comp.sources.push(source(
+        "Vox_T01",
+        "/Volumes/Rec/Show/Vox_T01.wav",
+        48_000,
+        24,
+        false,
+        1_440_000,
+    ));
     comp.tracks.push(AafTrack {
         name: "Vox".into(),
         clips: vec![clip("", 0, 1_440_000, 0, 0)],
@@ -58,7 +65,10 @@ fn many_tracks_with_gaps_and_several_clips() {
         },
         AafTrack {
             name: "Snare".into(),
-            clips: vec![clip("", 0, 502_000, 0, 2), clip("Snare alt", 502_000, 503_000, 0, 3)],
+            clips: vec![
+                clip("", 0, 502_000, 0, 2),
+                clip("Snare alt", 502_000, 503_000, 0, 3),
+            ],
         },
         AafTrack {
             name: "Hat".into(),
@@ -80,11 +90,25 @@ fn many_tracks_with_gaps_and_several_clips() {
         let path = dir.path().join("gaps.aaf");
         write_aaf(&comp, &path).unwrap();
         let j = readback(&path);
-        assert_eq!(j["tracks"][0]["component_classes"], json!([
-            "Filler", "SourceClip", "SourceClip", "Filler", "SourceClip", "Filler", "SourceClip", "Filler",
-            "SourceClip", "Filler"
-        ]));
-        assert_eq!(j["tracks"][1]["component_classes"], json!(["SourceClip", "SourceClip", "Filler"]));
+        assert_eq!(
+            j["tracks"][0]["component_classes"],
+            json!([
+                "Filler",
+                "SourceClip",
+                "SourceClip",
+                "Filler",
+                "SourceClip",
+                "Filler",
+                "SourceClip",
+                "Filler",
+                "SourceClip",
+                "Filler"
+            ])
+        );
+        assert_eq!(
+            j["tracks"][1]["component_classes"],
+            json!(["SourceClip", "SourceClip", "Filler"])
+        );
         assert_eq!(j["tracks"][0]["length"], 3_000_001);
         assert_eq!(j["timecode"]["length"], 1563); // ceil(3_000_001 / 1920)
     }
@@ -108,8 +132,22 @@ fn non_ascii_names() {
         false,
         96_000,
     ));
-    comp.sources.push(source("ボーカル_01", "/Volumes/録音/夏のツアー/ボーカル 01.wav", 48_000, 24, false, 96_000));
-    comp.sources.push(source("🎸 Gtr", "/tmp/emoji 🎸/gtr#1 100%?.wav", 48_000, 24, false, 96_000));
+    comp.sources.push(source(
+        "ボーカル_01",
+        "/Volumes/録音/夏のツアー/ボーカル 01.wav",
+        48_000,
+        24,
+        false,
+        96_000,
+    ));
+    comp.sources.push(source(
+        "🎸 Gtr",
+        "/tmp/emoji 🎸/gtr#1 100%?.wav",
+        48_000,
+        24,
+        false,
+        96_000,
+    ));
     comp.tracks.push(AafTrack {
         name: "Größe Übung".into(),
         clips: vec![clip("", 0, 96_000, 0, 0)],
@@ -137,8 +175,14 @@ fn non_ascii_names() {
             j["tracks"][0]["clips"][0]["url"],
             "file:///Volumes/Aufnahmen/Tourn%C3%A9e%20d%27%C3%A9t%C3%A9/Gr%C3%B6%C3%9Fe%20%C3%9Cbung%2001.wav"
         );
-        assert_eq!(j["tracks"][2]["clips"][0]["url"], "file:///tmp/emoji%20%F0%9F%8E%B8/gtr%231%20100%25%3F.wav");
-        assert_eq!(j["tracks"][2]["clips"][0]["path"], "/tmp/emoji 🎸/gtr#1 100%?.wav");
+        assert_eq!(
+            j["tracks"][2]["clips"][0]["url"],
+            "file:///tmp/emoji%20%F0%9F%8E%B8/gtr%231%20100%25%3F.wav"
+        );
+        assert_eq!(
+            j["tracks"][2]["clips"][0]["path"],
+            "/tmp/emoji 🎸/gtr#1 100%?.wav"
+        );
     }
 }
 
@@ -152,7 +196,14 @@ fn long_paths_with_spaces() {
     assert!(dir.len() > 1500);
     for i in 0..3 {
         let name = format!("A very long take name with spaces {i} {}", "x".repeat(150));
-        comp.sources.push(source(&name, &format!("{dir}/{name}.wav"), 48_000, 24, false, 48_000));
+        comp.sources.push(source(
+            &name,
+            &format!("{dir}/{name}.wav"),
+            48_000,
+            24,
+            false,
+            48_000,
+        ));
         comp.tracks.push(AafTrack {
             name: format!("Track with a long name {}", "y".repeat(200)),
             clips: vec![clip("", 100 * i as u64, 48_000, 0, i)],
@@ -167,12 +218,17 @@ fn sample_rates_and_sample_formats() {
         for (bits, float) in [(16u16, false), (24, false), (32, true)] {
             let mut comp = composition(&format!("{sr} Hz {bits} bit"), sr);
             let len = u64::from(sr) * 10 + 1;
-            comp.sources.push(source("Take", "/rec/Take.wav", sr, bits, float, len));
-            comp.sources.push(source("Take2", "/rec/Take2.wav", sr, bits, float, len));
+            comp.sources
+                .push(source("Take", "/rec/Take.wav", sr, bits, float, len));
+            comp.sources
+                .push(source("Take2", "/rec/Take2.wav", sr, bits, float, len));
             comp.sources[1].time_reference = Some(u64::from(sr) * 86_399);
             comp.tracks.push(AafTrack {
                 name: "A".into(),
-                clips: vec![clip("", u64::from(sr), len, 0, 0), clip("", u64::from(sr) * 20, len - 7, 7, 1)],
+                clips: vec![
+                    clip("", u64::from(sr), len, 0, 0),
+                    clip("", u64::from(sr) * 20, len - 7, 7, 1),
+                ],
             });
             comp.markers.push(AafMarker {
                 position: u64::from(sr) / 2,
@@ -184,8 +240,18 @@ fn sample_rates_and_sample_formats() {
     }
     // other accepted formats
     let mut comp = composition("formats", 48_000);
-    for (i, (bits, float)) in [(8u16, false), (32, false), (64, true)].into_iter().enumerate() {
-        comp.sources.push(source(&format!("f{i}"), &format!("/rec/f{i}.wav"), 48_000, bits, float, 1_000));
+    for (i, (bits, float)) in [(8u16, false), (32, false), (64, true)]
+        .into_iter()
+        .enumerate()
+    {
+        comp.sources.push(source(
+            &format!("f{i}"),
+            &format!("/rec/f{i}.wav"),
+            48_000,
+            bits,
+            float,
+            1_000,
+        ));
         comp.tracks.push(AafTrack {
             name: format!("t{i}"),
             clips: vec![clip("", 0, 1_000, 0, i)],
@@ -208,7 +274,8 @@ fn timecode_variants() {
         comp.timecode_fps = fps;
         comp.timecode_drop = drop;
         comp.start_timecode_frames = start;
-        comp.sources.push(source("Take", "/rec/Take.wav", 48_000, 24, false, 480_001));
+        comp.sources
+            .push(source("Take", "/rec/Take.wav", 48_000, 24, false, 480_001));
         comp.sources[0].time_reference = Some(48_000 * 60);
         comp.tracks.push(AafTrack {
             name: "A".into(),
@@ -221,7 +288,14 @@ fn timecode_variants() {
 #[test]
 fn markers() {
     let mut comp = composition("Markers", 48_000);
-    comp.sources.push(source("Take", "/rec/Take.wav", 48_000, 24, false, 4_800_000));
+    comp.sources.push(source(
+        "Take",
+        "/rec/Take.wav",
+        48_000,
+        24,
+        false,
+        4_800_000,
+    ));
     comp.tracks.push(AafTrack {
         name: "A".into(),
         clips: vec![clip("", 0, 4_800_000, 0, 0)],
@@ -245,7 +319,12 @@ fn markers() {
         let path = dir.path().join("markers.aaf");
         write_aaf(&comp, &path).unwrap();
         let j = readback(&path);
-        let names: Vec<&str> = j["markers"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+        let names: Vec<&str> = j["markers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap())
+            .collect();
         assert_eq!(names, ["Intro", "Song 1", "Song 2", "Song 2b", "", ""]);
         assert_eq!(j["markers"][2]["comment"], "Song 2 - louder");
         assert_eq!(j["markers"][5]["comment"], "only a comment");
@@ -255,7 +334,8 @@ fn markers() {
 #[test]
 fn empty_track_and_zero_tracks() {
     let mut comp = composition("Empty Track", 48_000);
-    comp.sources.push(source("Take", "/rec/Take.wav", 48_000, 24, false, 1_000));
+    comp.sources
+        .push(source("Take", "/rec/Take.wav", 48_000, 24, false, 1_000));
     comp.tracks.push(AafTrack {
         name: "Used".into(),
         clips: vec![clip("", 500, 1_000, 0, 0)],
@@ -277,7 +357,8 @@ fn empty_track_and_zero_tracks() {
     // zero tracks, with and without unused sources and markers
     let mut comp = composition("Zero Tracks", 44_100);
     roundtrip(&comp);
-    comp.sources.push(source("Unused", "/rec/Unused.wav", 44_100, 16, false, 0));
+    comp.sources
+        .push(source("Unused", "/rec/Unused.wav", 44_100, 16, false, 0));
     comp.markers.push(AafMarker {
         position: 10,
         name: "Lonely".into(),
@@ -303,7 +384,11 @@ fn aaf2_can_modify_and_resave() {
     let ours = dir.path().join("ours.aaf");
     let resaved = dir.path().join("resaved.aaf");
     write_aaf(&comp, &ours).unwrap();
-    let j = run_script(&[OsStr::new("--resave"), ours.as_os_str(), resaved.as_os_str()]);
+    let j = run_script(&[
+        OsStr::new("--resave"),
+        ours.as_os_str(),
+        resaved.as_os_str(),
+    ]);
 
     assert_eq!(j["composition"]["name"], "Live Session (resaved)");
     assert_eq!(j["mob_counts"]["MasterMob"], comp.sources.len() as u64 + 1);
@@ -318,7 +403,12 @@ fn aaf2_can_modify_and_resave() {
     j2["composition"]["slot_ids"].as_array_mut().unwrap().pop();
     *j2["mob_counts"].get_mut("MasterMob").unwrap() = json!(comp.sources.len());
     // pyaaf2 appended its slot after the marker slot
-    let ids: Vec<u64> = j["composition"]["slot_ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    let ids: Vec<u64> = j["composition"]["slot_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect();
     assert_eq!(ids.len(), comp.tracks.len() + 3);
     assert_matches(&comp, &j2);
 
@@ -380,8 +470,16 @@ fn structure_matches_an_aaf2_written_reference() {
     let spec_path = dir.path().join("spec.json");
     write_aaf(&comp, &ours).unwrap();
     let described = readback(&ours);
-    std::fs::write(&spec_path, serde_json::to_vec(&spec_for_reference(&comp, &described)).unwrap()).unwrap();
-    run_script(&[OsStr::new("--reference"), spec_path.as_os_str(), reference.as_os_str()]);
+    std::fs::write(
+        &spec_path,
+        serde_json::to_vec(&spec_for_reference(&comp, &described)).unwrap(),
+    )
+    .unwrap();
+    run_script(&[
+        OsStr::new("--reference"),
+        spec_path.as_os_str(),
+        reference.as_os_str(),
+    ]);
 
     // the reference describes the same session
     let ref_described = readback(&reference);
@@ -397,41 +495,75 @@ fn structure_matches_an_aaf2_written_reference() {
                 m["length"] = Value::Null;
             }
         }
-        assert_eq!(a, b, "session content differs from the aaf2 reference in {key}");
+        assert_eq!(
+            a, b,
+            "session content differs from the aaf2 reference in {key}"
+        );
     }
 
     let a = run_script(&[OsStr::new("--structure"), ours.as_os_str()]);
     let b = run_script(&[OsStr::new("--structure"), reference.as_os_str()]);
     assert_eq!(a["root"], b["root"], "root object properties");
-    assert_eq!(a["root_children"], b["root_children"], "entries of the root storage");
+    assert_eq!(
+        a["root_children"], b["root_children"],
+        "entries of the root storage"
+    );
     assert_eq!(a["root_clsid"], b["root_clsid"]);
-    assert_eq!(a["weakref_table"], b["weakref_table"], "referenced properties table");
+    assert_eq!(
+        a["weakref_table"], b["weakref_table"],
+        "referenced properties table"
+    );
 
-    let (ca, cb) = (a["classes"].as_object().unwrap(), b["classes"].as_object().unwrap());
+    let (ca, cb) = (
+        a["classes"].as_object().unwrap(),
+        b["classes"].as_object().unwrap(),
+    );
     let mut differences: Vec<String> = Vec::new();
-    for name in ca.keys().chain(cb.keys()).collect::<std::collections::BTreeSet<_>>() {
+    for name in ca
+        .keys()
+        .chain(cb.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
         match (ca.get(name), cb.get(name)) {
             (Some(x), Some(y)) => {
                 assert_eq!(x["class_id"], y["class_id"], "class id of {name}");
-                let (px, py) = (x["props"].as_object().unwrap(), y["props"].as_object().unwrap());
-                for prop in px.keys().chain(py.keys()).collect::<std::collections::BTreeSet<_>>() {
+                let (px, py) = (
+                    x["props"].as_object().unwrap(),
+                    y["props"].as_object().unwrap(),
+                );
+                for prop in px
+                    .keys()
+                    .chain(py.keys())
+                    .collect::<std::collections::BTreeSet<_>>()
+                {
                     match (px.get(prop), py.get(prop)) {
                         (Some(p), Some(q)) => {
                             for field in ["pid", "sf", "type", "weakref_path", "key_pid"] {
                                 assert_eq!(p[field], q[field], "{name}.{prop} {field}");
                             }
                         }
-                        (Some(_), None) => differences.push(format!("{name}.{prop}: only in our file")),
-                        (None, Some(_)) => differences.push(format!("{name}.{prop}: only in the aaf2 reference")),
+                        (Some(_), None) => {
+                            differences.push(format!("{name}.{prop}: only in our file"))
+                        }
+                        (None, Some(_)) => {
+                            differences.push(format!("{name}.{prop}: only in the aaf2 reference"))
+                        }
                         (None, None) => unreachable!(),
                     }
                 }
-                if x["count"] != y["count"] && !matches!(name.as_str(), "DataDefinition" | "ContainerDefinition") {
-                    differences.push(format!("{name}: {} objects in ours, {} in the reference", x["count"], y["count"]));
+                if x["count"] != y["count"]
+                    && !matches!(name.as_str(), "DataDefinition" | "ContainerDefinition")
+                {
+                    differences.push(format!(
+                        "{name}: {} objects in ours, {} in the reference",
+                        x["count"], y["count"]
+                    ));
                 }
             }
             (Some(_), None) => differences.push(format!("class {name}: only in our file")),
-            (None, Some(_)) => differences.push(format!("class {name}: only in the aaf2 reference")),
+            (None, Some(_)) => {
+                differences.push(format!("class {name}: only in the aaf2 reference"))
+            }
             (None, None) => unreachable!(),
         }
     }
@@ -443,15 +575,95 @@ fn structure_matches_an_aaf2_written_reference() {
     //  * pyaaf2 always writes Component::Length, also on markers (see above).
     let allowed = |d: &str| {
         d.starts_with("Dictionary.") && d.ends_with("only in the aaf2 reference")
-            || (d.starts_with("class ") && d.ends_with("only in the aaf2 reference") && d.contains("Definition"))
+            || (d.starts_with("class ")
+                && d.ends_with("only in the aaf2 reference")
+                && d.contains("Definition"))
             || d == "DescriptiveMarker.Length: only in the aaf2 reference"
     };
     let unexpected: Vec<&String> = differences.iter().filter(|d| !allowed(d)).collect();
-    eprintln!("structure differences vs aaf2 reference ({}):", differences.len());
+    eprintln!(
+        "structure differences vs aaf2 reference ({}):",
+        differences.len()
+    );
     for d in &differences {
         eprintln!("  {d}");
     }
-    assert!(unexpected.is_empty(), "unexpected structural differences: {unexpected:#?}");
+    assert!(
+        unexpected.is_empty(),
+        "unexpected structural differences: {unexpected:#?}"
+    );
+}
+
+/// Byte-level comparison with the pyaaf2-written reference: every storage is
+/// matched by path, every property value and every index stream is compared
+/// byte for byte. Only ids, timestamps and the deliberate differences listed
+/// below may differ.
+#[test]
+fn values_are_byte_identical_to_the_aaf2_reference() {
+    if !aaf2_available() {
+        return;
+    }
+    let mut comp = live_session(4, 2, 48_000);
+    comp.tracks[1].clips[0].source_offset = 1_234;
+    comp.tracks[1].clips[0].length -= 5_000;
+    comp.tracks.push(AafTrack {
+        name: "Ünïcode — 空".into(),
+        clips: vec![],
+    });
+    comp.markers.push(AafMarker {
+        position: 1_000,
+        name: "Song 1".into(),
+        comment: "note".into(),
+    });
+    comp.markers.push(AafMarker {
+        position: 77_777,
+        name: "Sång 2".into(),
+        comment: String::new(),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let ours = dir.path().join("ours.aaf");
+    let reference = dir.path().join("reference.aaf");
+    let spec_path = dir.path().join("spec.json");
+    write_aaf(&comp, &ours).unwrap();
+    let described = readback(&ours);
+    std::fs::write(&spec_path, serde_json::to_vec(&spec_for_reference(&comp, &described)).unwrap()).unwrap();
+    run_script(&[OsStr::new("--reference"), spec_path.as_os_str(), reference.as_os_str()]);
+    let diff = run_script(&[OsStr::new("--rawdiff"), ours.as_os_str(), reference.as_os_str()]);
+
+    let mut unexpected = Vec::new();
+    let mut seen = std::collections::BTreeMap::<String, usize>::new();
+    for d in diff["diffs"].as_array().unwrap() {
+        let path = d["path"].as_str().unwrap();
+        let kind = d["kind"].as_str().unwrap();
+        let pid = d["pid"].as_u64().unwrap_or(0);
+        let reason = if path.starts_with("/MetaDictionary-1") || path == "/referenced properties" || path == "/properties" {
+            None // must be identical
+        } else if path.starts_with("/Header-2/Dictionary-3b04") {
+            Some("Dictionary content (pyaaf2 registers every definition it knows)")
+        } else if path.starts_with("/Header-2/Identifi-ionList-3b06{0}/") {
+            Some("Identification (application name, ids, date)")
+        } else if path == "/Header-2/properties" && kind == "prop-value" && matches!(pid, 0x3b02 | 0x3b05) {
+            Some("Header::LastModified / Header::Version (1.1 like Pro Tools, pyaaf2 writes 1.2)")
+        } else if path == "/Header-2/Content-3b03/Mobs-1901 index" && kind == "stream" {
+            Some("Mobs index (keys are the random mob ids)")
+        } else if kind == "prop-value" && matches!(pid, 0x4401 | 0x4404 | 0x4405 | 0x1101) {
+            Some("mob ids and timestamps")
+        } else if kind == "prop-only-in-reference" && pid == 0x0202 && path.contains("/Components-1001{") && path.contains("Slots-4403{6}") {
+            Some("Component::Length on point markers (pyaaf2 writes 0, we write none)")
+        } else {
+            None
+        };
+        match reason {
+            Some(r) => *seen.entry(r.to_string()).or_default() += 1,
+            None => unexpected.push(d.clone()),
+        }
+    }
+    eprintln!("byte-level differences vs aaf2 reference, by cause:");
+    for (r, n) in &seen {
+        eprintln!("  {n:4} x {r}");
+    }
+    assert!(unexpected.is_empty(), "unexpected byte-level differences: {unexpected:#?}");
+    assert!(seen.len() >= 4, "the comparison should at least see ids and timestamps differ");
 }
 
 /// Remove fields that legitimately differ between two writers (ids, names
@@ -478,7 +690,11 @@ fn large_session_in_both_sector_sizes() {
     let p4k = dir.path().join("big4k.aaf");
     let p512 = dir.path().join("big512.aaf");
     write_aaf(&comp, &p4k).unwrap();
-    std::fs::write(&p512, oldaw_aaf::__test_support::aaf_to_vec_512(&comp).unwrap()).unwrap();
+    std::fs::write(
+        &p512,
+        oldaw_aaf::__test_support::aaf_to_vec_512(&comp).unwrap(),
+    )
+    .unwrap();
     if !aaf2_available() {
         return;
     }
@@ -494,5 +710,8 @@ fn large_session_in_both_sector_sizes() {
     for key in ["streams", "storages", "stream_bytes", "biggest_stream"] {
         assert_eq!(a[key], b[key], "{key}");
     }
-    assert!(a["biggest_stream"].as_u64().unwrap() > 4096 * 60, "Mobs index spans many sectors");
+    assert!(
+        a["biggest_stream"].as_u64().unwrap() > 4096 * 60,
+        "Mobs index spans many sectors"
+    );
 }

@@ -19,7 +19,13 @@ use std::path::{Path, PathBuf};
 use oldaw_aaf::*;
 
 /// Mono 24-bit BWF: `bext` (time reference), `fmt `, `data`.
-fn write_bwf(path: &Path, sample_rate: u32, samples: u64, freq: f64, time_reference: u64) -> std::io::Result<()> {
+fn write_bwf(
+    path: &Path,
+    sample_rate: u32,
+    samples: u64,
+    freq: f64,
+    time_reference: u64,
+) -> std::io::Result<()> {
     let data_len = samples * 3;
     let mut bext = vec![0u8; 602];
     let desc = b"OpenLiveDAW AAF demo tone";
@@ -59,7 +65,10 @@ fn write_bwf(path: &Path, sample_rate: u32, samples: u64, freq: f64, time_refere
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let outdir = PathBuf::from(args.next().ok_or("usage: demo_session OUTDIR [SAMPLE_RATE]")?);
+    let outdir = PathBuf::from(
+        args.next()
+            .ok_or("usage: demo_session OUTDIR [SAMPLE_RATE]")?,
+    );
     let sample_rate: u32 = args.next().map_or(Ok(48_000), |s| s.parse())?;
     let sr = u64::from(sample_rate);
     let audio = outdir.join("Audio Files");
@@ -67,7 +76,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let outdir = fs::canonicalize(&outdir)?;
     let audio = outdir.join("Audio Files");
 
-    let names = ["Kick", "Snare", "Hat", "Bass", "Gtr L", "Gtr R", "Keys", "Vox"];
+    let names = [
+        "Kick", "Snare", "Hat", "Bass", "Gtr L", "Gtr R", "Keys", "Vox",
+    ];
     let midnight_offset = sr * 3600 * 10; // 10:00:00:00
     let take_starts = [0u64, sr * 12, sr * 25];
     let take_lengths = [sr * 10, sr * 11, sr * 6];
@@ -138,12 +149,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         comp.markers.push(AafMarker {
             position: *start,
             name: format!("Song {}", i + 1),
-            comment: if i == 1 { "second take".into() } else { String::new() },
+            comment: if i == 1 {
+                "second take".into()
+            } else {
+                String::new()
+            },
         });
     }
 
     let aaf = outdir.join("OpenLiveDAW Demo.aaf");
     write_aaf(&comp, &aaf)?;
-    println!("wrote {} ({} bytes) and {} WAV files in {}", aaf.display(), fs::metadata(&aaf)?.len(), comp.sources.len(), audio.display());
+    println!(
+        "wrote {} ({} bytes) and {} WAV files in {}",
+        aaf.display(),
+        fs::metadata(&aaf)?.len(),
+        comp.sources.len(),
+        audio.display()
+    );
     Ok(())
 }

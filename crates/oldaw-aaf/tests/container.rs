@@ -10,12 +10,29 @@ use oldaw_aaf::*;
 
 fn two_track_session() -> AafComposition {
     let mut comp = composition("Container Test", 48_000);
-    comp.sources.push(source("Kick_T01", "/Volumes/Rec/Show/Kick_T01.wav", 48_000, 24, false, 96_000));
-    comp.sources.push(source("Snare_T01", "/Volumes/Rec/Show/Snare_T01.wav", 48_000, 24, false, 48_000));
+    comp.sources.push(source(
+        "Kick_T01",
+        "/Volumes/Rec/Show/Kick_T01.wav",
+        48_000,
+        24,
+        false,
+        96_000,
+    ));
+    comp.sources.push(source(
+        "Snare_T01",
+        "/Volumes/Rec/Show/Snare_T01.wav",
+        48_000,
+        24,
+        false,
+        48_000,
+    ));
     comp.sources[1].time_reference = Some(48_000 * 3600);
     comp.tracks.push(AafTrack {
         name: "Kick".into(),
-        clips: vec![clip("", 4_800, 48_000, 0, 0), clip("Kick punch-in", 60_000, 10_000, 500, 0)],
+        clips: vec![
+            clip("", 4_800, 48_000, 0, 0),
+            clip("Kick punch-in", 60_000, 10_000, 500, 0),
+        ],
     });
     comp.tracks.push(AafTrack {
         name: "Snare".into(),
@@ -41,26 +58,62 @@ const CLSID_ROOT: [u8; 16] = [
 ];
 
 fn class(n: u8) -> [u8; 16] {
-    [0x01, 0x01, 0x01, 0x0d, 0x01, 0x01, 0x00, n, 0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01]
+    [
+        0x01, 0x01, 0x01, 0x0d, 0x01, 0x01, 0x00, n, 0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01,
+    ]
 }
 
 #[test]
 fn container_header_is_an_aaf_4k_compound_file() {
     let bytes = aaf_to_vec(&two_track_session()).unwrap();
-    assert_eq!(&bytes[..8], &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1], "compound file magic");
+    assert_eq!(
+        &bytes[..8],
+        &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1],
+        "compound file magic"
+    );
     assert_eq!(&bytes[8..24], &CLSID_FILE_4K, "AAF 4K file kind CLSID");
-    assert_eq!(u16::from_le_bytes([bytes[24], bytes[25]]), 0x3E, "minor version");
-    assert_eq!(u16::from_le_bytes([bytes[26], bytes[27]]), 4, "major version");
-    assert_eq!(u16::from_le_bytes([bytes[30], bytes[31]]), 12, "4096-byte sectors");
+    assert_eq!(
+        u16::from_le_bytes([bytes[24], bytes[25]]),
+        0x3E,
+        "minor version"
+    );
+    assert_eq!(
+        u16::from_le_bytes([bytes[26], bytes[27]]),
+        4,
+        "major version"
+    );
+    assert_eq!(
+        u16::from_le_bytes([bytes[30], bytes[31]]),
+        12,
+        "4096-byte sectors"
+    );
     assert_eq!(bytes.len() % 4096, 0);
-    assert!(bytes[512..4096].iter().all(|&b| b == 0), "rest of the header sector is zero");
+    assert!(
+        bytes[512..4096].iter().all(|&b| b == 0),
+        "rest of the header sector is zero"
+    );
 
     let cfb = Cfb::parse(&bytes);
     assert_eq!(cfb.major, 4);
     assert_eq!(cfb.sector_size, 4096);
-    assert_eq!(cfb.dir[0].clsid, CLSID_ROOT, "root entry CLSID is the AAF Root class");
-    let names: Vec<&str> = cfb.children(0).iter().map(|&c| cfb.dir[c].name.as_str()).collect();
-    assert_eq!(names, ["Header-2", "properties", "MetaDictionary-1", "referenced properties"]);
+    assert_eq!(
+        cfb.dir[0].clsid, CLSID_ROOT,
+        "root entry CLSID is the AAF Root class"
+    );
+    let names: Vec<&str> = cfb
+        .children(0)
+        .iter()
+        .map(|&c| cfb.dir[c].name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Header-2",
+            "properties",
+            "MetaDictionary-1",
+            "referenced properties"
+        ]
+    );
 }
 
 #[test]
@@ -93,16 +146,27 @@ fn object_tree_is_reachable_with_libaaf_lookup_rules() {
     let content = cfb.child(header, "Content-3b03").unwrap();
     let index = cfb.stream(cfb.child(content, "Mobs-1901 index").unwrap());
     assert_eq!(u32::from_le_bytes(index[0..4].try_into().unwrap()), 7);
-    assert_eq!(u16::from_le_bytes(index[12..14].try_into().unwrap()), 0x4401, "key is Mob::MobID");
+    assert_eq!(
+        u16::from_le_bytes(index[12..14].try_into().unwrap()),
+        0x4401,
+        "key is Mob::MobID"
+    );
     assert_eq!(index[14], 32);
     for i in 0..7usize {
         let entry = &index[15 + i * 40..15 + (i + 1) * 40];
         let local = u32::from_le_bytes(entry[0..4].try_into().unwrap());
-        let mob = cfb.child(content, &format!("Mobs-1901{{{local:x}}}")).unwrap();
+        let mob = cfb
+            .child(content, &format!("Mobs-1901{{{local:x}}}"))
+            .unwrap();
         let props = cfb.properties(mob);
         let mob_id = &props.iter().find(|p| p.0 == 0x4401).unwrap().2;
         assert_eq!(mob_id.as_slice(), &entry[8..40]);
-        assert_eq!(&mob_id[..12], &[0x06, 0x0a, 0x2b, 0x34, 0x01, 0x01, 0x01, 0x05, 0x01, 0x01, 0x0f, 0x20]);
+        assert_eq!(
+            &mob_id[..12],
+            &[
+                0x06, 0x0a, 0x2b, 0x34, 0x01, 0x01, 0x01, 0x05, 0x01, 0x01, 0x0f, 0x20
+            ]
+        );
     }
 }
 
@@ -122,7 +186,10 @@ fn small_streams_live_in_the_mini_stream_and_large_ones_in_sectors() {
     for e in cfb.dir.iter().filter(|e| e.kind == 2 && e.size < 4096) {
         mini += e.size.div_ceil(64) * 64;
     }
-    assert_eq!(mini, cfb.dir[0].size, "root entry size is the mini stream size");
+    assert_eq!(
+        mini, cfb.dir[0].size,
+        "root entry size is the mini stream size"
+    );
 }
 
 #[test]
@@ -135,7 +202,11 @@ fn sector_512_variant_with_difat_chain_is_consistent() {
     let walk = libaaf_style_walk(&bytes);
     assert_eq!(walk.cfb.major, 3);
     assert_eq!(walk.cfb.sector_size, 512);
-    assert!(walk.cfb.num_fat > 109, "only {} FAT sectors", walk.cfb.num_fat);
+    assert!(
+        walk.cfb.num_fat > 109,
+        "only {} FAT sectors",
+        walk.cfb.num_fat
+    );
     assert!(walk.cfb.num_difat >= 1);
     assert_eq!(walk.mobs.len(), 96 * 32 * 2 + 2);
     // and the same session in the default container
@@ -185,7 +256,10 @@ fn write_aaf_to_and_write_aaf_produce_the_same_file() {
         .map(|e| e.unwrap().file_name())
         .filter(|n| n != "out.aaf")
         .collect();
-    assert!(leftovers.is_empty(), "temporary files left behind: {leftovers:?}");
+    assert!(
+        leftovers.is_empty(),
+        "temporary files left behind: {leftovers:?}"
+    );
 }
 
 #[test]
@@ -194,7 +268,10 @@ fn invalid_input_writes_nothing() {
     let path = dir.path().join("bad.aaf");
     let mut comp = two_track_session();
     comp.tracks[0].clips[1].timeline_start = 10; // overlaps the first clip
-    assert!(matches!(write_aaf(&comp, &path), Err(AafError::ClipsOverlapOrUnsorted { .. })));
+    assert!(matches!(
+        write_aaf(&comp, &path),
+        Err(AafError::ClipsOverlapOrUnsorted { .. })
+    ));
     assert!(!path.exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 
@@ -221,19 +298,38 @@ fn validation_errors() {
     c.sample_rate = 44_100; // sources are 48 kHz
     assert!(matches!(
         c.validate(),
-        Err(AafError::SourceSampleRateMismatch { source_index: 0, found: 48_000, expected: 44_100 })
+        Err(AafError::SourceSampleRateMismatch {
+            source_index: 0,
+            found: 48_000,
+            expected: 44_100
+        })
     ));
 
     let mut c = ok.clone();
     c.sources[1].sample_rate = 0;
-    assert!(matches!(c.validate(), Err(AafError::SourceSampleRateMismatch { source_index: 1, .. })));
+    assert!(matches!(
+        c.validate(),
+        Err(AafError::SourceSampleRateMismatch {
+            source_index: 1,
+            ..
+        })
+    ));
 
     let mut c = ok.clone();
     c.timecode_fps = 0;
-    assert!(matches!(c.validate(), Err(AafError::InvalidTimecode { fps: 0, .. })));
+    assert!(matches!(
+        c.validate(),
+        Err(AafError::InvalidTimecode { fps: 0, .. })
+    ));
     let mut c = ok.clone();
     c.timecode_drop = true; // 25 fps drop-frame does not exist
-    assert!(matches!(c.validate(), Err(AafError::InvalidTimecode { fps: 25, drop: true })));
+    assert!(matches!(
+        c.validate(),
+        Err(AafError::InvalidTimecode {
+            fps: 25,
+            drop: true
+        })
+    ));
     let mut c = ok.clone();
     c.timecode_fps = 30;
     c.timecode_drop = true;
@@ -243,19 +339,36 @@ fn validation_errors() {
     c.tracks[1].clips[0].source = 2;
     assert!(matches!(
         c.validate(),
-        Err(AafError::BadSourceIndex { track: 1, clip: 0, source_index: 2, sources: 2 })
+        Err(AafError::BadSourceIndex {
+            track: 1,
+            clip: 0,
+            source_index: 2,
+            sources: 2
+        })
     ));
 
     // unsorted
     let mut c = ok.clone();
     c.tracks[0].clips.swap(0, 1);
-    assert!(matches!(c.validate(), Err(AafError::ClipsOverlapOrUnsorted { track: 0, clip: 1, .. })));
+    assert!(matches!(
+        c.validate(),
+        Err(AafError::ClipsOverlapOrUnsorted {
+            track: 0,
+            clip: 1,
+            ..
+        })
+    ));
     // overlapping by one sample
     let mut c = ok.clone();
     c.tracks[0].clips[1].timeline_start = 4_800 + 48_000 - 1;
     assert!(matches!(
         c.validate(),
-        Err(AafError::ClipsOverlapOrUnsorted { track: 0, clip: 1, start: 52_799, previous_end: 52_800 })
+        Err(AafError::ClipsOverlapOrUnsorted {
+            track: 0,
+            clip: 1,
+            start: 52_799,
+            previous_end: 52_800
+        })
     ));
     // exactly adjacent is fine
     let mut c = ok.clone();
@@ -264,22 +377,50 @@ fn validation_errors() {
 
     let mut c = ok.clone();
     c.tracks[0].clips[0].length = 0;
-    assert!(matches!(c.validate(), Err(AafError::EmptyClip { track: 0, clip: 0 })));
+    assert!(matches!(
+        c.validate(),
+        Err(AafError::EmptyClip { track: 0, clip: 0 })
+    ));
 
     let mut c = ok.clone();
     c.tracks[0].clips[0].source_offset = 48_001; // 48_001 + 48_000 > 96_000
-    assert!(matches!(c.validate(), Err(AafError::ClipOutsideSource { track: 0, clip: 0, .. })));
+    assert!(matches!(
+        c.validate(),
+        Err(AafError::ClipOutsideSource {
+            track: 0,
+            clip: 0,
+            ..
+        })
+    ));
 
     let mut c = ok.clone();
     c.sources[0].path = PathBuf::from("relative/Kick_T01.wav");
-    assert!(matches!(c.validate(), Err(AafError::SourcePathNotAbsolute { source_index: 0, .. })));
+    assert!(matches!(
+        c.validate(),
+        Err(AafError::SourcePathNotAbsolute {
+            source_index: 0,
+            ..
+        })
+    ));
 
-    for (bits, float) in [(12u16, false), (0, false), (64, false), (24, true), (16, true)] {
+    for (bits, float) in [
+        (12u16, false),
+        (0, false),
+        (64, false),
+        (24, true),
+        (16, true),
+    ] {
         let mut c = ok.clone();
         c.sources[0].bits = bits;
         c.sources[0].float = float;
         assert!(
-            matches!(c.validate(), Err(AafError::UnsupportedSampleFormat { source_index: 0, .. })),
+            matches!(
+                c.validate(),
+                Err(AafError::UnsupportedSampleFormat {
+                    source_index: 0,
+                    ..
+                })
+            ),
             "{bits} bit float={float} must be rejected"
         );
     }
@@ -301,7 +442,10 @@ fn validation_errors() {
     // a name too long for one property is an error, not a corrupt file
     let mut c = ok.clone();
     c.tracks[0].name = "x".repeat(40_000);
-    assert!(matches!(aaf_to_vec(&c), Err(AafError::ValueTooLong { pid: 0x4802 })));
+    assert!(matches!(
+        aaf_to_vec(&c),
+        Err(AafError::ValueTooLong { pid: 0x4802 })
+    ));
 
     // errors render as readable text
     let mut c = ok.clone();
@@ -323,8 +467,16 @@ fn empty_and_minimal_compositions_encode() {
         clips: vec![],
     });
     let walk = libaaf_style_walk(&aaf_to_vec(&comp).unwrap());
-    assert_eq!(walk.objects.get(&class(0x09)).copied(), Some(1), "one Filler");
-    assert_eq!(walk.objects.get(&class(0x0f)).copied(), Some(1), "one Sequence");
+    assert_eq!(
+        walk.objects.get(&class(0x09)).copied(),
+        Some(1),
+        "one Filler"
+    );
+    assert_eq!(
+        walk.objects.get(&class(0x0f)).copied(),
+        Some(1),
+        "one Sequence"
+    );
 }
 
 #[test]
@@ -346,17 +498,37 @@ fn independent_strict_cfb_reader_accepts_the_container() {
     let big = live_session(96, 32, 48_000);
     let files = [
         ("small 4k", aaf_to_vec(&small).unwrap(), cfb::Version::V4),
-        ("empty 4k", aaf_to_vec(&composition("Empty", 48_000)).unwrap(), cfb::Version::V4),
+        (
+            "empty 4k",
+            aaf_to_vec(&composition("Empty", 48_000)).unwrap(),
+            cfb::Version::V4,
+        ),
         ("big 4k", aaf_to_vec(&big).unwrap(), cfb::Version::V4),
-        ("small 512", oldaw_aaf::__test_support::aaf_to_vec_512(&small).unwrap(), cfb::Version::V3),
-        ("big 512", oldaw_aaf::__test_support::aaf_to_vec_512(&big).unwrap(), cfb::Version::V3),
+        (
+            "small 512",
+            oldaw_aaf::__test_support::aaf_to_vec_512(&small).unwrap(),
+            cfb::Version::V3,
+        ),
+        (
+            "big 512",
+            oldaw_aaf::__test_support::aaf_to_vec_512(&big).unwrap(),
+            cfb::Version::V3,
+        ),
     ];
     for (what, bytes, version) in files {
         let ours = Cfb::parse(&bytes);
-        let mut c = cfb::CompoundFile::open_strict(Cursor::new(&bytes)).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let mut c = cfb::CompoundFile::open_strict(Cursor::new(&bytes))
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
         assert_eq!(c.version(), version, "{what}");
-        assert_eq!(c.root_entry().clsid().to_string(), "b3b398a5-1c90-11d4-8053-080036210804", "{what}");
-        let entries: Vec<_> = c.walk().map(|e| (e.path().to_path_buf(), e.is_stream(), e.len())).collect();
+        assert_eq!(
+            c.root_entry().clsid().to_string(),
+            "b3b398a5-1c90-11d4-8053-080036210804",
+            "{what}"
+        );
+        let entries: Vec<_> = c
+            .walk()
+            .map(|e| (e.path().to_path_buf(), e.is_stream(), e.len()))
+            .collect();
         let (mut streams, mut storages) = (0usize, 0usize);
         for (path, is_stream, len) in &entries {
             if *is_stream {
@@ -368,13 +540,30 @@ fn independent_strict_cfb_reader_accepts_the_container() {
                 storages += 1;
             }
         }
-        assert_eq!(streams, ours.dir.iter().filter(|e| e.kind == 2).count(), "{what}: stream count");
-        assert_eq!(storages, ours.dir.iter().filter(|e| e.kind == 1 || e.kind == 5).count(), "{what}: storage count");
+        assert_eq!(
+            streams,
+            ours.dir.iter().filter(|e| e.kind == 2).count(),
+            "{what}: stream count"
+        );
+        assert_eq!(
+            storages,
+            ours.dir
+                .iter()
+                .filter(|e| e.kind == 1 || e.kind == 5)
+                .count(),
+            "{what}: storage count"
+        );
         // spot-check content through the other implementation
         let mut props = Vec::new();
-        c.open_stream("/Header-2/properties").unwrap().read_to_end(&mut props).unwrap();
+        c.open_stream("/Header-2/properties")
+            .unwrap()
+            .read_to_end(&mut props)
+            .unwrap();
         assert_eq!(&props[..2], &[0x4c, 0x20]);
         let header = c.entry("/Header-2").unwrap();
-        assert_eq!(header.clsid().to_string(), "0d010101-0101-2f00-060e-2b3402060101");
+        assert_eq!(
+            header.clsid().to_string(),
+            "0d010101-0101-2f00-060e-2b3402060101"
+        );
     }
 }

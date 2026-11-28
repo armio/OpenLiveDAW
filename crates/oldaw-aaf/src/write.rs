@@ -1,6 +1,7 @@
 //! Builds the AAF object tree for a composition and serialises it.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,7 +58,9 @@ fn entropy() -> u64 {
     let mut h = RandomState::new().build_hasher();
     h.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
     h.write_u32(std::process::id());
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     h.write_u128(now.as_nanos());
     h.finish()
 }
@@ -224,8 +227,8 @@ pub(crate) fn build_tree(comp: &AafComposition) -> Result<Storage, AafError> {
         if name.is_empty() || name == comp.sources[clip.source].name {
             continue;
         }
-        if !extra_masters.contains_key(&(clip.source, name)) {
-            extra_masters.insert((clip.source, name), ids.mob_id());
+        if let Entry::Vacant(slot) = extra_masters.entry((clip.source, name)) {
+            slot.insert(ids.mob_id());
             extra_order.push((clip.source, name));
         }
     }
@@ -365,13 +368,7 @@ pub(crate) fn build_tree(comp: &AafComposition) -> Result<Storage, AafError> {
         }
         let mut seq = ctx.component(CLASS_SEQUENCE, &DATADEF_SOUND, total);
         seq.strong_vec(PID_SEQUENCE_COMPONENTS, "Components", components);
-        slots.push(ctx.timeline_slot(
-            ti as u32 + 2,
-            &track.name,
-            ti as u32 + 1,
-            audio_rate,
-            seq,
-        ));
+        slots.push(ctx.timeline_slot(ti as u32 + 2, &track.name, ti as u32 + 1, audio_rate, seq));
     }
     if !comp.markers.is_empty() {
         let mut sorted: Vec<&crate::model::AafMarker> = comp.markers.iter().collect();
@@ -456,7 +453,11 @@ pub(crate) fn build_tree(comp: &AafComposition) -> Result<Storage, AafError> {
         .strong_ref(PID_HEADER_CONTENT, "Content", content)
         .strong_ref(PID_HEADER_DICTIONARY, "Dictionary", dictionary)
         .data(PID_HEADER_VERSION, &[1, 1])
-        .strong_vec(PID_HEADER_IDENTIFICATIONLIST, "IdentificationList", vec![ident])
+        .strong_vec(
+            PID_HEADER_IDENTIFICATIONLIST,
+            "IdentificationList",
+            vec![ident],
+        )
         .u32(PID_HEADER_OBJECTMODELVERSION, 1)
         .data(PID_HEADER_OPERATIONALPATTERN, &OPDEF_EDIT_PROTOCOL);
 
@@ -519,7 +520,10 @@ mod tests {
         let s = wav_summary(&src);
         assert_eq!(s.len(), 44);
         assert_eq!(&s[0..4], b"RIFF");
-        assert_eq!(u32::from_le_bytes(s[4..8].try_into().unwrap()), 36 + 144_000);
+        assert_eq!(
+            u32::from_le_bytes(s[4..8].try_into().unwrap()),
+            36 + 144_000
+        );
         assert_eq!(&s[8..16], b"WAVEfmt ");
         assert_eq!(u16::from_le_bytes(s[20..22].try_into().unwrap()), 1);
         assert_eq!(u16::from_le_bytes(s[32..34].try_into().unwrap()), 3);

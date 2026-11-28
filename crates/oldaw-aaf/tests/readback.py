@@ -8,6 +8,7 @@
     readback.py --structure FILE             per-class property sets and stored forms, as JSON
     readback.py --reference SPEC.json OUT    write the composition described by SPEC.json with aaf2 itself
     readback.py --cfb FILE                   compound-file level facts (header fields, stream sizes), as JSON
+    readback.py --rawdiff OURS REFERENCE     byte-level differences, object by object and property by property
 
 Everything is printed as one JSON document with sorted keys on stdout.
 """
@@ -293,7 +294,6 @@ def reference(spec_path, out_path):
         if any(s["time_reference"] is not None for s in spec["sources"]):
             tape = f.create.SourceMob(spec["name"])
             tape.descriptor = f.create.TapeDescriptor()
-            f.content.mobs.append(tape)
             ts = tape.create_timeline_slot(edit_rate=sr, slot_id=1)
             ts.name = "A1"
             ts["PhysicalTrackNumber"].value = 1
@@ -335,6 +335,8 @@ def reference(spec_path, out_path):
             mslot["PhysicalTrackNumber"].value = 1
             mslot.segment = src.create_source_clip(slot_id=1, start=0, length=s["length"], media_kind="sound")
             masters.append(mm)
+        if tape is not None:
+            f.content.mobs.append(tape)  # same mob order as the Rust writer
         comp = f.create.CompositionMob(spec["name"])
         comp.usage = "Usage_TopLevel"
         f.content.mobs.append(comp)
@@ -405,6 +407,70 @@ def cfb_facts(path):
     return out
 
 
+def _props(entry):
+    """Parse a 'properties' stream into {pid: (stored form, bytes)}."""
+    data = entry.open("r").read()
+    assert data[0] == 0x4C and data[1] == 0x20, "bad properties header"
+    (count,) = struct.unpack_from("<H", data, 2)
+    off = 4 + 6 * count
+    out = {}
+    for i in range(count):
+        pid, sf, length = struct.unpack_from("<HHH", data, 4 + 6 * i)
+        assert pid not in out, "duplicate pid"
+        out[pid] = (sf, bytes(data[off:off + length]))
+        off += length
+    assert off == len(data), "properties stream has trailing bytes"
+    return out
+
+
+def rawdiff(ours_path, ref_path):
+    """Byte-level comparison of two AAF files, object by object.
+
+    Storages are matched by path (both writers use the same naming rules),
+    'properties' streams are compared per property id (order-independent),
+    every other stream byte for byte.
+    """
+    diffs = []
+    with aaf2.open(ours_path, "r") as fa, aaf2.open(ref_path, "r") as fb:
+
+        def walk(a, b, path):
+            ca = {e.name: e for e in a.listdir()}
+            cb = {e.name: e for e in b.listdir()}
+            for name in sorted(set(ca) | set(cb)):
+                p = path + "/" + name
+                if name not in ca:
+                    diffs.append({"path": p, "kind": "only-in-reference"})
+                    continue
+                if name not in cb:
+                    diffs.append({"path": p, "kind": "only-in-ours"})
+                    continue
+                ea, eb = ca[name], cb[name]
+                if ea.isdir() != eb.isdir():
+                    diffs.append({"path": p, "kind": "type"})
+                    continue
+                if ea.isdir():
+                    if str(ea.class_id) != str(eb.class_id):
+                        diffs.append({"path": p, "kind": "clsid", "ours": str(ea.class_id), "ref": str(eb.class_id)})
+                    walk(ea, eb, p)
+                elif name == "properties":
+                    pa, pb = _props(ea), _props(eb)
+                    for pid in sorted(set(pa) | set(pb)):
+                        if pid not in pa:
+                            diffs.append({"path": p, "kind": "prop-only-in-reference", "pid": pid})
+                        elif pid not in pb:
+                            diffs.append({"path": p, "kind": "prop-only-in-ours", "pid": pid})
+                        elif pa[pid] != pb[pid]:
+                            diffs.append({"path": p, "kind": "prop-value", "pid": pid, "sf": [pa[pid][0], pb[pid][0]],
+                                          "ours": pa[pid][1].hex(), "ref": pb[pid][1].hex()})
+                else:
+                    da, db = ea.open("r").read(), eb.open("r").read()
+                    if da != db:
+                        diffs.append({"path": p, "kind": "stream", "ours_len": len(da), "ref_len": len(db)})
+
+        walk(fa.cfb.root, fb.cfb.root, "")
+    return {"diffs": diffs}
+
+
 def main(argv):
     if argv[:1] == ["--probe"]:
         print(aaf2.__version__)
@@ -415,6 +481,8 @@ def main(argv):
         result = structure(argv[1])
     elif argv[:1] == ["--reference"]:
         result = reference(argv[1], argv[2])
+    elif argv[:1] == ["--rawdiff"]:
+        result = rawdiff(argv[1], argv[2])
     elif argv[:1] == ["--cfb"]:
         result = cfb_facts(argv[1])
     else:

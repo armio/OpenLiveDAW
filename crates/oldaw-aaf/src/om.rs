@@ -265,20 +265,43 @@ mod tests {
     #[test]
     fn names_are_mangled_like_the_sdk() {
         assert_eq!(mangle_name("Header", 0x0002, 32), "Header-2");
-        assert_eq!(mangle_name("EssenceDescription", 0x4701, 32), "EssenceDescription-4701");
+        assert_eq!(
+            mangle_name("EssenceDescription", 0x4701, 32),
+            "EssenceDescription-4701"
+        );
         assert_eq!(mangle_name("Slots", 0x4403, 22), "Slots-4403");
-        assert_eq!(mangle_name("IdentificationList", 0x3b06, 22), "Identifi-ionList-3b06");
-        assert_eq!(mangle_name("ContainerDefinitions", 0x2608, 22), "Containe-nitions-2608");
-        assert_eq!(mangle_name("DataDefinitions", 0x2605, 22), "DataDefinitions-2605");
-        assert_eq!(mangle_name("MobAttributeList", 0xfffd, 22), "MobAttributeList-fffd");
+        assert_eq!(
+            mangle_name("IdentificationList", 0x3b06, 22),
+            "Identifi-ionList-3b06"
+        );
+        assert_eq!(
+            mangle_name("ContainerDefinitions", 0x2608, 22),
+            "Containe-nitions-2608"
+        );
+        assert_eq!(
+            mangle_name("DataDefinitions", 0x2605, 22),
+            "DataDefinitions-2605"
+        );
+        assert_eq!(
+            mangle_name("MobAttributeList", 0xfffd, 22),
+            "MobAttributeList-fffd"
+        );
     }
 
     #[test]
     fn auid_layout_is_guid_little_endian() {
-        let a = auid(0x0d010101, 0x0101, 0x2f00, [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01]);
+        let a = auid(
+            0x0d010101,
+            0x0101,
+            0x2f00,
+            [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01],
+        );
         assert_eq!(
             a,
-            [0x01, 0x01, 0x01, 0x0d, 0x01, 0x01, 0x00, 0x2f, 0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06, 0x01, 0x01]
+            [
+                0x01, 0x01, 0x01, 0x0d, 0x01, 0x01, 0x00, 0x2f, 0x06, 0x0e, 0x2b, 0x34, 0x02, 0x06,
+                0x01, 0x01
+            ]
         );
     }
 
@@ -304,6 +327,9 @@ mod tests {
     fn oversized_values_are_rejected() {
         let mut o = Obj::new([0; 16]);
         o.string(0x4402, &"x".repeat(40000));
-        assert!(matches!(o.finish(), Err(AafError::ValueTooLong { pid: 0x4402 })));
+        assert!(matches!(
+            o.finish(),
+            Err(AafError::ValueTooLong { pid: 0x4402 })
+        ));
     }
 }

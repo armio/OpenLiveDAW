@@ -166,7 +166,9 @@ fn add_children<'a>(
     for (name, node) in &storage.children {
         let units: Vec<u16> = name.encode_utf16().collect();
         if units.is_empty() || units.len() > 31 || !name.is_ascii() {
-            return Err(invalid(format!("invalid compound file entry name {name:?}")));
+            return Err(invalid(format!(
+                "invalid compound file entry name {name:?}"
+            )));
         }
         order.push((units, node));
     }
@@ -475,7 +477,7 @@ pub(crate) fn encode_compound_file(
         put_u32(&mut buf, e.start);
         put_u64(&mut buf, e.size);
     }
-    while buf.len() % ss as usize != 0 {
+    while !buf.len().is_multiple_of(ss as usize) {
         // unused directory entry
         let start = buf.len();
         buf.resize(start + DIR_ENTRY_SIZE, 0);
@@ -504,7 +506,7 @@ pub(crate) fn encode_compound_file(
             written += count;
         }
         debug_assert_eq!(written, mini_sectors);
-        while buf.len() % ss as usize != 0 {
+        while !buf.len().is_multiple_of(ss as usize) {
             put_u32(&mut buf, FREESECT);
         }
     }
@@ -584,8 +586,10 @@ mod tests {
         s.children.push(("AC".into(), Node::Stream(vec![1])));
         assert!(!sibling_orders_agree(&s));
         let mut s = Storage::new([0; 16]);
-        s.children.push(("properties".into(), Node::Stream(vec![1])));
-        s.children.push(("Slots-4403{0}".into(), Node::Stream(vec![1])));
+        s.children
+            .push(("properties".into(), Node::Stream(vec![1])));
+        s.children
+            .push(("Slots-4403{0}".into(), Node::Stream(vec![1])));
         assert!(sibling_orders_agree(&s));
     }
 

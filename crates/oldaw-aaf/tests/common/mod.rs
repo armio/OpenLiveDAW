@@ -52,7 +52,14 @@ pub fn composition(name: &str, sample_rate: u32) -> AafComposition {
     }
 }
 
-pub fn source(name: &str, path: &str, sample_rate: u32, bits: u16, float: bool, length: u64) -> AafSource {
+pub fn source(
+    name: &str,
+    path: &str,
+    sample_rate: u32,
+    bits: u16,
+    float: bool,
+    length: u64,
+) -> AafSource {
     AafSource {
         name: name.into(),
         path: PathBuf::from(path),
@@ -64,7 +71,13 @@ pub fn source(name: &str, path: &str, sample_rate: u32, bits: u16, float: bool, 
     }
 }
 
-pub fn clip(name: &str, timeline_start: u64, length: u64, source_offset: u64, source: usize) -> AafClip {
+pub fn clip(
+    name: &str,
+    timeline_start: u64,
+    length: u64,
+    source_offset: u64,
+    source: usize,
+) -> AafClip {
     AafClip {
         name: name.into(),
         timeline_start,
@@ -111,7 +124,9 @@ pub fn live_session(tracks: usize, takes: usize, sample_rate: u32) -> AafComposi
 // ---------------------------------------------------------------------------
 
 fn script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("readback.py")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("readback.py")
 }
 
 fn python_exe() -> String {
@@ -123,8 +138,14 @@ fn python_exe() -> String {
 pub fn aaf2_available() -> bool {
     static PROBE: OnceLock<Result<String, String>> = OnceLock::new();
     let probe = PROBE.get_or_init(|| {
-        match Command::new(python_exe()).arg(script()).arg("--probe").output() {
-            Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+        match Command::new(python_exe())
+            .arg(script())
+            .arg("--probe")
+            .output()
+        {
+            Ok(out) if out.status.success() => {
+                Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+            }
             Ok(out) => Err(format!(
                 "python3 could not import aaf2: {} {}",
                 String::from_utf8_lossy(&out.stdout).trim(),
@@ -184,7 +205,12 @@ pub fn total_length(comp: &AafComposition) -> u64 {
         .map(|c| c.timeline_start + c.length)
         .max()
         .unwrap_or(0);
-    let markers = comp.markers.iter().map(|m| m.position + 1).max().unwrap_or(0);
+    let markers = comp
+        .markers
+        .iter()
+        .map(|m| m.position + 1)
+        .max()
+        .unwrap_or(0);
     clips.max(markers)
 }
 
@@ -206,7 +232,10 @@ pub fn timecode_length(comp: &AafComposition) -> u64 {
 pub fn assert_matches(comp: &AafComposition, j: &Value) {
     let sr = u64::from(comp.sample_rate);
     let total = total_length(comp);
-    let u = |v: &Value| v.as_u64().unwrap_or_else(|| panic!("not an unsigned integer: {v}"));
+    let u = |v: &Value| {
+        v.as_u64()
+            .unwrap_or_else(|| panic!("not an unsigned integer: {v}"))
+    };
     let rate = |v: &Value| (u(&v[0]), u(&v[1]));
 
     assert_eq!(j["toplevel_count"], 1);
@@ -216,16 +245,44 @@ pub fn assert_matches(comp: &AafComposition, j: &Value) {
     // pyaaf2 maps the hundredths byte to microseconds; only compare to the second
     let created = j["composition"]["created"].as_str().unwrap();
     assert!(created.starts_with("2026-11-28T20:15:42"), "{created}");
-    assert!(j["header"]["last_modified"].as_str().unwrap().starts_with("2026-11-28T20:15:42"));
-    assert!(j["identification"]["date"].as_str().unwrap().starts_with("2026-11-28T20:15:42"));
+    assert!(
+        j["header"]["last_modified"]
+            .as_str()
+            .unwrap()
+            .starts_with("2026-11-28T20:15:42")
+    );
+    assert!(
+        j["identification"]["date"]
+            .as_str()
+            .unwrap()
+            .starts_with("2026-11-28T20:15:42")
+    );
     assert_eq!(j["header"]["version"], serde_json::json!([1, 1]));
     assert_eq!(j["header"]["byte_order"], 0x4949);
-    assert_eq!(j["header"]["operational_pattern"], "0d011201-0100-0000-060e-2b3404010105");
-    assert_eq!(j["identification"]["product"], comp.application.product.as_str());
-    assert_eq!(j["identification"]["company"], comp.application.company.as_str());
-    assert_eq!(j["identification"]["version"], comp.application.version.as_str());
-    assert_eq!(j["identification"]["platform"], comp.application.platform.as_str());
-    assert_eq!(j["identification"]["product_id"], "5f0c1f6e-0d1a-4c57-9b1e-4f4c44415721");
+    assert_eq!(
+        j["header"]["operational_pattern"],
+        "0d011201-0100-0000-060e-2b3404010105"
+    );
+    assert_eq!(
+        j["identification"]["product"],
+        comp.application.product.as_str()
+    );
+    assert_eq!(
+        j["identification"]["company"],
+        comp.application.company.as_str()
+    );
+    assert_eq!(
+        j["identification"]["version"],
+        comp.application.version.as_str()
+    );
+    assert_eq!(
+        j["identification"]["platform"],
+        comp.application.platform.as_str()
+    );
+    assert_eq!(
+        j["identification"]["product_id"],
+        "5f0c1f6e-0d1a-4c57-9b1e-4f4c44415721"
+    );
     assert_eq!(j["sector_size"], 4096);
     assert_eq!(j["metadict"], serde_json::json!([118, 188]));
 
@@ -241,8 +298,14 @@ pub fn assert_matches(comp: &AafComposition, j: &Value) {
     assert_eq!(u(&tc["slot_id"]), 1);
 
     // slot ids are unique and ascending
-    let slot_ids: Vec<u64> = j["composition"]["slot_ids"].as_array().unwrap().iter().map(u).collect();
-    let expect_ids: Vec<u64> = (1..=(1 + comp.tracks.len() + usize::from(!comp.markers.is_empty())) as u64).collect();
+    let slot_ids: Vec<u64> = j["composition"]["slot_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(u)
+        .collect();
+    let expect_ids: Vec<u64> =
+        (1..=(1 + comp.tracks.len() + usize::from(!comp.markers.is_empty())) as u64).collect();
     assert_eq!(slot_ids, expect_ids);
 
     // tracks
@@ -259,9 +322,20 @@ pub fn assert_matches(comp: &AafComposition, j: &Value) {
         assert_eq!(jt["segment"], "Sequence");
         assert_eq!(jt["datadef"], "DataDef_Sound");
         assert_eq!(u(&jt["length"]), total, "track {ti} sequence length");
-        assert_eq!(u(&jt["components_total"]), total, "track {ti} component lengths");
-        assert!(jt.get("unexpected").is_none(), "unexpected components: {}", jt["unexpected"]);
-        assert!(!jt["component_classes"].as_array().unwrap().is_empty(), "empty sequence");
+        assert_eq!(
+            u(&jt["components_total"]),
+            total,
+            "track {ti} component lengths"
+        );
+        assert!(
+            jt.get("unexpected").is_none(),
+            "unexpected components: {}",
+            jt["unexpected"]
+        );
+        assert!(
+            !jt["component_classes"].as_array().unwrap().is_empty(),
+            "empty sequence"
+        );
         let clips = jt["clips"].as_array().unwrap();
         assert_eq!(clips.len(), t.clips.len(), "track {ti} clip count");
         for (ci, (jc, c)) in clips.iter().zip(&t.clips).enumerate() {
@@ -283,7 +357,10 @@ pub fn assert_matches(comp: &AafComposition, j: &Value) {
             assert_eq!(jc["source_class"], "SourceMob");
             assert_eq!(jc["descriptor"], "WAVEDescriptor");
             assert_eq!(jc["container"], "ContainerDef_AAF");
-            assert_eq!(rate(&jc["descriptor_sample_rate"]), (u64::from(s.sample_rate), 1));
+            assert_eq!(
+                rate(&jc["descriptor_sample_rate"]),
+                (u64::from(s.sample_rate), 1)
+            );
             assert_eq!(rate(&jc["source_edit_rate"]), (u64::from(s.sample_rate), 1));
             assert_eq!(u(&jc["source_length"]), s.length, "{ctx} source length");
             assert_eq!(u(&jc["source_clip_length"]), s.length);
@@ -291,8 +368,15 @@ pub fn assert_matches(comp: &AafComposition, j: &Value) {
             assert_eq!(jc["locator_class"], "NetworkLocator");
             assert_eq!(jc["url_scheme"], "file");
             assert_eq!(jc["url_host"], "");
-            assert_eq!(jc["path"], s.path.to_str().unwrap(), "{ctx} path decoded from URL");
-            assert!(jc["url"].as_str().unwrap().is_ascii(), "URL must be plain ASCII");
+            assert_eq!(
+                jc["path"],
+                s.path.to_str().unwrap(),
+                "{ctx} path decoded from URL"
+            );
+            assert!(
+                jc["url"].as_str().unwrap().is_ascii(),
+                "URL must be plain ASCII"
+            );
             // the WAV header in the descriptor
             assert_eq!(u(&jc["summary_len"]), 44);
             assert_eq!(u(&jc["sample_rate"]), u64::from(s.sample_rate));
@@ -349,8 +433,14 @@ pub fn assert_matches(comp: &AafComposition, j: &Value) {
     let any_ref = comp.sources.iter().any(|s| s.time_reference.is_some());
     let count = |k: &str| j["mob_counts"].get(k).map_or(0, u);
     assert_eq!(count("CompositionMob"), 1);
-    assert_eq!(count("MasterMob"), (comp.sources.len() + extra.len()) as u64);
-    assert_eq!(count("SourceMob"), comp.sources.len() as u64 + u64::from(any_ref));
+    assert_eq!(
+        count("MasterMob"),
+        (comp.sources.len() + extra.len()) as u64
+    );
+    assert_eq!(
+        count("SourceMob"),
+        comp.sources.len() as u64 + u64::from(any_ref)
+    );
     let _ = used_time_refs;
 }
 
@@ -362,7 +452,11 @@ pub fn roundtrip(comp: &AafComposition) -> bool {
     let path = dir.path().join("session.aaf");
     write_aaf(comp, &path).unwrap();
     let bytes = std::fs::read(&path).unwrap();
-    assert_eq!(bytes, aaf_to_vec(comp).unwrap(), "write_aaf and aaf_to_vec agree (seeded)");
+    assert_eq!(
+        bytes,
+        aaf_to_vec(comp).unwrap(),
+        "write_aaf and aaf_to_vec agree (seeded)"
+    );
     libaaf_style_walk(&bytes);
     if !aaf2_available() {
         return false;
@@ -417,7 +511,10 @@ const NOSTREAM: u32 = 0xFFFF_FFFF;
 
 impl Cfb {
     pub fn parse(data: &[u8]) -> Cfb {
-        assert_eq!(&data[..8], &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+        assert_eq!(
+            &data[..8],
+            &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
+        );
         let major = rd16(data, 26);
         assert_eq!(rd16(data, 24), 0x3E, "minor version");
         assert_eq!(rd16(data, 28), 0xFFFE, "byte order");
@@ -452,8 +549,15 @@ impl Cfb {
             seen += 1;
         }
         assert_eq!(seen, num_difat, "DIFAT sector count");
-        let used: Vec<u32> = fat_sectors.iter().copied().take_while(|&s| s != NOSTREAM).collect();
-        assert!(fat_sectors[used.len()..].iter().all(|&s| s == NOSTREAM), "DIFAT entries contiguous");
+        let used: Vec<u32> = fat_sectors
+            .iter()
+            .copied()
+            .take_while(|&s| s != NOSTREAM)
+            .collect();
+        assert!(
+            fat_sectors[used.len()..].iter().all(|&s| s == NOSTREAM),
+            "DIFAT entries contiguous"
+        );
         assert_eq!(used.len() as u32, num_fat, "FAT sector count");
         let mut fat = Vec::with_capacity(used.len() * ss / 4);
         for &fs in &used {
@@ -487,9 +591,16 @@ impl Cfb {
         // directory
         let dir_bytes = read_chain(dir_start);
         if major == 4 {
-            assert_eq!(num_dir as usize, dir_bytes.len() / ss, "v4 header carries the directory sector count");
+            assert_eq!(
+                num_dir as usize,
+                dir_bytes.len() / ss,
+                "v4 header carries the directory sector count"
+            );
         } else {
-            assert_eq!(num_dir, 0, "v3 header must not carry a directory sector count");
+            assert_eq!(
+                num_dir, 0,
+                "v3 header must not carry a directory sector count"
+            );
         }
         let mut dir = vec![];
         for e in dir_bytes.chunks_exact(128) {
@@ -514,10 +625,18 @@ impl Cfb {
         }
         assert_eq!(dir[0].kind, 5);
         assert_eq!(dir[0].name, "Root Entry");
-        let minifat_bytes = if num_minifat > 0 { read_chain(minifat_start) } else { vec![] };
+        let minifat_bytes = if num_minifat > 0 {
+            read_chain(minifat_start)
+        } else {
+            vec![]
+        };
         assert_eq!(minifat_bytes.len(), num_minifat as usize * ss);
         let minifat: Vec<u32> = minifat_bytes.chunks_exact(4).map(|c| rd32(c, 0)).collect();
-        let mut ministream = if dir[0].size > 0 { read_chain(dir[0].start) } else { vec![] };
+        let mut ministream = if dir[0].size > 0 {
+            read_chain(dir[0].start)
+        } else {
+            vec![]
+        };
         assert!(ministream.len() as u64 >= dir[0].size);
         ministream.truncate(dir[0].size as usize);
         Cfb {
@@ -605,7 +724,9 @@ impl Cfb {
 
     /// Parse an object's `properties` stream: (pid, stored form, value).
     pub fn properties(&self, storage: usize) -> Vec<(u16, u16, Vec<u8>)> {
-        let p = self.child(storage, "properties").unwrap_or_else(|| panic!("no properties stream in {}", self.dir[storage].name));
+        let p = self
+            .child(storage, "properties")
+            .unwrap_or_else(|| panic!("no properties stream in {}", self.dir[storage].name));
         let s = self.stream(p);
         assert_eq!(s[0], 0x4C);
         assert_eq!(s[1], 0x20);
@@ -619,13 +740,20 @@ impl Cfb {
             out.push((pid, sf, s[off..off + len].to_vec()));
             off += len;
         }
-        assert_eq!(off, s.len(), "properties stream length matches its index (LibAAF warns otherwise)");
+        assert_eq!(
+            off,
+            s.len(),
+            "properties stream length matches its index (LibAAF warns otherwise)"
+        );
         out
     }
 }
 
 fn utf16z_to_string(v: &[u8]) -> String {
-    let units: Vec<u16> = v.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let units: Vec<u16> = v
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
     assert_eq!(units.last(), Some(&0), "string is NUL terminated");
     String::from_utf16(&units[..units.len() - 1]).unwrap()
 }
@@ -651,7 +779,13 @@ pub fn libaaf_style_walk(bytes: &[u8]) -> Walk {
     let mut reached = vec![false; cfb.dir.len()];
     reached[0] = true;
 
-    fn visit(cfb: &Cfb, sid: usize, objects: &mut BTreeMap<[u8; 16], usize>, count: &mut usize, reached: &mut [bool]) {
+    fn visit(
+        cfb: &Cfb,
+        sid: usize,
+        objects: &mut BTreeMap<[u8; 16], usize>,
+        count: &mut usize,
+        reached: &mut [bool],
+    ) {
         assert!(matches!(cfb.dir[sid].kind, 1 | 5), "object is a storage");
         reached[sid] = true;
         *objects.entry(cfb.dir[sid].clsid).or_default() += 1;
@@ -661,7 +795,9 @@ pub fn libaaf_style_walk(bytes: &[u8]) -> Walk {
             match sf {
                 0x22 => {
                     let name = utf16z_to_string(&value);
-                    let c = cfb.child(sid, &name).unwrap_or_else(|| panic!("strong ref {name} (pid {pid:#x}) not found"));
+                    let c = cfb
+                        .child(sid, &name)
+                        .unwrap_or_else(|| panic!("strong ref {name} (pid {pid:#x}) not found"));
                     visit(cfb, c, objects, count, reached);
                 }
                 0x32 | 0x3A => {
@@ -684,13 +820,17 @@ pub fn libaaf_style_walk(bytes: &[u8]) -> Walk {
                         let key = rd32(&s, off);
                         off += entry;
                         let name = format!("{base}{{{key:x}}}");
-                        let c = cfb.child(sid, &name).unwrap_or_else(|| panic!("element {name} not found"));
+                        let c = cfb
+                            .child(sid, &name)
+                            .unwrap_or_else(|| panic!("element {name} not found"));
                         visit(cfb, c, objects, count, reached);
                     }
                 }
                 0x12 | 0x1A => {
                     let base = utf16z_to_string(&value);
-                    let idx = cfb.child(sid, &format!("{base} index")).unwrap_or_else(|| panic!("weak index {base} not found"));
+                    let idx = cfb
+                        .child(sid, &format!("{base} index"))
+                        .unwrap_or_else(|| panic!("weak index {base} not found"));
                     reached[idx] = true;
                 }
                 0x42 => {
@@ -703,11 +843,17 @@ pub fn libaaf_style_walk(bytes: &[u8]) -> Walk {
         }
     }
     visit(&cfb, 0, &mut objects, &mut count, &mut reached);
-    let refprops = cfb.child(0, "referenced properties").expect("referenced properties stream");
+    let refprops = cfb
+        .child(0, "referenced properties")
+        .expect("referenced properties stream");
     reached[refprops] = true;
     for (sid, e) in cfb.dir.iter().enumerate() {
         if e.kind != 0 {
-            assert!(reached[sid], "directory entry {sid} ({}) is not reachable through the object tree", e.name);
+            assert!(
+                reached[sid],
+                "directory entry {sid} ({}) is not reachable through the object tree",
+                e.name
+            );
         }
     }
 
