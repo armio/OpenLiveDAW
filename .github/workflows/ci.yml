@@ -75,6 +75,32 @@ jobs:
           plutil -p dist/OpenLiveDAW.app/Contents/Info.plist
           codesign -dv dist/OpenLiveDAW.app 2>&1 | head -20
           file dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw
+      - name: Launch the app in demo mode
+        # The build succeeding says nothing about whether the app starts. Run it for a
+        # few seconds on the runner's desktop session, fail if it exits, and keep a
+        # screenshot as evidence.
+        run: |
+          dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw --demo > launch.log 2>&1 &
+          pid=$!
+          sleep 15
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::OpenLiveDAW exited within 15 seconds of launch"
+            cat launch.log
+            exit 1
+          fi
+          screencapture -x launch.png || echo "screencapture is not available on this runner"
+          kill "$pid" || true
+          echo "--- last lines of the app log"
+          tail -n 40 launch.log || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: macOS-launch-evidence
+          path: |
+            launch.png
+            launch.log
+          retention-days: 14
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: OpenLiveDAW-macOS
