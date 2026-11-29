@@ -38,8 +38,9 @@ pub const NEW_SESSION_RATES: [SampleRate; 3] = [
     SampleRate::SR_96000,
 ];
 /// Console protocols offered in Setup: `(identifier, label, default port)`.
-pub const CONSOLE_PROTOCOLS: [(&str, &str, u16); 2] =
-    [("yamaha-rcp", "Yamaha RCP", 49280), ("osc", "OSC", 10023)];
+/// OSC is not offered: the DM-series OSC specification has no way to read channel names
+/// or be told about changes (see docs/console-yamaha.md).
+pub const CONSOLE_PROTOCOLS: [(&str, &str, u16); 1] = [("yamaha-rcp", "Yamaha RCP", 49280)];
 /// The colors offered in the Track color dialog, in grid order (6 columns), each with the
 /// name shown on its swatch. Rows 1 and 3 hold the bright tones, rows 2 and 4 the deeper
 /// tone of the same hue right under each one; the last column is the two grays. The default
@@ -481,6 +482,83 @@ impl AppModel {
         let text = match changing.as_slice() {
             [(_, _, _, track)] => format!("{track} color: {name}"),
             many => format!("{} tracks colored {name}", many.len()),
+        };
+        self.push_toast(ToastTone::Success, text, None, now);
+        if let Some(toast) = self.toasts.back_mut() {
+            let mut undo = undo.into_iter();
+            toast.undo = undo.next();
+            toast.undo_more = undo.collect();
+        }
+    }
+
+    /// Whether the Track color dialog offers "Follow console": the session has a console
+    /// link and one of the dialog's tracks mirrors a console channel.
+    pub fn track_color_dialog_can_follow_console(&self) -> bool {
+        let Some(Dialog::TrackColor { ids }) = &self.dialog else {
+            return false;
+        };
+        self.console_enabled()
+            && ids
+                .iter()
+                .filter_map(|id| self.track(*id))
+                .any(|t| t.source.is_some())
+    }
+
+    /// "Follow console" in the Track color dialog: the dialog's tracks take the console's
+    /// name and color again (a hand-made name or color stops protecting them). The engine
+    /// applies the console's values as soon as the locks are gone. One toast, one Undo.
+    pub fn follow_console(&mut self, now: Instant) {
+        let Some(Dialog::TrackColor { ids }) = self.dialog.take() else {
+            return;
+        };
+        let locked: Vec<(TrackId, String, bool, Rgb, bool)> = ids
+            .iter()
+            .filter_map(|id| self.track(*id))
+            .filter(|t| t.source.is_some() && (t.name_locked || t.color_locked))
+            .map(|t| (t.id, t.name.clone(), t.name_locked, t.color, t.color_locked))
+            .collect();
+        if locked.is_empty() {
+            let text = if ids.len() == 1 {
+                "This track already follows the console."
+            } else {
+                "These tracks already follow the console."
+            };
+            return self.info(text, now);
+        }
+        let mut undo = Vec::new();
+        for (id, name, name_locked, color, color_locked) in &locked {
+            if *name_locked {
+                self.edit(SessionEvent::TrackRenamed {
+                    id: *id,
+                    name: name.clone(),
+                    locked: false,
+                });
+                undo.push(EngineCommand::Edit {
+                    event: SessionEvent::TrackRenamed {
+                        id: *id,
+                        name: name.clone(),
+                        locked: true,
+                    },
+                });
+            }
+            if *color_locked {
+                self.edit(SessionEvent::TrackColorChanged {
+                    id: *id,
+                    color: *color,
+                    locked: false,
+                });
+                undo.push(EngineCommand::Edit {
+                    event: SessionEvent::TrackColorChanged {
+                        id: *id,
+                        color: *color,
+                        locked: true,
+                    },
+                });
+            }
+        }
+        let text = match locked.as_slice() {
+            [(_, name, ..)] => format!("{name} follows the console again"),
+            many => format!("{} tracks follow the console again", many.len()),
         };
         self.push_toast(ToastTone::Success, text, None, now);
         if let Some(toast) = self.toasts.back_mut() {

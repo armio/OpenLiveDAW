@@ -717,29 +717,39 @@ impl SetupView {
                     .gap(px(space::S2))
                     .text_size(px(text::BODY))
                     .child(icon(state_icon, size::ICON, tone.on_surface()))
-                    .child(div().flex_none().font_weight(FontWeight::BOLD).child(word))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(color::TEXT_MUTED)
-                            .child(SharedString::from(model.console_description.clone())),
+                    .child(div().flex_none().font_weight(FontWeight::BOLD).child(word)),
+            )
+            // The link's own sentence: model, firmware, address, or why it cannot connect.
+            .when(!model.console_description.is_empty(), |card| {
+                card.child(
+                    div()
+                        .text_size(px(text::CAPTION))
+                        .line_height(px(text::CAPTION * 1.4))
+                        .text_color(color::TEXT_MUTED)
+                        .child(SharedString::from(model.console_description.clone())),
+                )
+            })
+            // One protocol today (Yamaha RCP): no choice to show.
+            .when(CONSOLE_PROTOCOLS.len() > 1, |card| {
+                card.child(field_label("Protocol")).child(
+                    div().flex().flex_row().gap(px(space::S2)).children(
+                        CONSOLE_PROTOCOLS
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (id, label, _))| {
+                                let id: &'static str = id;
+                                choice_button(
+                                    ("console-protocol", i),
+                                    *label,
+                                    draft.protocol == id,
+                                )
+                                .on_click(act(&self.model, move |m, _| {
+                                    m.set_console_protocol(id)
+                                }))
+                            }),
                     ),
-            )
-            .child(field_label("Protocol"))
-            .child(
-                div().flex().flex_row().gap(px(space::S2)).children(
-                    CONSOLE_PROTOCOLS
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (id, label, _))| {
-                            let id: &'static str = id;
-                            choice_button(("console-protocol", i), *label, draft.protocol == id)
-                                .on_click(act(&self.model, move |m, _| m.set_console_protocol(id)))
-                        }),
-                ),
-            )
+                )
+            })
             .child(field_label("Host (tap to edit)"))
             .child(field_button(
                 "console-host",

@@ -37,7 +37,6 @@ fn wait_console(rig: &mut Rig, state: ConsoleState) -> String {
 }
 
 fn wait_track_name(rig: &mut Rig, index: usize, name: &str) {
-    rig.wait_status(&format!("track {index} named {name}"), |_| true);
     let deadline = std::time::Instant::now() + common::PATIENCE;
     while rig.mirror().tracks[index].name != name {
         assert!(

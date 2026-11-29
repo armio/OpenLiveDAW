@@ -469,6 +469,33 @@ impl Shell {
                             )
                         }),
                 );
+                // Tracks hand-edited earlier can go back to the console's name and color.
+                let grid = grid.when(model.track_color_dialog_can_follow_console(), |grid| {
+                    grid.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::S3))
+                            .pt(px(space::S2))
+                            .child(
+                                Button::new("dialog-follow-console")
+                                    .label("Follow console")
+                                    .icon(Icon::Console)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.act(cx, |m, now| m.follow_console(now))
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(text::CAPTION))
+                                    .text_color(color::TEXT_MUTED)
+                                    .child("Name and color come from the console again."),
+                            ),
+                    )
+                });
                 DialogFrame::new("dialog-track-color", "Track color")
                     .width(size::COLOR_DIALOG_W)
                     .body(hint)
