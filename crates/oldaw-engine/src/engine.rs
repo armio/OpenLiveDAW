@@ -82,6 +82,7 @@ pub(crate) struct DeviceSlots {
 pub(crate) struct Shared {
     transport: AtomicU8,
     device: AtomicU8,
+    console: AtomicU8,
     /// Timeline position while not recording.
     pub playhead: AtomicU64,
     /// Timeline position of the first frame of the take being recorded.
@@ -107,6 +108,7 @@ impl Shared {
         Shared {
             transport: AtomicU8::new(0),
             device: AtomicU8::new(0),
+            console: AtomicU8::new(0),
             playhead: AtomicU64::new(0),
             rec_timeline_start: AtomicU64::new(0),
             rec_first_stream_frame: AtomicU64::new(0),
@@ -142,6 +144,25 @@ impl Shared {
             1 => TransportState::Playing,
             2 => TransportState::Recording,
             _ => TransportState::Stopped,
+        }
+    }
+
+    pub fn set_console(&self, state: ConsoleState) {
+        let v = match state {
+            ConsoleState::Disabled => 0,
+            ConsoleState::Connecting => 1,
+            ConsoleState::Connected => 2,
+            ConsoleState::Lost => 3,
+        };
+        self.console.store(v, Ordering::Release);
+    }
+
+    pub fn console(&self) -> ConsoleState {
+        match self.console.load(Ordering::Acquire) {
+            1 => ConsoleState::Connecting,
+            2 => ConsoleState::Connected,
+            3 => ConsoleState::Lost,
+            _ => ConsoleState::Disabled,
         }
     }
 
@@ -216,7 +237,7 @@ impl Shared {
         let mut status = EngineStatus {
             transport,
             device: self.device(),
-            console: ConsoleState::Disabled,
+            console: self.console(),
             position: self.playhead.load(Ordering::Relaxed),
             take_frames: 0,
             loop_range: self.loop_range(),

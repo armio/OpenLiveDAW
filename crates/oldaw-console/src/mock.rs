@@ -33,6 +33,8 @@ pub struct MockConfig {
     pub scenes: Vec<(String, String)>,
     /// Number of the current scene.
     pub current_scene: String,
+    /// Leave `get` requests unanswered (a console that ignores them).
+    pub silent_gets: bool,
 }
 
 impl MockConfig {
@@ -45,12 +47,13 @@ impl MockConfig {
             channels: HashMap::new(),
             scenes: vec![("1.00".into(), "Soundcheck".into())],
             current_scene: "1.00".into(),
+            silent_gets: false,
         }
     }
 
     /// A DM5 Compact set up for a band, used by the demo and screenshots.
     pub fn demo() -> Self {
-        let mut c = MockConfig::new(&profile::DM5_COMPACT, "DM5 Compact");
+        let mut c = MockConfig::new(&profile::DM5_COMPACT, "DM5C");
         let inputs: [(&str, &str); 16] = [
             ("Kick In", "Red"),
             ("Kick Out", "Red"),
@@ -339,6 +342,9 @@ fn serve(
                 requests.fetch_add(1, Ordering::Relaxed);
                 let (reply, notify) = {
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.config.silent_gets && req.starts_with("get ") {
+                        continue;
+                    }
                     handle(&mut st.config, &req)
                 };
                 if out.write_all(format!("{reply}\n").as_bytes()).is_err() {
@@ -481,7 +487,7 @@ mod tests {
         let mut cfg = MockConfig::demo();
         assert_eq!(
             handle(&mut cfg, "devinfo productname").0,
-            "OK devinfo productname \"DM5 Compact\""
+            "OK devinfo productname \"DM5C\""
         );
         assert_eq!(
             handle(&mut cfg, "get MIXER:Current/InCh/Label/Name 0 0").0,

@@ -16,6 +16,7 @@ cpal-backend = ["dep:cpal"]
 oldaw-core.workspace = true
 oldaw-bwf.workspace = true
 oldaw-export.workspace = true
+oldaw-console.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
 uuid.workspace = true

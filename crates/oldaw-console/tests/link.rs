@@ -270,3 +270,27 @@ fn pacing_limits_outstanding_requests() {
     );
     assert!(mock.requests() >= 96);
 }
+
+#[test]
+fn a_console_that_ignores_gets_is_not_waited_on_forever() {
+    let mut cfg = MockConfig::demo();
+    cfg.silent_gets = true;
+    let mock = MockConsole::start(cfg).unwrap();
+    let link = ConsoleLink::start_with(&config(mock.port()), inputs_only()).unwrap();
+    let seen = collect_until(&link, connected);
+    assert!(channels(&seen).is_empty());
+    match seen.last().unwrap() {
+        ConsoleEvent::State { description, .. } => {
+            assert!(description.contains("did not answer"), "{description}")
+        }
+        _ => unreachable!(),
+    }
+    // One persistent connection throughout.
+    assert_eq!(mock.connections(), 1);
+}
+
+#[test]
+fn the_real_dm5_compact_product_name_selects_its_profile() {
+    // Verified on the owner's console: `devinfo productname` -> `OK devinfo productname "DM5C"`.
+    assert_eq!(profile::profile_for_product("DM5C").id, "dm5-compact");
+}

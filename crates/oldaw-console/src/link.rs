@@ -429,7 +429,7 @@ impl Worker {
 #[derive(Clone, Debug)]
 enum Req {
     DevInfo,
-    Get { sweep: bool },
+    Get { sweep: bool, retried: bool },
     SceneCurrent,
     SceneInfo { recalled: bool },
     Other,
@@ -437,6 +437,7 @@ enum Req {
 
 struct Pending {
     family: &'static str,
+    line: String,
     req: Req,
     sent: Instant,
 }
@@ -493,6 +494,9 @@ fn family(cmd: &str) -> &'static str {
     }
 }
 
+/// Snapshot requests without any reply after which the snapshot is abandoned.
+const SILENT_GIVE_UP: u32 = 3;
+
 /// Two notifications for the same scene within this time are one recall.
 const SCENE_DEDUPE: Duration = Duration::from_secs(1);
 
@@ -512,6 +516,11 @@ struct Conn<'a> {
     known: BTreeMap<(u8, u16), Label>,
     snapshot_sent: bool,
     last_scene: Option<(String, Instant)>,
+    /// Some snapshot request of this connection got a reply.
+    sweep_answered: bool,
+    /// Snapshot requests that timed out before any reply.
+    sweep_silent: u32,
+    names_unanswered: bool,
 }
 
 impl<'a> Conn<'a> {
@@ -533,6 +542,9 @@ impl<'a> Conn<'a> {
             known: BTreeMap::new(),
             snapshot_sent: false,
             last_scene: None,
+            sweep_answered: false,
+            sweep_silent: 0,
+            names_unanswered: false,
         };
         c.queue
             .push_back(("devinfo productname".into(), Req::DevInfo));
@@ -540,10 +552,15 @@ impl<'a> Conn<'a> {
         c
     }
 
+    /// The model for people: the profile's name (`"DM5 Compact"` for a console that
+    /// reports `"DM5C"`), or the reported product name when no profile matches.
     fn model_name(&self) -> Option<String> {
-        self.product
-            .clone()
-            .or_else(|| self.profile.map(|p| p.name.to_string()))
+        match (self.profile, &self.product) {
+            (Some(p), _) if p.documented => Some(p.name.to_string()),
+            (_, Some(product)) => Some(product.clone()),
+            (Some(p), None) => Some(p.name.to_string()),
+            (None, None) => None,
+        }
     }
 
     fn run(&mut self, mut reader: TcpStream) -> String {
@@ -596,7 +613,7 @@ impl<'a> Conn<'a> {
                 }
                 let p = self.inflight.pop_front().expect("front exists");
                 self.w.stats.timeouts.fetch_add(1, Ordering::Relaxed);
-                self.on_failed(p.req);
+                self.on_timeout(p);
             }
             let silent = now.duration_since(self.last_rx);
             if silent >= self.w.options.idle_timeout {
@@ -631,6 +648,7 @@ impl<'a> Conn<'a> {
             self.last_send = now;
             self.inflight.push_back(Pending {
                 family: fam,
+                line: String::from_utf8_lossy(&bytes[..bytes.len() - 1]).into_owned(),
                 req,
                 sent: now,
             });
@@ -728,6 +746,47 @@ impl<'a> Conn<'a> {
         }
     }
 
+    /// A request got no reply: a snapshot request is tried once more; when the console
+    /// answers none of the first few, the snapshot is abandoned instead of taking minutes.
+    fn on_timeout(&mut self, p: Pending) {
+        if let Req::Get {
+            sweep: true,
+            retried,
+        } = p.req
+        {
+            if !self.sweep_answered {
+                self.sweep_silent += 1;
+                if self.sweep_silent >= SILENT_GIVE_UP {
+                    self.abandon_sweep();
+                    return;
+                }
+            }
+            if !retried {
+                self.queue.push_front((
+                    p.line,
+                    Req::Get {
+                        sweep: true,
+                        retried: true,
+                    },
+                ));
+                return;
+            }
+        }
+        self.on_failed(p.req);
+    }
+
+    fn abandon_sweep(&mut self) {
+        self.queue
+            .retain(|(_, r)| !matches!(r, Req::Get { sweep: true, .. }));
+        self.inflight
+            .retain(|p| !matches!(p.req, Req::Get { sweep: true, .. }));
+        self.names_unanswered = true;
+        if let Some(s) = &mut self.sweep {
+            s.remaining = 0;
+        }
+        self.finish_sweep();
+    }
+
     fn on_failed(&mut self, req: Req) {
         match req {
             Req::DevInfo => {
@@ -737,7 +796,7 @@ impl<'a> Conn<'a> {
                     self.send_identity();
                 }
             }
-            Req::Get { sweep: true } => self.sweep_step(),
+            Req::Get { sweep: true, .. } => self.sweep_step(),
             Req::SceneInfo { recalled: true } => {
                 // Recalled, but the title is unknown: still worth a marker.
                 if let Some((number, _)) = self.last_scene.clone() {
@@ -757,10 +816,7 @@ impl<'a> Conn<'a> {
             return;
         }
         self.identity_sent = true;
-        let model = self
-            .product
-            .clone()
-            .unwrap_or_else(|| self.profile.map_or("Console", |p| p.name).to_string());
+        let model = self.model_name().unwrap_or_else(|| "Console".into());
         self.w.emit(ConsoleEvent::Identity {
             model,
             firmware: self.firmware.clone(),
@@ -813,9 +869,9 @@ impl<'a> Conn<'a> {
             let (name, color) = (group.name_address(), group.color_address());
             for i in 0..group.count {
                 self.queue
-                    .push_back((rcp::get(&name, i, 0), Req::Get { sweep: true }));
+                    .push_back((rcp::get(&name, i, 0), Req::Get { sweep: true, retried: false }));
                 self.queue
-                    .push_back((rcp::get(&color, i, 0), Req::Get { sweep: true }));
+                    .push_back((rcp::get(&color, i, 0), Req::Get { sweep: true, retried: false }));
                 n += 2;
             }
         }
@@ -863,9 +919,14 @@ impl<'a> Conn<'a> {
                 .unwrap_or_default();
             let count = self.known.len();
             let endpoint = self.w.endpoint();
+            let what = if self.names_unanswered && count == 0 {
+                "connected, but the console did not answer channel name requests".to_string()
+            } else {
+                format!("{count} channel names in sync")
+            };
             self.w.set_state(
                 ConsoleState::Connected,
-                format!("{model}{fw} at {endpoint}: {count} channel names in sync"),
+                format!("{model}{fw} at {endpoint}: {what}"),
             );
         }
         if std::mem::take(&mut self.sweep_wanted) {
@@ -882,7 +943,10 @@ impl<'a> Conn<'a> {
         status: Status,
         req: Option<Req>,
     ) {
-        let in_sweep = matches!(req, Some(Req::Get { sweep: true }));
+        let in_sweep = matches!(req, Some(Req::Get { sweep: true, .. }));
+        if in_sweep {
+            self.sweep_answered = true;
+        }
         let resolved = self.profile.and_then(|p| p.group_for_address(address));
         if let (Some((group, field)), Ok(index)) = (resolved, u16::try_from(x))
             && index < group.count

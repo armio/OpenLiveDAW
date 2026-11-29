@@ -53,6 +53,7 @@ const XRUN_COMMIT_INTERVAL: Duration = Duration::from_secs(1);
 /// How often a lost device is tried again.
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
 
+mod console;
 mod export;
 mod preflight;
 mod transport;
@@ -177,6 +178,7 @@ pub(crate) fn run(
             }
         },
         exports: Vec::new(),
+        console: None,
     };
     service.main_loop();
 }
@@ -214,6 +216,8 @@ struct Service {
     rebuilder: Option<PeakRebuilder>,
     /// Export worker threads that may still be running.
     exports: Vec<JoinHandle<()>>,
+    /// Link to the mixing console while the open session has one configured.
+    console: Option<console::ActiveConsole>,
 }
 
 impl Service {
@@ -323,6 +327,7 @@ impl Service {
     }
 
     fn tick(&mut self) {
+        self.console_tick();
         self.watchdog();
         self.playback_tick();
         self.flush_dropout_alert();
@@ -1016,6 +1021,7 @@ impl Service {
         self.store = Some(store);
         self.update_gains();
         self.restore_loop();
+        self.sync_console_link();
         // Waveform caches that are missing, damaged or older than a repaired file.
         self.queue_peak_rebuild(None);
         self.disk_low_warned = false;
@@ -1092,6 +1098,7 @@ impl Service {
             self.save_session();
         }
         self.store = None;
+        self.stop_console_link();
         self.shared.set_disk(None, None);
         self.shared.playhead.store(0, Ordering::Relaxed);
         self.loop_range = None;
@@ -1124,8 +1131,9 @@ impl Service {
             self.move_takes(starts);
             return;
         }
-        if let Err(e) = self.commit(event) {
-            self.reject(format!("The edit was not applied: {e}."));
+        match self.commit(event.clone()) {
+            Ok(_) => self.console_after_edit(&event),
+            Err(e) => self.reject(format!("The edit was not applied: {e}.")),
         }
     }
 
@@ -1815,6 +1823,7 @@ impl Service {
         self.close_device();
         self.reap_exports(true);
         self.store = None;
+        self.console = None;
         self.emit(EngineEvent::Stopped);
     }
 
