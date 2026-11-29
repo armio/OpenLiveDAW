@@ -18,7 +18,8 @@ use oldaw_core::engine_api::{
 use oldaw_core::meter::MeterBallistics;
 use oldaw_core::session::ConsoleConfig;
 use oldaw_core::{
-    FrameRate, Frames, MarkerId, MarkerKind, SampleRate, Session, SessionEvent, Track, TrackId,
+    FrameRate, Frames, MarkerId, MarkerKind, SampleRate, Session, SessionEvent, TimelineMode,
+    Track, TrackId,
 };
 
 use crate::format;
@@ -130,6 +131,23 @@ pub enum Dialog {
     /// The colour of one track (its chip in the Tracks view) or of every selected track
     /// (the Colour button of select mode): a grid of named swatches.
     TrackColor { ids: Vec<TrackId> },
+    /// The timeline mode `mode` was tapped and the session has takes that are not where
+    /// that mode would put them: move them, or place only new takes that way?
+    MoveTakes { mode: TimelineMode },
+}
+
+/// What to say when the engine has echoed a timeline change (Setup view).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimelineToast {
+    /// The mode changed; `kept` existing takes stay where they are.
+    Mode { kept: usize },
+    /// `moved` takes went to their place under `mode`; `collisions` of them could not
+    /// sit at their own clock time.
+    Moved {
+        mode: TimelineMode,
+        moved: usize,
+        collisions: usize,
+    },
 }
 
 /// The frame rate chosen in the New session dialog, waiting for that session to open.
@@ -150,12 +168,16 @@ impl Dialog {
                 | Dialog::ConfirmQuitWhileRecording
                 | Dialog::FrameRate
                 | Dialog::TrackColor { .. }
+                | Dialog::MoveTakes { .. }
         )
     }
 
     /// A dialog of choices about the open session: it closes when that session goes away.
     pub fn is_session_choice(&self) -> bool {
-        matches!(self, Dialog::FrameRate | Dialog::TrackColor { .. })
+        matches!(
+            self,
+            Dialog::FrameRate | Dialog::TrackColor { .. } | Dialog::MoveTakes { .. }
+        )
     }
 }
 
@@ -250,6 +272,8 @@ pub struct AppModel {
     pub pending_frame_rate: Option<PendingFrameRate>,
     /// A frame rate was chosen in the Session view: confirm it when the engine echoes it.
     frame_rate_toast_pending: bool,
+    /// A timeline mode was chosen in the Setup view: confirm it when the engine echoes it.
+    timeline_toast_pending: Option<TimelineToast>,
     /// [Refresh devices] was tapped: confirm when the engine answers with the list.
     devices_refresh_pending: bool,
 }
@@ -292,6 +316,7 @@ impl AppModel {
             session_parent_override: None,
             pending_frame_rate: None,
             frame_rate_toast_pending: false,
+            timeline_toast_pending: None,
             devices_refresh_pending: false,
         }
     }
@@ -563,6 +588,7 @@ impl AppModel {
                     .map(|pending| pending.frame_rate)
                     .filter(|rate| *rate != session.frame_rate);
                 self.frame_rate_toast_pending = false;
+                self.timeline_toast_pending = None;
                 self.session = Some(*session);
                 self.session_dir = Some(dir);
                 self.selected_track = None;
@@ -595,6 +621,7 @@ impl AppModel {
                 self.selected_track = None;
                 self.loop_start_pending = None;
                 self.frame_rate_toast_pending = false;
+                self.timeline_toast_pending = None;
                 if self.dialog.as_ref().is_some_and(|d| {
                     (d.has_text_field() && !matches!(d, Dialog::NewSession { .. }))
                         || d.is_session_choice()
@@ -659,6 +686,27 @@ impl AppModel {
                 }
                 true
             }
+            SessionEvent::TimelineModeChanged { timeline_mode } => {
+                if let Some(TimelineToast::Mode { kept }) = self.timeline_toast_pending {
+                    self.timeline_toast_pending = None;
+                    let text = format::timeline_mode_changed(*timeline_mode, kept);
+                    self.push_toast(ToastTone::Success, text, None, now);
+                }
+                true
+            }
+            SessionEvent::TakesMoved { .. } => {
+                if let Some(TimelineToast::Moved {
+                    mode,
+                    moved,
+                    collisions,
+                }) = self.timeline_toast_pending
+                {
+                    self.timeline_toast_pending = None;
+                    let text = format::takes_moved(mode, moved, collisions);
+                    self.push_toast(ToastTone::Success, text, None, now);
+                }
+                true
+            }
             SessionEvent::MarkerRemoved { id } => {
                 if self.dialog == Some(Dialog::EditMarker { id: *id }) {
                     self.dialog = None;
@@ -696,6 +744,7 @@ impl AppModel {
             // Whatever was refused, nothing may follow it up later on its own.
             self.pending_frame_rate = None;
             self.frame_rate_toast_pending = false;
+            self.timeline_toast_pending = None;
         }
         let persistent = match alert.severity {
             Severity::Critical => true,
@@ -2149,6 +2198,178 @@ mod tests {
         assert_eq!(model.dialog, None);
         assert!(engine.sent().is_empty());
         assert_eq!(model.toasts.len(), toasts);
+    }
+
+    #[test]
+    fn changing_the_timeline_mode_asks_about_existing_takes() {
+        const SEC: Frames = 48_000;
+        let sequential = TimelineMode::Sequential { gap_secs: 2 };
+        // The demo show: "Soundcheck" 3:20 recorded at 17:30, "Set 1" 12:05 at 20:00.
+        let (engine, mut model, now) = setup(DemoConfig::default());
+        let (soundcheck, set_1) = {
+            let takes = &model.session.as_ref().unwrap().takes;
+            (takes[0].id, takes[1].id)
+        };
+        let (tod_a, tod_b) = ((17 * 3600 + 1800) * SEC, 20 * 3600 * SEC);
+        let starts = |m: &AppModel| -> Vec<Frames> {
+            let takes = &m.session.as_ref().unwrap().takes;
+            takes.iter().map(|t| t.timeline_start).collect()
+        };
+        let mode = |m: &AppModel| m.session.as_ref().unwrap().timeline_mode;
+        let marker = |m: &AppModel, name: &str| {
+            let markers = &m.session.as_ref().unwrap().markers;
+            markers.iter().find(|x| x.name == name).unwrap().position
+        };
+        assert_eq!(starts(&model), vec![0, 202 * SEC]);
+        assert_eq!(model.takes_out_of_place_hint(), None);
+
+        // The tap asks first; nothing is sent, and closing the dialog changes nothing.
+        model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+        assert_eq!(
+            model.dialog,
+            Some(Dialog::MoveTakes {
+                mode: TimelineMode::TimeOfDay
+            })
+        );
+        assert!(!model.dialog.as_ref().unwrap().has_text_field());
+        let body = model.move_takes_dialog_body();
+        assert!(
+            body.starts_with("This session already has 2 takes."),
+            "{body}"
+        );
+        assert!(body.contains("clock time they were recorded at"), "{body}");
+        assert!(engine.sent().is_empty());
+        assert!(model.dismiss_dialog());
+        model.tick(now);
+        assert_eq!(mode(&model), sequential);
+
+        // [Only new takes]: the mode changes, the takes stay, and Setup says so.
+        model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+        model.choose_move_takes(false, now);
+        assert_eq!(model.dialog, None);
+        assert_eq!(
+            engine.sent(),
+            vec![EngineCommand::Edit {
+                event: SessionEvent::TimelineModeChanged {
+                    timeline_mode: TimelineMode::TimeOfDay
+                }
+            }]
+        );
+        model.tick(now);
+        assert_eq!(mode(&model), TimelineMode::TimeOfDay);
+        assert_eq!(starts(&model), vec![0, 202 * SEC]);
+        assert_eq!(
+            model.toasts.back().unwrap().text,
+            "Timeline: Time of day. New takes sit at the clock time they are recorded. \
+             2 existing takes stay where they are."
+        );
+        assert_eq!(
+            model.takes_out_of_place_hint().as_deref(),
+            Some(
+                "2 takes recorded earlier are not at their clock time. Tap Time of day again \
+                 to move them."
+            )
+        );
+
+        // A second tap on the chosen mode asks again: [Move existing takes].
+        model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+        assert!(matches!(model.dialog, Some(Dialog::MoveTakes { .. })));
+        model.choose_move_takes(true, now);
+        assert_eq!(
+            engine.sent(),
+            vec![EngineCommand::Edit {
+                event: SessionEvent::TakesMoved {
+                    starts: vec![(soundcheck, tod_a), (set_1, tod_b)]
+                }
+            }]
+        );
+        // The mirror follows the engine's echo.
+        assert_eq!(starts(&model), vec![0, 202 * SEC]);
+        model.tick(now);
+        assert_eq!(starts(&model), vec![tod_a, tod_b]);
+        assert_eq!(marker(&model, "Line check done"), tod_a + 45 * SEC);
+        assert_eq!(marker(&model, "Opener"), tod_b + 8 * SEC);
+        assert_eq!(
+            model.toasts.back().unwrap().text,
+            "Time of day: 2 takes moved to the clock time of recording."
+        );
+        assert_eq!(model.takes_out_of_place_hint(), None);
+        // Everything is in place now: another tap neither asks nor sends.
+        model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+        assert_eq!(model.dialog, None);
+        assert!(engine.sent().is_empty());
+
+        // Back to Sequential, moving the takes: mode and move, one toast.
+        model.set_timeline_mode(sequential, now);
+        let body = model.move_takes_dialog_body();
+        assert!(body.contains("follow each other"), "{body}");
+        let toasts = model.toasts.len();
+        model.choose_move_takes(true, now);
+        assert_eq!(
+            engine.sent(),
+            vec![
+                EngineCommand::Edit {
+                    event: SessionEvent::TimelineModeChanged {
+                        timeline_mode: sequential
+                    }
+                },
+                EngineCommand::Edit {
+                    event: SessionEvent::TakesMoved {
+                        starts: vec![(soundcheck, 0), (set_1, 202 * SEC)]
+                    }
+                }
+            ]
+        );
+        model.tick(now);
+        assert_eq!(mode(&model), sequential);
+        assert_eq!(starts(&model), vec![0, 202 * SEC]);
+        assert_eq!(marker(&model, "Opener"), 210 * SEC);
+        assert_eq!(model.toasts.len(), toasts + 1);
+        assert_eq!(
+            model.toasts.back().unwrap().text,
+            "Sequential: 2 takes moved, now one after the other, 2 s apart."
+        );
+
+        // Never while recording: neither the tap nor a dialog that was already open.
+        model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+        assert!(matches!(model.dialog, Some(Dialog::MoveTakes { .. })));
+        model.press_record(now);
+        engine.advance(1.0);
+        model.tick(now);
+        assert!(model.is_recording());
+        engine.sent();
+        model.choose_move_takes(true, now);
+        assert_eq!(model.dialog, None);
+        assert!(model.toasts.back().unwrap().text.contains("Stop the take"));
+        model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+        assert_eq!(model.dialog, None);
+        assert!(engine.sent().is_empty());
+        assert_eq!(model.takes_out_of_place_hint(), None);
+    }
+
+    #[test]
+    fn a_session_without_takes_changes_its_timeline_mode_at_once() {
+        let (engine, mut model, now) = setup(plain());
+        model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+        assert_eq!(model.dialog, None);
+        assert_eq!(engine.sent().len(), 1);
+        model.tick(now);
+        assert_eq!(
+            model.toasts.back().unwrap().text,
+            "Timeline: Time of day. New takes sit at the clock time they are recorded."
+        );
+        // A take recorded now sits at the clock time, so nothing is out of place.
+        model.press_record(now);
+        engine.advance(1.0);
+        model.tick(now);
+        model.press_stop(now);
+        model.confirm_stop_recording();
+        engine.advance(0.1);
+        model.tick(now);
+        assert!(!model.is_recording());
+        let take = model.session.as_ref().unwrap().takes[0].clone();
+        assert_eq!(take.timeline_start, take.time_of_day_frames);
+        assert_eq!(model.takes_out_of_place_hint(), None);
     }
 
     #[test]

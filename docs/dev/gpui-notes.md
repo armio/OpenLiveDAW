@@ -164,7 +164,19 @@ ignored). New icon: add the file, the `Icon` variant, its `path()` arm and the `
 
 `cx.prompt_for_paths(PathPromptOptions { files, directories, multiple, prompt })` returns a
 oneshot receiver. Use it only through `file_dialog::pick`, which answers with a fixed path
-in demo mode.
+in demo mode and awaits the answer on the main thread (`cx.spawn`). "Open session" buttons
+call `views::open_session(&model, cx)`; "Choose folder" is `Shell::choose_folder`. The
+platform dialogs have never been run by the headless checks (Linux has no portal there):
+what is verified is that one tap reaches `pick` (demo: the stub's answer is sent to the
+engine).
+
+## Moving takes
+
+`SessionEvent::TakesMoved { starts }` (oldaw-core) is the only way a take changes its
+timeline position; `Session::take_layout(mode)` computes the starts for a timeline mode.
+Markers and regions inside a take move with it (`position_after_move`,
+`range_after_move`). The engine stops playback, moves playhead and loop the same way and
+clears a loop that is left without audio. The model asks first (`Dialog::MoveTakes`).
 
 ## Pitfalls met here
 

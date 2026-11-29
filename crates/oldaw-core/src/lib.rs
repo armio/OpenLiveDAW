@@ -32,6 +32,6 @@ pub use event::SessionEvent;
 pub use ids::{MarkerId, RegionId, TakeId, TrackId};
 pub use session::{
     ConsoleChannelKind, ConsoleSource, Dropout, DropoutKind, Marker, MarkerKind, Region,
-    RegionKind, Session, Take, TakeFile, TakeStatus, TimelineMode, Track,
+    RegionKind, Session, Take, TakeFile, TakeLayout, TakeStatus, TimelineMode, Track,
 };
 pub use time::{FrameRate, Frames, SampleFormat, SampleRate, Timecode};

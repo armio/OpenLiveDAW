@@ -331,8 +331,8 @@ impl RenderOnce for Button {
 pub enum ToggleTone {
     /// Filled with the accent colour when on (LOCK, sync options).
     Accent,
-    /// Record arming: a filled red "R" badge when on, a hollow badge when off. The control
-    /// itself stays neutral so that RECORD remains the only solid red control.
+    /// Record arming: filled record red with white text when armed, the neutral outline
+    /// when not (the owner's choice for ARM; see docs/ui-guidelines.md, P5 and P8).
     Arm,
 }
 
@@ -406,34 +406,6 @@ impl Toggle {
     }
 }
 
-/// The "R" record-arm badge: filled when armed, hollow when not.
-pub fn arm_badge(armed: bool, enabled: bool) -> Div {
-    let badge = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(size::ICON))
-        .rounded(px(space::S1))
-        .border_2()
-        .text_size(px(text::CAPTION))
-        .font_weight(FontWeight::BOLD)
-        .child("R");
-    if armed {
-        badge
-            .bg(color::RECORD_LIVE)
-            .border_color(color::RECORD_LIVE)
-            .text_color(color::ON_RECORD)
-    } else {
-        let c = if enabled {
-            color::TEXT_MUTED
-        } else {
-            color::TEXT_DISABLED
-        };
-        badge.border_color(c).text_color(c)
-    }
-}
-
 impl RenderOnce for Toggle {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let (width, height, stacked, icon_px, label_px) = match self.size {
@@ -456,26 +428,31 @@ impl RenderOnce for Toggle {
                 (None, size::CONTROL_H, false, size::ICON, text::LABEL)
             }
         };
-        let filled = self.on && self.tone == ToggleTone::Accent;
-        let (bg, pressed, fg, border) = if self.disabled {
+        let (bg, pressed, fg, border) = if self.on && self.tone == ToggleTone::Arm {
+            // Armed stays red while the control is disabled (during a take): what is
+            // being recorded must not look switched off.
+            (
+                color::RECORD,
+                if self.disabled {
+                    color::RECORD
+                } else {
+                    color::RECORD_PRESSED
+                },
+                color::ON_RECORD,
+                color::RECORD,
+            )
+        } else if self.disabled {
             (
                 color::SURFACE,
                 color::SURFACE,
                 color::TEXT_DISABLED,
                 color::BORDER,
             )
-        } else if filled {
+        } else if self.on {
             (
                 color::ACCENT,
                 color::ACCENT_PRESSED,
                 color::ON_ACCENT,
-                color::ACCENT,
-            )
-        } else if self.on {
-            (
-                color::SURFACE_RAISED,
-                color::SURFACE_PRESSED,
-                color::TEXT,
                 color::ACCENT,
             )
         } else {
@@ -524,11 +501,8 @@ impl RenderOnce for Toggle {
         if let Some(handler) = self.on_click {
             root = root.on_click(handler);
         }
-        let lead: Option<AnyElement> = match self.tone {
-            ToggleTone::Arm => Some(arm_badge(self.on, !self.disabled).into_any_element()),
-            ToggleTone::Accent => state_icon.map(|i| icon(i, icon_px, fg).into_any_element()),
-        };
-        root.children(lead).child(label)
+        root.children(state_icon.map(|i| icon(i, icon_px, fg)))
+            .child(label)
     }
 }
 

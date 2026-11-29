@@ -2,7 +2,7 @@
 
 use oldaw_core::engine_api::{ConsoleState, DeviceState, TransportState};
 use oldaw_core::time::format_duration_coarse;
-use oldaw_core::{FrameRate, Frames, SampleRate, Timecode};
+use oldaw_core::{FrameRate, Frames, SampleRate, Timecode, TimelineMode};
 
 /// `HH:MM:SS` for the primary time display (whole seconds, always with hours).
 pub fn clock_hms(frames: Frames, sr: SampleRate) -> String {
@@ -192,6 +192,119 @@ pub fn take_title(number: u32, name: &str) -> String {
     match name.trim() {
         "" => format!("Take {number}"),
         name => name.to_string(),
+    }
+}
+
+fn takes(count: usize) -> String {
+    if count == 1 {
+        "1 take".to_string()
+    } else {
+        format!("{count} takes")
+    }
+}
+
+/// The name of a timeline mode as the Setup view writes it.
+pub fn timeline_mode_name(mode: TimelineMode) -> &'static str {
+    match mode {
+        TimelineMode::Sequential { .. } => "Sequential",
+        TimelineMode::TimeOfDay => "Time of day",
+    }
+}
+
+/// What the two timeline modes mean (helper text under the choice in Setup).
+pub const TIMELINE_MODE_HELP: &str = "Sequential: takes follow each other. Time of day: takes sit at the clock time they \
+     were recorded.";
+
+/// Body of the "Move existing takes?" dialog.
+pub fn move_takes_question(
+    mode: TimelineMode,
+    takes_in_session: usize,
+    collisions: usize,
+) -> String {
+    let have = if takes_in_session == 1 {
+        "This session already has 1 take.".to_string()
+    } else {
+        format!("This session already has {takes_in_session} takes.")
+    };
+    let moving = match mode {
+        TimelineMode::TimeOfDay => {
+            "Move them to the clock time they were recorded at, or use the clock only for \
+             takes recorded from now on?"
+                .to_string()
+        }
+        TimelineMode::Sequential { gap_secs } => format!(
+            "Move them so that they follow each other in the order they were recorded, \
+             {gap_secs} s apart, or place only takes recorded from now on that way?"
+        ),
+    };
+    let overlap = match collisions {
+        0 => String::new(),
+        1 => " 1 take starts at a clock time that another take already covers; it will sit \
+              right after that take."
+            .to_string(),
+        n => format!(
+            " {n} takes start at clock times that other takes already cover; each will sit \
+             right after the take before it."
+        ),
+    };
+    format!(
+        "{have} {moving}{overlap} Markers and the loop move with their take. The audio files \
+         do not change."
+    )
+}
+
+/// Setup hint: `count` existing takes are not where `mode` puts takes.
+pub fn takes_out_of_place(mode: TimelineMode, count: usize) -> String {
+    let (are, place) = match (mode, count) {
+        (TimelineMode::TimeOfDay, 1) => ("is", "its clock time"),
+        (TimelineMode::TimeOfDay, _) => ("are", "their clock time"),
+        (TimelineMode::Sequential { .. }, 1) => ("is", "its place in the sequence"),
+        (TimelineMode::Sequential { .. }, _) => ("are", "their place in the sequence"),
+    };
+    format!(
+        "{} recorded earlier {are} not at {place}. Tap {} again to move {}.",
+        takes(count),
+        timeline_mode_name(mode),
+        if count == 1 { "it" } else { "them" }
+    )
+}
+
+/// Toast after the timeline mode changed without moving takes; `kept` existing takes are
+/// not where the new mode would put them.
+pub fn timeline_mode_changed(mode: TimelineMode, kept: usize) -> String {
+    let new_takes = match mode {
+        TimelineMode::Sequential { .. } => "New takes follow the last one.",
+        TimelineMode::TimeOfDay => "New takes sit at the clock time they are recorded.",
+    };
+    let existing = match kept {
+        0 => String::new(),
+        1 => " 1 existing take stays where it is.".to_string(),
+        n => format!(" {n} existing takes stay where they are."),
+    };
+    format!(
+        "Timeline: {}. {new_takes}{existing}",
+        timeline_mode_name(mode)
+    )
+}
+
+/// Toast after existing takes were moved to their place under `mode`.
+pub fn takes_moved(mode: TimelineMode, moved: usize, collisions: usize) -> String {
+    match mode {
+        TimelineMode::Sequential { gap_secs } => format!(
+            "Sequential: {} moved, now one after the other, {gap_secs} s apart.",
+            takes(moved)
+        ),
+        TimelineMode::TimeOfDay => {
+            let overlap = match collisions {
+                0 => String::new(),
+                1 => " 1 take overlapped an earlier one and sits right after it.".to_string(),
+                n => format!(" {n} takes overlapped earlier ones and sit right after them."),
+            };
+            format!(
+                "Time of day: {} moved to the clock time of recording.{overlap}",
+                takes(moved)
+            )
+        }
     }
 }
 

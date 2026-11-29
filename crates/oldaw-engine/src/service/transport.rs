@@ -272,6 +272,60 @@ impl Service {
         self.shared.playhead.store(position, Ordering::Relaxed);
     }
 
+    /// Move takes on the timeline (`SessionEvent::TakesMoved`). Playback stops first, so
+    /// that nothing is read from the old positions; the playhead and the loop follow
+    /// the take they were in, and a loop that is left without any audio is cleared.
+    pub(super) fn move_takes(&mut self, starts: Vec<(oldaw_core::TakeId, u64)>) {
+        if self.rec.is_some() || self.starting.is_some() {
+            self.reject(
+                "The takes were not moved: a take is being recorded. Press Stop first, then \
+                 change the timeline again.",
+            );
+            return;
+        }
+        self.stop_playback();
+        let Some(store) = &self.store else {
+            return;
+        };
+        let session = store.session();
+        let on_audio = |session: &oldaw_core::Session, (start, end): (u64, u64)| {
+            session
+                .takes
+                .iter()
+                .any(|t| t.timeline_start < end && start < t.end())
+        };
+        let playhead = self.shared.playhead.load(Ordering::Relaxed);
+        let new_playhead = session.position_after_move(&starts, playhead);
+        let old_loop = self.loop_range;
+        let had_audio = old_loop.is_some_and(|range| on_audio(session, range));
+        let new_loop = old_loop.map(|(start, end)| session.range_after_move(&starts, start, end));
+
+        if let Err(e) = self.commit(SessionEvent::TakesMoved { starts }) {
+            self.reject(format!("The takes were not moved: {e}."));
+            return;
+        }
+        self.shared.playhead.store(new_playhead, Ordering::Relaxed);
+        if new_loop != old_loop {
+            // The saved loop region moved with its take inside the event.
+            self.loop_range = new_loop;
+            self.shared.set_loop(new_loop);
+        }
+        let lost = had_audio
+            && self
+                .store
+                .as_ref()
+                .is_some_and(|store| new_loop.is_some_and(|r| !on_audio(store.session(), r)));
+        if lost {
+            self.set_loop(None);
+            self.alert(
+                Severity::Info,
+                AlertKind::Other,
+                "The loop was cleared: after moving the takes there is no audio left inside \
+                 it. Set the loop again where you need it.",
+            );
+        }
+    }
+
     pub(super) fn set_loop(&mut self, range: Option<(u64, u64)>) {
         if let Some((start, end)) = range {
             let rate = self

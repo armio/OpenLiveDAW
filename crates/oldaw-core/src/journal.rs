@@ -529,6 +529,82 @@ mod tests {
     }
 
     #[test]
+    fn moved_takes_survive_through_the_journal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("show");
+        let noon: u64 = 12 * 3600 * 48_000;
+        let (expected, id) = {
+            let mut store = new_store(&dir);
+            let s = store.session();
+            let take = Take {
+                id: s.next_take_id(),
+                number: 1,
+                name: String::new(),
+                timeline_start: 0,
+                frames: 0,
+                started_utc: Utc::now(),
+                utc_offset_secs: 0,
+                time_of_day_frames: noon,
+                status: TakeStatus::Recording,
+                files: vec![],
+                dropouts: vec![],
+                family_uid: Uuid::new_v4(),
+            };
+            let id = take.id;
+            store.commit(SessionEvent::TakeStarted { take }).unwrap();
+            store
+                .commit(SessionEvent::TakeFinished {
+                    id,
+                    frames: 480_000,
+                    status: TakeStatus::Complete,
+                    file_frames: vec![],
+                })
+                .unwrap();
+            let ev = store
+                .session()
+                .marker_added_event(48_000, None, MarkerKind::User);
+            store.commit(ev).unwrap();
+            store.save().unwrap();
+            // After the snapshot: the mode change and the move live only in the journal.
+            store
+                .commit(SessionEvent::TimelineModeChanged {
+                    timeline_mode: crate::TimelineMode::TimeOfDay,
+                })
+                .unwrap();
+            let starts = store
+                .session()
+                .take_layout(crate::TimelineMode::TimeOfDay)
+                .starts;
+            assert_eq!(starts, vec![(id, noon)]);
+            store.commit(SessionEvent::TakesMoved { starts }).unwrap();
+            // An overlapping or unknown move is refused and never journaled.
+            assert!(
+                store
+                    .commit(SessionEvent::TakesMoved {
+                        starts: vec![(crate::ids::TakeId(77), 0)],
+                    })
+                    .is_err()
+            );
+            (store.session().clone(), id)
+            // dropped without save(): simulates a crash
+        };
+        let (store, report) = SessionStore::open(&session_file(&dir)).unwrap();
+        assert_eq!(report.replayed, 2);
+        let session = store.session();
+        assert_eq!(session.timeline_mode, crate::TimelineMode::TimeOfDay);
+        assert_eq!(session.take(id).unwrap().timeline_start, noon);
+        assert_eq!(session.markers[0].position, noon + 48_000);
+        let mut expected = expected;
+        expected.journal_seq = session.journal_seq;
+        assert_eq!(session, &expected);
+        // The next take of the same afternoon goes to its own clock time.
+        assert_eq!(
+            session.next_take_start(noon + 48_000 * 3600),
+            noon + 48_000 * 3600
+        );
+    }
+
+    #[test]
     fn torn_tail_is_ignored() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("show");

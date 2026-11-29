@@ -1,8 +1,6 @@
 //! View 4, SESSION: the facts of the open session, its takes, New / Open / Save and the
 //! exports.
 
-use std::time::Instant;
-
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, IntoElement, Render, SharedString, Subscription,
     UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
@@ -63,7 +61,7 @@ impl SessionView {
         cx.notify();
     }
 
-    fn file_buttons(&self, cx: &mut Context<Self>, with_save: bool) -> Vec<AnyElement> {
+    fn file_buttons(&self, with_save: bool) -> Vec<AnyElement> {
         let mut buttons = vec![
             Button::new("session-open")
                 .label("Open session")
@@ -188,7 +186,7 @@ impl Render for SessionView {
             return page_root().child(empty_state(
                 "No session open",
                 "Create a session to start recording, or open an existing one for virtual soundcheck.",
-                self.file_buttons(cx, false),
+                self.file_buttons(false),
             ));
         };
         let sr = session.sample_rate;
@@ -372,7 +370,7 @@ impl Render for SessionView {
             .child(list);
 
         page_root()
-            .child(view_header("Session", summary).children(self.file_buttons(cx, true)))
+            .child(view_header("Session", summary).children(self.file_buttons(true)))
             .child(
                 div()
                     .flex_1()

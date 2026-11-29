@@ -678,6 +678,20 @@ impl SetupView {
                         })),
                     ),
             )
+            .child(
+                div()
+                    .text_size(px(text::BODY))
+                    .line_height(px(text::BODY * 1.4))
+                    .text_color(color::TEXT_MUTED)
+                    .child(format::TIMELINE_MODE_HELP),
+            )
+            .children(model.takes_out_of_place_hint().map(|hint| {
+                div()
+                    .text_size(px(text::BODY))
+                    .line_height(px(text::BODY * 1.4))
+                    .text_color(color::TEXT_MUTED)
+                    .child(hint)
+            }))
     }
 
     fn console_card(&self, model: &AppModel) -> Div {

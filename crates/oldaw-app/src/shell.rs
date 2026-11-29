@@ -414,6 +414,28 @@ impl Shell {
                     )
                     .on_dismiss(dismiss)
             }
+            Dialog::MoveTakes { .. } => {
+                DialogFrame::new("dialog-move-takes", "Move existing takes?")
+                    .body(self.model.read(cx).move_takes_dialog_body())
+                    .destructive(
+                        Button::new("dialog-only-new-takes")
+                            .label("Only new takes")
+                            .min_width(size::DIALOG_BTN_MIN_W)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.act(cx, |m, now| m.choose_move_takes(false, now))
+                            })),
+                    )
+                    .safe(
+                        Button::new("dialog-move-takes-confirm")
+                            .label("Move existing takes")
+                            .variant(ButtonVariant::Accent)
+                            .min_width(size::DIALOG_BTN_MIN_W)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.act(cx, |m, now| m.choose_move_takes(true, now))
+                            })),
+                    )
+                    .on_dismiss(dismiss)
+            }
             Dialog::TrackColor { .. } => {
                 let model = self.model.read(cx);
                 let current = model.track_color_dialog_current();

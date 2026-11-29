@@ -17,10 +17,10 @@ brackets. Tokens live in `crates/oldaw-app/src/theme.rs`; GPUI patterns are in
 | P2 | Hit targets are at least 48 x 48 px with at least 8 px between neighbours (12 px standard). If a glyph is smaller, enlarge the hit area, not the glyph. | touch-target-size, touch-spacing, no-precision-required |
 | P3 | Every tappable element shows a pressed state within one frame, and a selected state that does not change its size. | press-feedback, state-clarity |
 | P4 | A drag (pan the timeline, scroll a list) starts only after about 6 px of travel, and every drag has a button: page up / page down for lists, zoom and Fit for the time axis, previous / next marker, Loop start / Loop end for the loop strip, the marker list for the playhead. | drag-threshold, dragging-alternative |
-| P5 | State is never colour alone. Recording = red indicator AND the word REC AND a running timer; armed = filled "R" badge; clipping = the word CLIP; mute / solo = filled button AND the word MUTED / SOLOED; alerts = icon and text; choices = radio or checkbox glyph. | color-not-only |
+| P5 | State is never colour alone. Recording = red indicator AND the word REC AND a running timer; clipping = the word CLIP; alerts = icon and text; choices = radio or checkbox glyph. **Exception, at the owner's request: the ARM / MUTE / SOLO buttons** show their state by fill alone (filled versus outlined, see "Track toggles" below); under the meter strips the armed state is still the filled "R" badge. | color-not-only |
 | P6 | Nothing irreversible happens on one accidental tap. Stopping a recording asks, with "Keep recording" as the default and the red "Stop recording" set apart. RECORD LOCK disables Stop and every stopping shortcut. Reversible actions (marker, arm, rename, track colour, delete marker) apply at once and offer Undo in a toast. | confirmation-dialogs, undo-support, destructive-emphasis |
 | P7 | Critical alerts are a persistent banner with icon, cause and next step, until acknowledged. Informational toasts leave after about 4 s and never take focus. | persistent-errors, error-clarity, toast-dismiss |
-| P8 | One primary action per screen: RECORD is the only solid red control outside a confirmation dialog. | primary-action |
+| P8 | One primary action per screen: RECORD is the only large solid red control outside a confirmation dialog. The small ARM buttons of armed tracks are also record red (owner's request): red means "this will be recorded". | primary-action |
 | P9 | Lists over 50 rows are virtualised; a frame stays well under 16 ms with 128 meters moving. Animated areas are custom-painted, not built from one element per meter. | virtualize-lists, main-thread-budget |
 | P10 | Numbers that change (timers, timecode, dB, disk time) use the monospaced font. | number-tabular |
 
@@ -66,6 +66,8 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
 - **Text entry**: always the text dialog (one 56 px field, [Cancel] [Done]); in a view a value
   that can be edited is a `field_button` that opens it.
 - **A value with a few fixed choices** (the session's timecode frame rate) is also a `field_button`; it opens a dialog with one full-width `choice` per value, the current one marked "(current)", and a tap applies it, closes the dialog and confirms with a toast once the engine has echoed the edit. In the New session dialog the same value is a stepper, and the last choice is stored in `preferences.txt` as the default for the next new session.
+- **A choice that could also change what is already there** (Setup, Timeline mode): the two modes are `choice` buttons with one line of helper text that says what each means ("Sequential: takes follow each other. Time of day: takes sit at the clock time they were recorded."). When the session has takes that are not where the tapped mode would put them, the tap opens a dialog with two large buttons, "Only new takes" (left) and "Move existing takes" (right, accent); scrim and Escape change nothing at all. The result is one toast after the engine has echoed it, with the count ("Time of day: 2 takes moved to the clock time of recording.") and, when takes overlap by the clock, that they were placed right after the take before. If the takes stay, a line under the choice says so and how to move them later (tap the mode again). Never while recording.
+- **A button with the same label does the same thing everywhere**: "Open session" in the empty state of Meters and Tracks opens the file dialog (and shows the Session view), exactly like "Open session" in the Session view; all of them call `views::open_session`. A button that only navigates to a view with an identical button costs a second tap.
 - **Colour picker** (Track colour): the colour chip of a track row in the Tracks view (the
   track number on the track colour, a 40 px chip in a 48 px target, with a small chevron
   that marks it as a button) opens a dialog with a 3 x 3 grid of swatches, 72 px high and
@@ -76,8 +78,8 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
   closes the dialog and shows a toast with Undo that restores the previous colour and lock;
   no confirmation, because it is reversible. In select mode the "Colour" button opens the
   same dialog for all picked tracks: one edit per track, ONE Undo for all. A red track is
-  not an armed track: armed is always the filled "R" badge and the word ARM, the colour chip
-  only ever shows the track number. [touch-target-size, touch-spacing, color-not-only,
+  not an armed track: armed is the red ARM button (the "R" badge under a meter strip), the
+  colour chip only ever shows the track number. [touch-target-size, touch-spacing, color-not-only,
   color-accessible-pairs, undo-support, success-feedback, escape-routes]
 - **Error prevention beside the choice** (Setup, Sample rate): when a choice cannot work,
   say so in persistent helper text under the choices BEFORE the action button is tapped,
@@ -100,6 +102,7 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
   success-feedback, redundant-entry]
 - **Lists**: 64 px rows, `uniform_list`, page buttons beside or above, drag-to-scroll with the
   threshold. A control inside a tappable row stops the tap from reaching the row.
+- **Track toggles** (ARM / MUTE / SOLO in the Tracks row header, their read-only twins in select mode, the ARM toggle of the Meters detail strip): all three are the same size with ONE centred word that never changes (no badge, no second line, no "ON"). Off = neutral outline with muted text. On = the whole button filled: ARM record red with white text, MUTE amber (the warning colour) with dark text, SOLO the accent with dark text. Filled versus outlined is the state cue; this is the owner's deliberate exception to P5. Targets stay 48 px high, the press feedback stays, and an armed ARM button stays red while it is disabled during a take.
 - **Arrange view (Tracks)**: one row per track = header cell (colour chip with the number,
   name, ARM / MUTE / SOLO, meter) + lane (clips with waveforms) on ONE time scale; ruler (56 px) and
   loop strip (48 px) stay fixed above the lanes. Zones have one job each: tap or drag in the
@@ -110,7 +113,7 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
   what stays on screen afterwards is what the engine reports, never the preview. If the
   engine refuses, the explanation is one toast, not one per drag step. Row height and time
   zoom are steppers.
-- **Follow** (Tracks) is one button that cycles Off, Page, Continuous and always spells the mode ("Follow: Page"): Page turns the page when the playhead passes 90 % of the lanes, Continuous holds the playhead at one third and moves the waveforms under it (the view stays at 0 until the playhead gets there).
+- **Follow** (Tracks) is one button that cycles Off, Page, Continuous and always spells the mode ("Follow: Page"): Page turns the page when the playhead passes 90 % of the lanes, Continuous holds the playhead at four fifths of the lanes, so most of the view shows what was just played, and moves the waveforms under it (the view stays at 0 until the playhead gets there).
   Following only acts while playing or recording and when zoomed in (at Fit everything is on screen); panning by hand shows "Follow: Off" until the button is tapped, and the chosen mode is stored in `preferences.txt` (default Page).
 - **Per-machine view settings** (meter strip width, row height, follow mode) are steppers or cycle buttons whose value is
   stored in `preferences.txt` in the platform config directory, never in the session.
@@ -132,13 +135,13 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
 - [ ] Every new control is at least 48 x 48 px, 8 px from its neighbours, labelled, and
       reachable with one tap. Nothing depends on hover, right-click or a modifier key.
 - [ ] Pressed and selected states are visible and do not resize anything.
-- [ ] No state is carried by colour alone (icon, word or glyph as well).
+- [ ] No state is carried by colour alone (icon, word or glyph as well); the only exception is the fill of ARM / MUTE / SOLO.
 - [ ] Any drag has the 6 px threshold and a button that does the same thing.
 - [ ] Destructive or irreversible actions confirm; reversible ones offer Undo in a toast.
       Nothing new can stop a recording with one tap or one key, and RECORD LOCK still wins.
 - [ ] No literal colours, sizes or fonts in views: tokens from `theme.rs` only. Text is at
       least 13 px; changing numbers use `font::MONO`.
-- [ ] No new solid red control outside a confirmation dialog.
+- [ ] No new solid red control outside a confirmation dialog (RECORD and armed ARM buttons are the red ones).
 - [ ] Messages are in the operator's words (kHz, "did not close properly"), never the
       program's (Hz counts, journal, engine), and say what to do next.
 - [ ] The view has an empty state (`--no-session`, `--no-device`).

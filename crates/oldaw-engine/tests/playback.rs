@@ -403,6 +403,136 @@ fn the_gap_between_two_takes_plays_as_silence_of_its_exact_length() {
 }
 
 #[test]
+fn moved_takes_play_from_their_new_positions() {
+    let mut rig = rig();
+    let first = record_take(&mut rig, 20_000);
+    let first_audio = take_audio(&mut rig, &first);
+    let second = record_take(&mut rig, 20_000);
+    let second_audio = take_audio(&mut rig, &second);
+    // A loop inside the first take and the playhead 3000 frames into it.
+    let loop_in_first = (first.timeline_start + 1_000, first.timeline_start + 9_000);
+    rig.send(EngineCommand::SetLoop {
+        range: Some(loop_in_first),
+    });
+    rig.send(EngineCommand::Locate {
+        position: first.timeline_start + 3_000,
+    });
+
+    // Not while recording.
+    rig.record();
+    rig.send(EngineCommand::Edit {
+        event: SessionEvent::TakesMoved {
+            starts: vec![(first.id, 9_000_000)],
+        },
+    });
+    let alert = rig.wait_alert(AlertKind::CommandRejected);
+    assert!(alert.message.contains("Press Stop"), "{alert:?}");
+    rig.stop();
+    let third = rig.mirror().takes.last().unwrap().clone();
+    assert_eq!(rig.mirror().take(first.id).unwrap().timeline_start, 0);
+    rig.send(EngineCommand::Edit {
+        event: SessionEvent::TakeRemoved { id: third.id },
+    });
+    rig.send(EngineCommand::Locate {
+        position: first.timeline_start + 3_000,
+    });
+
+    // An overlap is refused and nothing changes.
+    rig.send(EngineCommand::Edit {
+        event: SessionEvent::TakesMoved {
+            starts: vec![(second.id, first.timeline_start + 10)],
+        },
+    });
+    let alert = rig.wait_alert(AlertKind::CommandRejected);
+    assert!(alert.message.contains("overlap"), "{alert:?}");
+
+    // Swap the takes: the second to 0, the first 5000 frames after its end.
+    let gap = 5_000;
+    let first_start = second.frames + gap;
+    rig.send(EngineCommand::Edit {
+        event: SessionEvent::TakesMoved {
+            starts: vec![(second.id, 0), (first.id, first_start)],
+        },
+    });
+    rig.sync();
+    assert_eq!(rig.mirror().take(second.id).unwrap().timeline_start, 0);
+    assert_eq!(
+        rig.mirror().take(first.id).unwrap().timeline_start,
+        first_start
+    );
+    let status = rig.status();
+    assert_eq!(
+        status.loop_range,
+        Some((first_start + 1_000, first_start + 9_000)),
+        "the loop went with its take"
+    );
+    assert_eq!(
+        status.position,
+        first_start + 3_000,
+        "and so did the playhead"
+    );
+    let saved_loop = rig.mirror().regions[0].clone();
+    assert_eq!(
+        (saved_loop.start, saved_loop.end),
+        status.loop_range.unwrap()
+    );
+
+    // Play everything: the audio comes from the new positions.
+    rig.send(EngineCommand::SetLoop { range: None });
+    rig.send(EngineCommand::Locate { position: 0 });
+    rig.sim.set_capture_output(true);
+    play(&mut rig);
+    rig.wait_transport(TransportState::Stopped);
+    rig.sync();
+    assert_eq!(rig.status().position, first_start + first.frames);
+    let frames = frames_of(&rig.sim.take_output());
+    let runs = runs(&frames);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].1.len() as u64, second.frames);
+    assert_run(&runs[0].1, &second_audio, 0, "second take, now first");
+    assert_eq!(runs[1].1.len() as u64, first.frames);
+    assert_run(&runs[1].1, &first_audio, 0, "first take, now second");
+    let silence = runs[1].0 - (runs[0].0 + runs[0].1.len());
+    assert_eq!(silence as u64, gap, "silence between the moved takes");
+
+    // A loop over both takes belongs to neither: it stays where it is, and when the
+    // takes leave it, it is cleared and the operator is told.
+    rig.send(EngineCommand::SetLoop {
+        range: Some((second.frames - 1_000, first_start + 1_000)),
+    });
+    rig.sync();
+    assert_eq!(rig.mirror().regions.len(), 1);
+    // Moving while playing stops playback first.
+    rig.send(EngineCommand::Locate { position: 0 });
+    play(&mut rig);
+    rig.send(EngineCommand::Edit {
+        event: SessionEvent::TakesMoved {
+            starts: vec![(second.id, 1_000_000), (first.id, 2_000_000)],
+        },
+    });
+    rig.wait_transport(TransportState::Stopped);
+    let alert = rig.wait_alert(AlertKind::Other);
+    assert!(alert.message.contains("loop was cleared"), "{alert:?}");
+    assert_eq!(alert.severity, Severity::Info);
+    rig.sync();
+    assert_eq!(rig.status().loop_range, None);
+    assert!(rig.mirror().regions.is_empty());
+    assert_eq!(
+        rig.mirror().take(first.id).unwrap().timeline_start,
+        2_000_000
+    );
+
+    // What was saved is what the mirror shows.
+    rig.send(EngineCommand::SaveSession);
+    rig.sync();
+    let saved = oldaw_core::journal::load_snapshot(&rig.session_file()).unwrap();
+    assert_eq!(saved.take(first.id).unwrap().timeline_start, 2_000_000);
+    assert_eq!(saved.take(second.id).unwrap().timeline_start, 1_000_000);
+    rig.assert_alerts_are_helpful();
+    rig.shutdown();
+}
+
+#[test]
 fn recording_and_playback_exclude_each_other() {
     let mut rig = rig();
     let take = record_take(&mut rig, 40_000);

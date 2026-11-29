@@ -730,6 +730,16 @@ impl DemoCore {
             self.reject("Edit refused: takes are created by recording.");
             return;
         }
+        // Like the real engine: the playhead and the loop go with the take they are in.
+        if let (SessionEvent::TakesMoved { starts }, Some(session)) = (&event, &self.session)
+            && session.validate(&event).is_ok()
+        {
+            self.status.position = session.position_after_move(starts, self.status.position);
+            self.status.loop_range = self
+                .status
+                .loop_range
+                .map(|(start, end)| session.range_after_move(starts, start, end));
+        }
         let console = match &event {
             SessionEvent::ConsoleConfigChanged { console } => Some(console.clone()),
             _ => None,
@@ -1184,9 +1194,14 @@ fn demo_session(tracks: u16, prepopulate: bool) -> Session {
     );
     if prepopulate {
         let secs = |s: u64| s * sr.hz() as Frames;
-        let first = add_finished_take(&mut session, "Soundcheck", secs(3 * 60 + 20));
+        let first = add_finished_take(
+            &mut session,
+            "Soundcheck",
+            secs(3 * 60 + 20),
+            secs(17 * 3600 + 30 * 60),
+        );
         add_marker(&mut session, first + secs(45), "Line check done");
-        let second = add_finished_take(&mut session, "Set 1", secs(12 * 60 + 5));
+        let second = add_finished_take(&mut session, "Set 1", secs(12 * 60 + 5), secs(20 * 3600));
         add_marker(&mut session, second + secs(8), "Opener");
         add_marker(&mut session, second + secs(4 * 60 + 12), "Ballad");
         add_marker(&mut session, second + secs(8 * 60 + 40), "Closer");
@@ -1200,8 +1215,14 @@ fn apply(session: &mut Session, event: SessionEvent) {
         .expect("demo session events are valid");
 }
 
-/// Append a completed take of `frames` on all armed tracks; returns its timeline start.
-fn add_finished_take(session: &mut Session, name: &str, frames: Frames) -> Frames {
+/// Append a completed take of `frames` on all armed tracks, recorded at `time_of_day_frames`
+/// since midnight; returns its timeline start.
+fn add_finished_take(
+    session: &mut Session,
+    name: &str,
+    frames: Frames,
+    time_of_day_frames: Frames,
+) -> Frames {
     let number = session.next_take_number();
     let id = session.next_take_id();
     let start = session.next_take_start(0);
@@ -1224,7 +1245,7 @@ fn add_finished_take(session: &mut Session, name: &str, frames: Frames) -> Frame
         frames: 0,
         started_utc: Utc::now(),
         utc_offset_secs: 0,
-        time_of_day_frames: 0,
+        time_of_day_frames,
         status: TakeStatus::Recording,
         files,
         dropouts: Vec::new(),

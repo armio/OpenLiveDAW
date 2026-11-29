@@ -382,7 +382,7 @@ impl MetersView {
             .child(
                 Toggle::new("meters-arm", track.armed)
                     .tone(ToggleTone::Arm)
-                    .labels("Armed", "Arm")
+                    .labels("ARM", "ARM")
                     .disabled(model.is_recording())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |m, cx| {

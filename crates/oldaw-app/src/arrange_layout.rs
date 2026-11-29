@@ -36,7 +36,7 @@ pub const FOLLOW_EDGE: f32 = 0.9;
 /// After turning the page the playhead sits this fraction from the left edge.
 pub const FOLLOW_LANDING: f32 = 0.1;
 /// Continuous follow holds the playhead this fraction of the lane width from the left edge.
-pub const FOLLOW_ANCHOR: f32 = 1.0 / 3.0;
+pub const FOLLOW_ANCHOR: f32 = 0.8;
 /// A preview is kept this long after its command was sent, until the engine confirms.
 pub const CONFIRM_TIMEOUT: Duration = Duration::from_millis(300);
 
@@ -612,14 +612,15 @@ mod tests {
     }
 
     #[test]
-    fn continuous_follow_holds_the_playhead_at_a_third() {
+    fn continuous_follow_holds_the_playhead_at_four_fifths() {
         let scale = TimeScale {
             origin: 0.0,
             frames_per_px: 480.0,
         };
-        // 900 px wide: the anchor is at 300 px = 3 s at this zoom.
+        // 900 px wide: the anchor is at 720 px = 7.2 s at this zoom, so four fifths of the
+        // lanes show what was just played.
         // At the start of the timeline the view stays at 0 and the playhead travels.
-        for secs in [0, 1, 3] {
+        for secs in [0, 1, 3, 7] {
             let followed = follow_continuous(&scale, 48_000 * secs, 900.0);
             assert_eq!(followed.origin, 0.0, "{secs} s");
         }
@@ -629,10 +630,10 @@ mod tests {
         );
         // From the anchor on the playhead stands still and the content moves.
         let mut current = scale;
-        for tenths in 31..200 {
+        for tenths in 73..200 {
             let playhead = 4_800 * tenths;
             let followed = follow_continuous(&current, playhead, 900.0);
-            assert!((followed.x_of(playhead) - 300.0).abs() < 0.01, "{tenths}");
+            assert!((followed.x_of(playhead) - 720.0).abs() < 0.01, "{tenths}");
             assert!(
                 followed.origin > current.origin,
                 "the view only moves forward"
@@ -648,18 +649,18 @@ mod tests {
         let back = FollowMode::Continuous
             .apply(&away, 48_000 * 10, 900.0)
             .unwrap();
-        assert!((back.x_of(48_000 * 10) - 300.0).abs() < 0.01);
+        assert!((back.x_of(48_000 * 10) - 720.0).abs() < 0.01);
         assert_eq!(
             FollowMode::Continuous.apply(&back, 48_000 * 10, 900.0),
             None
         );
-        // Another zoom, another width: still a third.
+        // Another zoom, another width: still four fifths.
         let wide = TimeScale {
             origin: 0.0,
             frames_per_px: 48.0,
         };
         let followed = follow_continuous(&wide, 48_000 * 60, 1200.0);
-        assert!((followed.x_of(48_000 * 60) - 400.0).abs() < 0.01);
+        assert!((followed.x_of(48_000 * 60) - 960.0).abs() < 0.01);
     }
 
     #[test]

@@ -34,7 +34,7 @@ use crate::arrange_layout::{
     self as arrange, Axis, Bar, FollowMode, Geometry, LoopDrag, Throttle, WheelAction, Zone,
 };
 use crate::assets::Icon;
-use crate::components::{Button, ButtonSize, arm_badge, field_label, icon, numeric, view_header};
+use crate::components::{Button, ButtonSize, field_label, icon, numeric, view_header};
 use crate::format;
 use crate::gesture::{DragTracker, Release};
 use crate::model::{AppModel, Dialog};
@@ -1005,7 +1005,14 @@ impl ArrangeView {
             clip: clipped,
         };
         let compact = geometry.header_w < arrange::HEADER_W;
-        let (toggle_w, name_chars) = if compact { (48.0, 7) } else { (52.0, 11) };
+        let (toggle_w, name_chars) = match (compact, select_mode) {
+            (true, false) => (48.0, 7),
+            (false, false) => (52.0, 11),
+            // Select mode adds the checkbox; the state cells are not buttons there, so
+            // they give up a little width and the name is cut with an ellipsis sooner.
+            (true, true) => (46.0, 5),
+            (false, true) => (46.0, 10),
+        };
 
         // The colour chip: the track number on the track colour (text in black or white,
         // whichever reads better). In the normal mode it is a button that opens the Track
@@ -1100,9 +1107,10 @@ impl ArrangeView {
             ))
             .child(chip)
             .child(name_block)
-            .child(arm_badge(track.armed, false))
-            .child(state_word("MUTE", track.muted))
-            .child(state_word("SOLO", track.soloed))
+            // Read-only in select mode, with the look of the buttons they stand for.
+            .child(head_state(toggle_w, track.armed, ARM_FILL).child("ARM"))
+            .child(head_state(toggle_w, track.muted, MUTE_FILL).child("MUTE"))
+            .child(head_state(toggle_w, track.soloed, SOLO_FILL).child("SOLO"))
         } else {
             main.child(
                 div()
@@ -1153,8 +1161,7 @@ impl ArrangeView {
                     .child(name_block),
             )
             .child(
-                head_toggle(("track-arm", index), toggle_w, track.armed, None)
-                    .child(arm_badge(track.armed, true))
+                head_toggle(("track-arm", index), toggle_w, track.armed, ARM_FILL)
                     .child("ARM")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.swallow_click {
@@ -1166,40 +1173,28 @@ impl ArrangeView {
                     })),
             )
             .child(
-                head_toggle(
-                    ("track-mute", index),
-                    toggle_w,
-                    track.muted,
-                    Some((color::WARNING, color::ON_WARNING)),
-                )
-                .child("MUTE")
-                .when(track.muted, |t| t.child("ON"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.swallow_click {
-                        this.model.update(cx, |m, cx| {
-                            m.toggle_mute(id);
-                            cx.notify();
-                        });
-                    }
-                })),
+                head_toggle(("track-mute", index), toggle_w, track.muted, MUTE_FILL)
+                    .child("MUTE")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.swallow_click {
+                            this.model.update(cx, |m, cx| {
+                                m.toggle_mute(id);
+                                cx.notify();
+                            });
+                        }
+                    })),
             )
             .child(
-                head_toggle(
-                    ("track-solo", index),
-                    toggle_w,
-                    track.soloed,
-                    Some((color::ACCENT, color::ON_ACCENT)),
-                )
-                .child("SOLO")
-                .when(track.soloed, |t| t.child("ON"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.swallow_click {
-                        this.model.update(cx, |m, cx| {
-                            m.toggle_solo(id);
-                            cx.notify();
-                        });
-                    }
-                })),
+                head_toggle(("track-solo", index), toggle_w, track.soloed, SOLO_FILL)
+                    .child("SOLO")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.swallow_click {
+                            this.model.update(cx, |m, cx| {
+                                m.toggle_solo(id);
+                                cx.notify();
+                            });
+                        }
+                    })),
             )
         };
 
@@ -1504,24 +1499,28 @@ impl ArrangeView {
     }
 }
 
-/// A fixed-size toggle in a header cell. On = filled (or, for ARM, the filled badge and a
-/// red ring) with a light ring, and a second line saying ON.
-fn head_toggle(
-    id: impl Into<ElementId>,
-    width: f32,
-    on: bool,
-    fill_on: Option<(Rgba, Rgba)>,
-) -> Stateful<Div> {
-    let (bg, fg, border) = match (on, fill_on) {
-        (true, Some((bg, fg))) => (bg, fg, color::TEXT),
-        (true, None) => (color::SURFACE_RAISED, color::TEXT, color::RECORD_LIVE),
-        (false, _) => (color::SURFACE_RAISED, color::TEXT_MUTED, color::BORDER),
+/// Fill and text colour of an active ARM / MUTE / SOLO button. The owner asked for these
+/// three to show their state by the fill alone (see docs/ui-guidelines.md, P5): one
+/// centred word that never changes, neutral outline when off, filled when on.
+type ToggleFill = (Rgba, Rgba);
+/// Armed: record red, white text.
+const ARM_FILL: ToggleFill = (color::RECORD, color::ON_RECORD);
+/// Muted: amber, dark text.
+const MUTE_FILL: ToggleFill = (color::WARNING, color::ON_WARNING);
+/// Soloed: the accent, dark text.
+const SOLO_FILL: ToggleFill = (color::ACCENT, color::ON_ACCENT);
+
+/// The look shared by the ARM / MUTE / SOLO buttons and their read-only twins: all the
+/// same size, one centred label.
+fn head_state(width: f32, on: bool, (fill, on_fill): ToggleFill) -> Div {
+    let (bg, fg, border) = if on {
+        (fill, on_fill, fill)
+    } else {
+        (color::SURFACE_RAISED, color::TEXT_MUTED, color::BORDER)
     };
     div()
-        .id(id)
         .flex()
         .flex_none()
-        .flex_col()
         .items_center()
         .justify_center()
         .w(px(width))
@@ -1532,22 +1531,15 @@ fn head_toggle(
         .bg(bg)
         .text_color(fg)
         .text_size(px(text::CAPTION))
-        .line_height(px(text::CAPTION + 2.0))
         .font_weight(FontWeight::BOLD)
-        .cursor_pointer()
-        .active(|style| style.bg(color::SURFACE_PRESSED))
 }
 
-/// A state shown as a word (read-only cells of select mode); empty space when off, so the
-/// columns stay aligned.
-fn state_word(word: &'static str, on: bool) -> Div {
-    div()
-        .flex_none()
-        .w(px(space::S7))
-        .text_size(px(text::CAPTION))
-        .font_weight(FontWeight::BOLD)
-        .text_color(color::TEXT_MUTED)
-        .when(on, |d| d.child(word))
+/// A fixed-size ARM / MUTE / SOLO button in a header cell.
+fn head_toggle(id: impl Into<ElementId>, width: f32, on: bool, fill: ToggleFill) -> Stateful<Div> {
+    head_state(width, on, fill)
+        .id(id)
+        .cursor_pointer()
+        .active(|style| style.bg(color::SURFACE_PRESSED))
 }
 
 /// Levels of one header meter as fractions of the scale.

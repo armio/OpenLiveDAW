@@ -82,7 +82,7 @@ pub mod color {
     /// Tint behind a selected item.
     pub const ACCENT_TINT: Rgba = alpha(ACCENT, 0.16);
 
-    /// RECORD button fill. The only solid red control on a screen.
+    /// RECORD button fill, and the fill of an armed ARM button.
     pub const RECORD: Rgba = hex(0xDC2626);
     pub const RECORD_PRESSED: Rgba = hex(0xB91C1C);
     pub const ON_RECORD: Rgba = hex(0xFFFFFF);

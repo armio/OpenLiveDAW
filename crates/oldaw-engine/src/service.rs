@@ -1120,6 +1120,10 @@ impl Service {
             );
             return;
         }
+        if let SessionEvent::TakesMoved { starts } = event {
+            self.move_takes(starts);
+            return;
+        }
         if let Err(e) = self.commit(event) {
             self.reject(format!("The edit was not applied: {e}."));
         }

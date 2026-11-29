@@ -16,7 +16,7 @@ use oldaw_core::{
     TrackId,
 };
 
-use super::{AppModel, Dialog, PendingFrameRate, ToastTone};
+use super::{AppModel, Dialog, PendingFrameRate, TimelineToast, ToastTone};
 
 /// Pre-record length the engine starts with.
 pub const PRE_RECORD_DEFAULT_SECS: u32 = 10;
@@ -156,6 +156,7 @@ impl AppModel {
             Some(Dialog::ConfirmQuitWhileRecording) => "Quit while recording?",
             Some(Dialog::FrameRate) => "Frame rate",
             Some(Dialog::TrackColor { .. }) => "Track colour",
+            Some(Dialog::MoveTakes { .. }) => "Move existing takes?",
             None => "",
         }
     }
@@ -244,7 +245,8 @@ impl AppModel {
             Dialog::ConfirmStop
             | Dialog::ConfirmQuitWhileRecording
             | Dialog::FrameRate
-            | Dialog::TrackColor { .. } => {}
+            | Dialog::TrackColor { .. }
+            | Dialog::MoveTakes { .. } => {}
             Dialog::RenameTrack { id } => {
                 let Some(name) = clean_name(text) else {
                     return self.warn("A track needs a name.", now);
@@ -954,19 +956,84 @@ impl AppModel {
         }
     }
 
-    /// Timeline mode buttons.
+    /// Timeline mode buttons. With takes that are not where `mode` would put them, the
+    /// operator is asked first whether they should move ([`Dialog::MoveTakes`]); that also
+    /// holds for a tap on the mode that is already chosen, so "Only new takes" can be
+    /// reconsidered later. The mirror session changes when the engine echoes the edit; the
+    /// toast confirms it then.
     pub fn set_timeline_mode(&mut self, mode: TimelineMode, now: Instant) {
         if self.is_recording() {
-            return self.warn("The timeline mode cannot change while recording.", now);
+            return self.warn(
+                "The timeline mode cannot change while recording. Stop the take first.",
+                now,
+            );
         }
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.timeline_mode != mode)
-        {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        if !session.take_layout(mode).starts.is_empty() {
+            self.dialog = Some(Dialog::MoveTakes { mode });
+        } else if session.timeline_mode != mode {
+            self.timeline_toast_pending = Some(TimelineToast::Mode { kept: 0 });
             self.edit(SessionEvent::TimelineModeChanged {
                 timeline_mode: mode,
             });
+        }
+    }
+
+    /// Setup, under the timeline mode: says when existing takes are not where the chosen
+    /// mode puts takes, and how to move them.
+    pub fn takes_out_of_place_hint(&self) -> Option<String> {
+        let session = self.session.as_ref()?;
+        let mode = session.timeline_mode;
+        let count = session.take_layout(mode).starts.len();
+        (count > 0 && !self.is_recording()).then(|| crate::format::takes_out_of_place(mode, count))
+    }
+
+    /// The question of [`Dialog::MoveTakes`] in the operator's words.
+    pub fn move_takes_dialog_body(&self) -> String {
+        let (Some(Dialog::MoveTakes { mode }), Some(session)) = (&self.dialog, &self.session)
+        else {
+            return String::new();
+        };
+        let layout = session.take_layout(*mode);
+        crate::format::move_takes_question(*mode, session.takes.len(), layout.collisions.len())
+    }
+
+    /// One of the two buttons of [`Dialog::MoveTakes`]: [Move existing takes] or
+    /// [Only new takes].
+    pub fn choose_move_takes(&mut self, move_existing: bool, now: Instant) {
+        let Some(Dialog::MoveTakes { mode }) = self.dialog.take() else {
+            return;
+        };
+        if self.is_recording() {
+            return self.warn(
+                "The timeline cannot change while recording. Stop the take first.",
+                now,
+            );
+        }
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let mode_changes = session.timeline_mode != mode;
+        let layout = session.take_layout(mode);
+        let kept = layout.starts.len();
+        if mode_changes {
+            self.edit(SessionEvent::TimelineModeChanged {
+                timeline_mode: mode,
+            });
+        }
+        if move_existing && !layout.starts.is_empty() {
+            self.timeline_toast_pending = Some(TimelineToast::Moved {
+                mode,
+                moved: layout.starts.len(),
+                collisions: layout.collisions.len(),
+            });
+            self.edit(SessionEvent::TakesMoved {
+                starts: layout.starts,
+            });
+        } else if mode_changes {
+            self.timeline_toast_pending = Some(TimelineToast::Mode { kept });
         }
     }
 

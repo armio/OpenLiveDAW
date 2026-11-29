@@ -271,6 +271,16 @@ pub struct Clip<'a> {
     pub frames: Frames,
 }
 
+/// The result of [`Session::take_layout`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TakeLayout {
+    /// New `timeline_start` of every take that is not already in place.
+    pub starts: Vec<(TakeId, Frames)>,
+    /// Takes that could not sit at their own time of day because an earlier take is
+    /// there; they follow that take directly.
+    pub collisions: Vec<TakeId>,
+}
+
 /// A recording session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Session {
@@ -432,6 +442,49 @@ impl Session {
             }
             TimelineMode::TimeOfDay => time_of_day_frames.max(end),
         }
+    }
+
+    /// Where the existing takes belong under `mode`, for moving them after the mode was
+    /// changed (see [`crate::SessionEvent::TakesMoved`]).
+    ///
+    /// Sequential: in the order they were recorded, the first at 0, each next one
+    /// `gap_secs` after the end of the one before. Time of day: each at the clock time it
+    /// was recorded at; a take that would overlap an earlier one (takes of different
+    /// days at the same hour) is placed right after it and reported as a collision.
+    pub fn take_layout(&self, mode: TimelineMode) -> TakeLayout {
+        let mut order: Vec<&Take> = self.takes.iter().collect();
+        let mut layout = TakeLayout::default();
+        let mut place = |take: &Take, start: Frames| {
+            if start != take.timeline_start {
+                layout.starts.push((take.id, start));
+            }
+        };
+        match mode {
+            TimelineMode::Sequential { gap_secs } => {
+                order.sort_by_key(|t| (t.started_utc, t.number));
+                let gap = gap_secs as Frames * self.sample_rate.hz() as Frames;
+                let mut next = 0;
+                for take in order {
+                    place(take, next);
+                    next = next + take.frames + gap;
+                }
+            }
+            TimelineMode::TimeOfDay => {
+                order.sort_by_key(|t| (t.time_of_day_frames, t.started_utc, t.number));
+                let mut free_from = 0;
+                let mut collisions = Vec::new();
+                for take in order {
+                    let start = take.time_of_day_frames.max(free_from);
+                    if start != take.time_of_day_frames {
+                        collisions.push(take.id);
+                    }
+                    place(take, start);
+                    free_from = start + take.frames;
+                }
+                layout.collisions = collisions;
+            }
+        }
+        layout
     }
 
     /// The take that contains `position`, if any.

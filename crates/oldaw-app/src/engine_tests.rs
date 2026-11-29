@@ -386,3 +386,232 @@ fn playback_loop_mute_and_solo_show_in_the_model() {
     engine.send(EngineCommand::Shutdown);
     assert!(engine.wait_stopped(TIMEOUT));
 }
+
+/// Record one take of about `frames` and stop it through the confirmation dialog.
+fn record_one_take(model: &mut AppModel, frames: u64) {
+    let before = model.session.as_ref().map_or(0, |s| s.takes.len());
+    model.press_record(Instant::now());
+    pump(model, "the take to start", |m| m.is_recording());
+    pump(model, "the take to grow", |m| {
+        m.status.take_frames >= frames
+    });
+    model.press_stop(Instant::now());
+    model.confirm_stop_recording();
+    pump(model, "the take to finish", |m| {
+        !m.is_recording()
+            && m.session.as_ref().is_some_and(|s| {
+                s.takes.len() == before + 1 && s.takes[before].status == TakeStatus::Complete
+            })
+    });
+}
+
+/// "I changed a session from sequential to time of day but it did not do it": the whole
+/// path against the real engine. The mode is committed, echoed, saved and survives
+/// reopening; the next take sits at its clock time; and the takes recorded before can be
+/// moved there (and back), on disk as well.
+#[test]
+fn the_timeline_mode_changes_where_takes_are_and_survives_reopening() {
+    use oldaw_core::TimelineMode;
+
+    let parent = tempfile::tempdir().unwrap();
+    let (engine, _handle, mut model) = start();
+    let now = Instant::now();
+    let info = model
+        .devices
+        .iter()
+        .find(|d| d.id.name == "Sim 64")
+        .unwrap()
+        .clone();
+    model.open_device(&info, SampleRate::SR_48000, Some(256), now);
+    pump(&mut model, "the device to open", |m| {
+        m.status.device == DeviceState::Running
+    });
+    model.session_parent_override = Some(parent.path().to_path_buf());
+    model.open_new_session_dialog(now);
+    model.submit_text("Clock", now);
+    pump(&mut model, "the new session", |m| m.session.is_some());
+    let file = parent.path().join("Clock").join("Clock.oldaw");
+    let session = |m: &AppModel| m.session.clone().unwrap();
+    assert_eq!(
+        session(&model).timeline_mode,
+        TimelineMode::Sequential { gap_secs: 2 }
+    );
+
+    // Two takes in Sequential mode: at 0 and 2 s after the first.
+    record_one_take(&mut model, 12_000);
+    record_one_take(&mut model, 12_000);
+    let before = session(&model);
+    let (first, second) = (before.takes[0].clone(), before.takes[1].clone());
+    assert_eq!(first.timeline_start, 0);
+    assert_eq!(second.timeline_start, first.frames + 2 * 48_000);
+    assert!(first.time_of_day_frames > 0, "takes know their clock time");
+    // Pre-record reaches back: a take started right after another one can begin, by the
+    // clock, before that one ended. It then sits right after it, as it would have if it
+    // had been recorded in Time of day mode.
+    let first_at = first.time_of_day_frames;
+    let second_at = second.time_of_day_frames.max(first_at + first.frames);
+
+    // Time of day, [Only new takes]: committed and echoed, the old takes stay.
+    model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+    assert_eq!(
+        model.dialog,
+        Some(Dialog::MoveTakes {
+            mode: TimelineMode::TimeOfDay
+        })
+    );
+    model.choose_move_takes(false, now);
+    pump(&mut model, "the mode", |m| {
+        session(m).timeline_mode == TimelineMode::TimeOfDay
+    });
+    assert!(last_toast(&model).starts_with("Timeline: Time of day."));
+    assert!(last_toast(&model).contains("2 existing takes stay"));
+    assert_eq!(
+        session(&model).takes[1].timeline_start,
+        second.timeline_start
+    );
+
+    // The NEXT take sits at its clock time.
+    record_one_take(&mut model, 12_000);
+    let third = session(&model).takes[2].clone();
+    assert_eq!(third.timeline_start, third.time_of_day_frames);
+    assert!(third.timeline_start > second.end());
+    let third_at = third.timeline_start.max(second_at + second.frames);
+
+    // Saved, and still there after closing and opening the session.
+    model.save_session();
+    engine.send(EngineCommand::CloseSession);
+    pump(&mut model, "the session to close", |m| m.session.is_none());
+    let on_disk = oldaw_core::journal::load_snapshot(&file).unwrap();
+    assert_eq!(on_disk.timeline_mode, TimelineMode::TimeOfDay);
+    model.open_session_file(file.clone(), Instant::now());
+    pump(&mut model, "the session to open again", |m| {
+        m.session.is_some()
+    });
+    assert_eq!(session(&model).timeline_mode, TimelineMode::TimeOfDay);
+    // (Three when the third take, by the clock, begins before the second one ends there.)
+    let out_of_place = if third_at == third.timeline_start {
+        2
+    } else {
+        3
+    };
+    assert_eq!(
+        model.takes_out_of_place_hint(),
+        Some(format!(
+            "{out_of_place} takes recorded earlier are not at their clock time. Tap Time of \
+             day again to move them."
+        ))
+    );
+
+    // A marker in the first take and a loop in the second, then [Move existing takes].
+    model.locate(first.timeline_start + 4_800, now);
+    model.add_marker(now);
+    pump(&mut model, "the marker", |m| {
+        session(m)
+            .markers
+            .iter()
+            .any(|x| x.kind == MarkerKind::User)
+    });
+    let loop_range = (second.timeline_start + 1_000, second.timeline_start + 9_000);
+    engine.send(EngineCommand::SetLoop {
+        range: Some(loop_range),
+    });
+    pump(&mut model, "the loop", |m| {
+        m.status.loop_range == Some(loop_range)
+    });
+    model.set_timeline_mode(TimelineMode::TimeOfDay, now);
+    model.choose_move_takes(true, now);
+    pump(&mut model, "the moved takes", |m| {
+        session(m).takes[0].timeline_start == first_at
+    });
+    let moved = session(&model);
+    assert_eq!(moved.takes[1].timeline_start, second_at);
+    assert_eq!(moved.takes[2].timeline_start, third_at);
+    let toast = last_toast(&model);
+    assert!(toast.starts_with("Time of day: "), "{toast}");
+    assert!(
+        toast.contains("moved to the clock time of recording."),
+        "{toast}"
+    );
+    assert_eq!(
+        toast.contains("right after"),
+        second_at != second.time_of_day_frames || third_at != third.time_of_day_frames,
+        "{toast}"
+    );
+    let user_marker = moved
+        .markers
+        .iter()
+        .find(|x| x.kind == MarkerKind::User)
+        .unwrap();
+    assert_eq!(user_marker.position, first_at + 4_800);
+    for take in &moved.takes {
+        let start_marker = moved
+            .markers
+            .iter()
+            .find(|x| x.kind == MarkerKind::TakeStart { take: take.id })
+            .unwrap();
+        assert_eq!(start_marker.position, take.timeline_start);
+    }
+    let moved_loop = (second_at + 1_000, second_at + 9_000);
+    pump(&mut model, "the loop to follow its take", |m| {
+        m.status.loop_range == Some(moved_loop)
+    });
+    assert_eq!(
+        model.status.position,
+        first_at + 4_800,
+        "the playhead went with its take"
+    );
+    assert_eq!(model.takes_out_of_place_hint(), None);
+    assert!(model.banners.is_empty(), "{:?}", model.banners);
+
+    // Playback runs at the new positions: the playhead moves on inside the moved take.
+    model.press_play(Instant::now());
+    pump(&mut model, "playback in the moved take", |m| {
+        m.status.is_playing() && m.status.position > second_at + 2_000
+    });
+    model.press_stop(Instant::now());
+    pump(&mut model, "the stop", |m| !m.status.is_playing());
+
+    // Not while recording: refused in the model, nothing reaches the engine.
+    model.press_record(Instant::now());
+    pump(&mut model, "the take to start", |m| m.is_recording());
+    model.set_timeline_mode(TimelineMode::Sequential { gap_secs: 2 }, Instant::now());
+    assert_eq!(model.dialog, None);
+    assert!(last_toast(&model).contains("while recording"));
+    model.press_stop(Instant::now());
+    model.confirm_stop_recording();
+    pump(&mut model, "the take to finish", |m| !m.is_recording());
+
+    // Back to Sequential with the takes: packed in recording order, 2 s apart; and the
+    // journal alone (no save) brings that back after reopening.
+    model.set_timeline_mode(TimelineMode::Sequential { gap_secs: 2 }, now);
+    assert!(matches!(model.dialog, Some(Dialog::MoveTakes { .. })));
+    model.choose_move_takes(true, now);
+    pump(&mut model, "the packed takes", |m| {
+        let s = session(m);
+        s.timeline_mode == (TimelineMode::Sequential { gap_secs: 2 })
+            && s.takes[0].timeline_start == 0
+    });
+    let packed = session(&model);
+    for pair in packed.takes.windows(2) {
+        assert_eq!(pair[1].timeline_start, pair[0].end() + 2 * 48_000);
+    }
+    assert!(last_toast(&model).starts_with("Sequential: 4 takes moved"));
+    engine.send(EngineCommand::CloseSession);
+    pump(&mut model, "the session to close", |m| m.session.is_none());
+    model.open_session_file(file, Instant::now());
+    pump(&mut model, "the session to open again", |m| {
+        m.session.is_some()
+    });
+    let reopened = session(&model);
+    assert_eq!(
+        reopened.timeline_mode,
+        TimelineMode::Sequential { gap_secs: 2 }
+    );
+    let starts = |s: &oldaw_core::Session| -> Vec<u64> {
+        s.takes.iter().map(|t| t.timeline_start).collect()
+    };
+    assert_eq!(starts(&reopened), starts(&packed));
+
+    engine.send(EngineCommand::Shutdown);
+    assert!(engine.wait_stopped(TIMEOUT));
+}
