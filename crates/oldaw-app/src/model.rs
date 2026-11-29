@@ -2014,6 +2014,59 @@ mod tests {
     }
 
     #[test]
+    fn follow_console_clears_the_hand_made_locks() {
+        let (engine, mut model, now) = setup(plain());
+        assert!(model.console_enabled());
+        let id = model.tracks()[0].id;
+        model.rename_track(id, "My kick".into(), now);
+        let green = model.tracks()[1].color;
+        model.set_track_colors(&[id], green, now);
+        model.tick(now);
+        assert!(model.tracks()[0].name_locked && model.tracks()[0].color_locked);
+        engine.sent();
+
+        model.open_track_color_dialog(&[id], now);
+        assert!(model.track_color_dialog_can_follow_console());
+        model.follow_console(now);
+        assert_eq!(model.dialog, None);
+        assert_eq!(
+            engine.sent(),
+            vec![
+                EngineCommand::Edit {
+                    event: SessionEvent::TrackRenamed {
+                        id,
+                        name: "My kick".into(),
+                        locked: false
+                    }
+                },
+                EngineCommand::Edit {
+                    event: SessionEvent::TrackColorChanged {
+                        id,
+                        color: green,
+                        locked: false
+                    }
+                },
+            ]
+        );
+        model.tick(now);
+        assert!(!model.tracks()[0].name_locked && !model.tracks()[0].color_locked);
+        let toast = model.toasts.back().expect("toast").clone();
+        assert!(toast.text.contains("follows the console"), "{}", toast.text);
+        assert_eq!(toast.undo_more.len(), 1);
+
+        // Nothing locked: a note, no command.
+        model.open_track_color_dialog(&[id], now);
+        model.follow_console(now);
+        assert!(engine.sent().is_empty());
+
+        // Without a console link the dialog does not offer it.
+        model.set_console_connected(false, now);
+        model.tick(now);
+        model.open_track_color_dialog(&[id], now);
+        assert!(!model.track_color_dialog_can_follow_console());
+    }
+
+    #[test]
     fn setup_actions_reach_the_engine() {
         let (engine, mut model, now) = setup(plain());
         model.step_pre_record(true);

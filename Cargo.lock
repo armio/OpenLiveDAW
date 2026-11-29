@@ -3727,6 +3727,7 @@ dependencies = [
  "gpui",
  "libc",
  "log",
+ "oldaw-console",
  "oldaw-core",
  "oldaw-engine",
  "tempfile",

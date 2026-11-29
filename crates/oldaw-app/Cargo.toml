@@ -16,6 +16,8 @@ oldaw-core.workspace = true
 # The real audio engine. Its default feature `cpal-backend` brings real devices (CoreAudio on
 # macOS, ALSA on Linux, WASAPI on Windows); the simulated devices are always present.
 oldaw-engine.workspace = true
+# The console link's simulator, for --sim-console.
+oldaw-console.workspace = true
 gpui.workspace = true
 chrono.workspace = true
 uuid.workspace = true

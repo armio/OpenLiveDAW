@@ -29,9 +29,10 @@ fn set_console(rig: &mut Rig, console: Option<ConsoleConfig>) {
 
 fn wait_console(rig: &mut Rig, state: ConsoleState) -> String {
     rig.wait_event(&format!("console {state:?}"), |e| match e {
-        EngineEvent::ConsoleChanged { state: s, description } if *s == state => {
-            Some(description.clone())
-        }
+        EngineEvent::ConsoleChanged {
+            state: s,
+            description,
+        } if *s == state => Some(description.clone()),
         _ => None,
     })
 }
@@ -168,7 +169,10 @@ fn a_lost_console_is_reported_and_comes_back() {
     wait_console(&mut rig, ConsoleState::Connected);
     mock.drop_connections();
     let alert = rig.wait_alert(AlertKind::ConsoleLost);
-    assert!(alert.message.contains("Recording is not affected"), "{alert:?}");
+    assert!(
+        alert.message.contains("Recording is not affected"),
+        "{alert:?}"
+    );
     rig.wait_alert(AlertKind::ConsoleRestored);
     assert_eq!(rig.status().console, ConsoleState::Connected);
     rig.assert_alerts_are_helpful();

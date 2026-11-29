@@ -31,6 +31,7 @@ fn same_endpoint(a: &ConsoleConfig, b: &ConsoleConfig) -> bool {
 
 impl Service {
     fn set_console_state(&mut self, state: ConsoleState, description: String) {
+        log::info!("console link {state:?}: {description}");
         self.shared.set_console(state);
         self.emit(EngineEvent::ConsoleChanged { state, description });
     }

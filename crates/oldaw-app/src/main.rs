@@ -60,6 +60,8 @@ Options:
   --no-device           Demo: start without an open audio device
   --view NAME           Start on a view: meters, tracks, session, setup
   --window-size WxH     Initial window size in logical pixels (default 1440x900)
+  --sim-console PORT    Also run a simulated Yamaha DM5 Compact (RCP) on 127.0.0.1:PORT;
+                        point SETUP > Console at 127.0.0.1:PORT to try the console link
   -h, --help            Show this help
 
 Environment:
@@ -82,6 +84,8 @@ struct Options {
     session_dir: Option<PathBuf>,
     /// Session file to open at start-up.
     session: Option<PathBuf>,
+    /// Port of the simulated console to run on localhost.
+    sim_console: Option<u16>,
 }
 
 impl Default for Options {
@@ -97,6 +101,7 @@ impl Default for Options {
             window_size: (theme::size::WINDOW_W, theme::size::WINDOW_H),
             session_dir: None,
             session: None,
+            sim_console: None,
         }
     }
 }
@@ -157,6 +162,15 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Invocation, Stri
                     return Err("--session-dir: expected a folder".into());
                 }
                 options.session_dir = Some(PathBuf::from(text));
+            }
+            "--sim-console" => {
+                let text = value("--sim-console")?;
+                options.sim_console = Some(
+                    text.parse::<u16>()
+                        .ok()
+                        .filter(|p| *p != 0)
+                        .ok_or_else(|| format!("--sim-console: expected a port, got {text:?}"))?,
+                );
             }
             other => return Err(format!("unknown option {other:?}")),
         }
@@ -282,6 +296,22 @@ fn main() {
         }
     };
     init_logging();
+    // Kept alive for as long as the application runs.
+    let _sim_console = options.sim_console.and_then(|port| {
+        match oldaw_console::mock::MockConsole::bind(
+            &format!("127.0.0.1:{port}"),
+            oldaw_console::mock::MockConfig::demo(),
+        ) {
+            Ok(mock) => {
+                eprintln!("openlivedaw: simulated DM5 Compact listening on 127.0.0.1:{port}");
+                Some(mock)
+            }
+            Err(e) => {
+                eprintln!("openlivedaw: --sim-console: cannot listen on port {port}: {e}");
+                None
+            }
+        }
+    });
     let EngineChoice {
         engine,
         is_demo,
@@ -422,6 +452,7 @@ mod tests {
                 window_size: (1920.0, 1080.0),
                 session_dir: Some(PathBuf::from("/tmp/sessions")),
                 session: Some(PathBuf::from("/tmp/sessions/Show/Show.oldaw")),
+                sim_console: None,
             }))
         );
         assert_eq!(parse(&["--help", "--bogus"]), Ok(Invocation::Help));

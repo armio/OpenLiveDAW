@@ -868,10 +868,20 @@ impl<'a> Conn<'a> {
             };
             let (name, color) = (group.name_address(), group.color_address());
             for i in 0..group.count {
-                self.queue
-                    .push_back((rcp::get(&name, i, 0), Req::Get { sweep: true, retried: false }));
-                self.queue
-                    .push_back((rcp::get(&color, i, 0), Req::Get { sweep: true, retried: false }));
+                self.queue.push_back((
+                    rcp::get(&name, i, 0),
+                    Req::Get {
+                        sweep: true,
+                        retried: false,
+                    },
+                ));
+                self.queue.push_back((
+                    rcp::get(&color, i, 0),
+                    Req::Get {
+                        sweep: true,
+                        retried: false,
+                    },
+                ));
                 n += 2;
             }
         }

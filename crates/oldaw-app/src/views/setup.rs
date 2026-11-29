@@ -738,14 +738,10 @@ impl SetupView {
                             .enumerate()
                             .map(|(i, (id, label, _))| {
                                 let id: &'static str = id;
-                                choice_button(
-                                    ("console-protocol", i),
-                                    *label,
-                                    draft.protocol == id,
-                                )
-                                .on_click(act(&self.model, move |m, _| {
-                                    m.set_console_protocol(id)
-                                }))
+                                choice_button(("console-protocol", i), *label, draft.protocol == id)
+                                    .on_click(act(&self.model, move |m, _| {
+                                        m.set_console_protocol(id)
+                                    }))
                             }),
                     ),
                 )
