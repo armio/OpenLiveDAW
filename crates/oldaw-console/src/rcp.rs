@@ -186,7 +186,10 @@ pub fn parse(line: &str) -> Option<Message> {
             // Observed layouts (third-party clients disagree): `<n> "<n>" "<title>" ...`,
             // `"<n>" "<title>" ...` and `<n> "<title>" ...`. Skip a repeat of the number.
             let mut i = 2;
-            if rest.get(i).is_some_and(|t| same_scene_number(&t.text, &number)) {
+            if rest
+                .get(i)
+                .is_some_and(|t| same_scene_number(&t.text, &number))
+            {
                 i += 1;
             }
             let title = rest.get(i).map(|t| t.text.clone()).unwrap_or_default();
@@ -236,8 +239,7 @@ mod tests {
 
     #[test]
     fn tokenizes_quotes_and_escapes() {
-        let t = tokenize(r#"OK get MIXER:Current/InCh/Label/Name 0 0 "Lead \"Vox\" \\1""#)
-            .unwrap();
+        let t = tokenize(r#"OK get MIXER:Current/InCh/Label/Name 0 0 "Lead \"Vox\" \\1""#).unwrap();
         assert_eq!(t.len(), 6);
         assert_eq!(t[5].text, r#"Lead "Vox" \1"#);
         assert!(t[5].quoted);
@@ -280,7 +282,11 @@ mod tests {
             r#"OK ssinfo_ex scene_a 12 "Encore" "comment""#,
         ] {
             match parse(line).unwrap() {
-                Message::SceneInfo { list, title, number } => {
+                Message::SceneInfo {
+                    list,
+                    title,
+                    number,
+                } => {
                     assert_eq!(list, "scene_a");
                     assert_eq!(title, "Encore", "{line}");
                     assert!(same_scene_number(&number, "12"));

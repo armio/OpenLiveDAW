@@ -329,7 +329,10 @@ mod tests {
             .group_for_address("MIXER:Current/Mix/Label/Color")
             .unwrap();
         assert_eq!((grp.kind, f), (K::Mix, LabelField::Color));
-        assert!(DM5.group_for_address("MIXER:Current/Mix/Fader/On").is_none());
+        assert!(
+            DM5.group_for_address("MIXER:Current/Mix/Fader/On")
+                .is_none()
+        );
     }
 
     #[test]
