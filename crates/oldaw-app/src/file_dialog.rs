@@ -37,14 +37,14 @@ pub fn pick(pick: Pick, demo: bool, cx: &mut App) -> Task<Option<PathBuf>> {
             Pick::Folder => "Choose folder".into(),
         }),
     });
-    cx.background_executor().spawn(async move {
-        match receiver.await {
-            Ok(Ok(paths)) => paths.and_then(|mut paths| paths.pop()),
-            Ok(Err(err)) => {
-                log::error!("file dialog failed: {err:#}");
-                None
-            }
-            Err(_) => None,
+    // Awaited on the main thread: the answer comes from the platform's dialog callback
+    // there, and the caller continues there as well.
+    cx.spawn(async move |_| match receiver.await {
+        Ok(Ok(paths)) => paths.and_then(|mut paths| paths.pop()),
+        Ok(Err(err)) => {
+            log::error!("file dialog failed: {err:#}");
+            None
         }
+        Err(_) => None,
     })
 }

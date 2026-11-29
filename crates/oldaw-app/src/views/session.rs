@@ -15,11 +15,10 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, Tone, card, empty_state, fact, field_button, field_label,
     icon, numeric, view_header,
 };
-use crate::file_dialog::{self, Pick};
 use crate::format;
 use crate::model::{AppModel, Dialog};
 use crate::theme::{color, radius, size, space, text};
-use crate::views::{act, page_root};
+use crate::views::{act, open_session, page_root};
 
 pub struct SessionView {
     model: Entity<AppModel>,
@@ -47,24 +46,6 @@ impl SessionView {
         }
     }
 
-    /// [Open session]: the platform file dialog (stubbed in demo mode), then the engine.
-    fn open_session(&mut self, cx: &mut Context<Self>) {
-        let demo = self.model.read(cx).demo_mode;
-        let picked = file_dialog::pick(Pick::SessionFile, demo, cx);
-        cx.spawn(async move |this, cx| {
-            if let Some(file) = picked.await {
-                this.update(cx, |view, cx| {
-                    view.model.update(cx, |m, cx| {
-                        m.open_session_file(file, Instant::now());
-                        cx.notify();
-                    });
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-
     fn page_takes(&mut self, forward: bool, cx: &mut Context<Self>) {
         let handle = self.take_scroll.0.borrow().base_handle.clone();
         let page = (f32::from(handle.bounds().size.height) / size::ROW_H)
@@ -87,7 +68,10 @@ impl SessionView {
             Button::new("session-open")
                 .label("Open session")
                 .icon(Icon::Session)
-                .on_click(cx.listener(|this, _, _, cx| this.open_session(cx)))
+                .on_click({
+                    let model = self.model.clone();
+                    move |_, _, cx| open_session(&model, cx)
+                })
                 .into_any_element(),
             Button::new("session-new")
                 .label("New session")

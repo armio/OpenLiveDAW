@@ -6,6 +6,7 @@ use gpui::{App, ClickEvent, Div, Entity, Window, div, prelude::*, px};
 
 use crate::assets::Icon;
 use crate::components::{Button, ButtonVariant, empty_state};
+use crate::file_dialog::{self, Pick};
 use crate::model::{AppModel, ViewId};
 use crate::theme::space;
 
@@ -52,6 +53,34 @@ pub fn act_inner(
     }
 }
 
+/// [Open session], wherever the button is: show the Session view, ask for the session file
+/// with the platform dialog (stubbed in demo mode) and hand the answer to the engine.
+///
+/// Every "Open session" button must end here. A button that only showed the Session view
+/// left the operator in front of an identical card and a second tap.
+pub fn open_session(model: &Entity<AppModel>, cx: &mut App) {
+    let demo = model.update(cx, |m, cx| {
+        if m.view != ViewId::Session {
+            m.set_view(ViewId::Session);
+            cx.notify();
+        }
+        m.demo_mode
+    });
+    let picked = file_dialog::pick(Pick::SessionFile, demo, cx);
+    let model = model.downgrade();
+    cx.spawn(async move |cx| {
+        if let Some(file) = picked.await {
+            model
+                .update(cx, |m, cx| {
+                    m.open_session_file(file, Instant::now());
+                    cx.notify();
+                })
+                .ok();
+        }
+    })
+    .detach();
+}
+
 /// Empty state shown by every view while no session is open.
 pub fn no_session_state(model: &Entity<AppModel>) -> Div {
     empty_state(
@@ -61,7 +90,10 @@ pub fn no_session_state(model: &Entity<AppModel>) -> Div {
             Button::new("empty-open-session")
                 .label("Open session")
                 .icon(Icon::Session)
-                .on_click(act(model, |m, _| m.set_view(ViewId::Session)))
+                .on_click({
+                    let model = model.clone();
+                    move |_, _, cx| open_session(&model, cx)
+                })
                 .into_any_element(),
             Button::new("empty-new-session")
                 .label("New session")
