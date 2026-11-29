@@ -19,7 +19,7 @@ use crate::components::{
 use crate::file_dialog::{self, Pick};
 use crate::format;
 use crate::model::actions::{
-    NEW_SESSION_MAX_TRACKS, NEW_SESSION_RATES, TRACK_COLORS, track_color_name,
+    NEW_SESSION_MAX_TRACKS, NEW_SESSION_RATES, TRACK_COLOR_COLUMNS, TRACK_COLORS, track_color_name,
 };
 use crate::model::{AppModel, Dialog, ToastTone, ViewId};
 use crate::text_input::{TextInput, TextInputEvent};
@@ -443,31 +443,34 @@ impl Shell {
                 if let Some(color) = current
                     && track_color_name(color).is_none()
                 {
-                    hint.push_str(" · the colour now is not one of these");
+                    hint.push_str(" · the color now is not one of these");
                 }
-                // Three rows of three named swatches. The current one says so in words
-                // and carries a tick as well as the ring.
-                let grid = div().flex().flex_col().gap(px(space::S3)).children(
-                    TRACK_COLORS.chunks(3).enumerate().map(|(row, colors)| {
-                        div().flex().flex_row().gap(px(space::S3)).children(
-                            colors.iter().enumerate().map(|(i, (rgb, name))| {
-                                let rgb = *rgb;
-                                color_swatch(
-                                    ("track-color", row * 3 + i),
-                                    rgb,
-                                    name,
-                                    current == Some(rgb),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.act(cx, |m, now| m.choose_track_color(rgb, now))
-                                    },
-                                ))
-                            }),
-                        )
-                    }),
+                // Four rows of six named swatches; the current one has the ring.
+                let grid = div().flex().flex_col().gap(px(space::S2)).children(
+                    TRACK_COLORS
+                        .chunks(TRACK_COLOR_COLUMNS)
+                        .enumerate()
+                        .map(|(row, colors)| {
+                            div().flex().flex_row().gap(px(space::S2)).children(
+                                colors.iter().enumerate().map(|(i, (rgb, name))| {
+                                    let rgb = *rgb;
+                                    color_swatch(
+                                        ("track-color", row * TRACK_COLOR_COLUMNS + i),
+                                        rgb,
+                                        name,
+                                        current == Some(rgb),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.act(cx, |m, now| m.choose_track_color(rgb, now))
+                                        },
+                                    ))
+                                }),
+                            )
+                        }),
                 );
-                DialogFrame::new("dialog-track-color", "Track colour")
+                DialogFrame::new("dialog-track-color", "Track color")
+                    .width(size::COLOR_DIALOG_W)
                     .body(hint)
                     .content(grid)
                     .safe(

@@ -776,7 +776,7 @@ impl SetupView {
                             })),
                     )
                     .child(
-                        check_option("console-sync-colors", "Sync colours", draft.sync_colors)
+                        check_option("console-sync-colors", "Sync colors", draft.sync_colors)
                             .on_click(act(&self.model, |m, _| {
                                 m.toggle_console_option(ConsoleOption::SyncColors)
                             })),

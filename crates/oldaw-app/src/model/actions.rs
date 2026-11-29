@@ -40,19 +40,39 @@ pub const NEW_SESSION_RATES: [SampleRate; 3] = [
 /// Console protocols offered in Setup: `(identifier, label, default port)`.
 pub const CONSOLE_PROTOCOLS: [(&str, &str, u16); 2] =
     [("yamaha-rcp", "Yamaha RCP", 49280), ("osc", "OSC", 10023)];
-/// The colours offered in the Track colour dialog, in grid order, each with the name shown
-/// on its swatch: the default palette of the session format, then the neutral grey.
-pub const TRACK_COLORS: [(Rgb, &str); 9] = [
-    (DEFAULT_TRACK_PALETTE[0], "Blue"),
-    (DEFAULT_TRACK_PALETTE[1], "Cyan"),
-    (DEFAULT_TRACK_PALETTE[2], "Green"),
-    (DEFAULT_TRACK_PALETTE[3], "Yellow"),
-    (DEFAULT_TRACK_PALETTE[4], "Orange"),
+/// The colors offered in the Track color dialog, in grid order (6 columns), each with the
+/// name shown on its swatch. Rows 1 and 3 hold the bright tones, rows 2 and 4 the deeper
+/// tone of the same hue right under each one; the last column is the two grays. The default
+/// palette of the session format and the neutral gray are all in the set, with their RGB
+/// unchanged, so automatically colored tracks show as selected.
+pub const TRACK_COLORS: [(Rgb, &str); 24] = [
     (DEFAULT_TRACK_PALETTE[5], "Red"),
-    (DEFAULT_TRACK_PALETTE[6], "Pink"),
+    (DEFAULT_TRACK_PALETTE[4], "Orange"),
+    (Rgb::from_u32(0xF59E0B), "Amber"),
+    (DEFAULT_TRACK_PALETTE[3], "Yellow"),
+    (Rgb::from_u32(0xA3E635), "Lime"),
+    (DEFAULT_TRACK_PALETTE[2], "Green"),
+    (Rgb::from_u32(0xE5383B), "Crimson"),
+    (Rgb::from_u32(0xEA580C), "Rust"),
+    (Rgb::from_u32(0xD97706), "Bronze"),
+    (Rgb::from_u32(0xCA8A04), "Mustard"),
+    (Rgb::from_u32(0x65A30D), "Olive"),
+    (Rgb::from_u32(0x16A34A), "Forest"),
+    (Rgb::from_u32(0x2DD4BF), "Aqua"),
+    (DEFAULT_TRACK_PALETTE[1], "Cyan"),
+    (Rgb::from_u32(0x60A5FA), "Sky"),
     (DEFAULT_TRACK_PALETTE[7], "Purple"),
-    (NEUTRAL_TRACK_COLOR, "Grey"),
+    (DEFAULT_TRACK_PALETTE[6], "Pink"),
+    (Rgb::from_u32(0xCBD5E1), "Silver"),
+    (Rgb::from_u32(0x0D9488), "Teal"),
+    (Rgb::from_u32(0x0891B2), "Ocean"),
+    (DEFAULT_TRACK_PALETTE[0], "Blue"),
+    (Rgb::from_u32(0x8B5CF6), "Violet"),
+    (Rgb::from_u32(0xD946EF), "Magenta"),
+    (NEUTRAL_TRACK_COLOR, "Gray"),
 ];
+/// Columns of the Track color grid.
+pub const TRACK_COLOR_COLUMNS: usize = 6;
 
 /// The name of a colour of [`TRACK_COLORS`]; `None` for any other colour (one the console
 /// sent, or one from a session written by another program).
@@ -155,7 +175,7 @@ impl AppModel {
             Some(Dialog::ConfirmStop) => "Stop recording?",
             Some(Dialog::ConfirmQuitWhileRecording) => "Quit while recording?",
             Some(Dialog::FrameRate) => "Frame rate",
-            Some(Dialog::TrackColor { .. }) => "Track colour",
+            Some(Dialog::TrackColor { .. }) => "Track color",
             Some(Dialog::MoveTakes { .. }) => "Move existing takes?",
             None => "",
         }
@@ -459,8 +479,8 @@ impl AppModel {
             });
         }
         let text = match changing.as_slice() {
-            [(_, _, _, track)] => format!("{track} colour: {name}"),
-            many => format!("{} tracks coloured {name}", many.len()),
+            [(_, _, _, track)] => format!("{track} color: {name}"),
+            many => format!("{} tracks colored {name}", many.len()),
         };
         self.push_toast(ToastTone::Success, text, None, now);
         if let Some(toast) = self.toasts.back_mut() {

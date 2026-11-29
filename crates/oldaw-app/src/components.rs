@@ -688,6 +688,7 @@ pub struct DialogFrame {
     safe: Option<AnyElement>,
     destructive: Option<AnyElement>,
     content: Option<AnyElement>,
+    width: f32,
     on_dismiss: Option<ClickHandler>,
 }
 
@@ -700,6 +701,7 @@ impl DialogFrame {
             safe: None,
             destructive: None,
             content: None,
+            width: size::DIALOG_W,
             on_dismiss: None,
         }
     }
@@ -727,6 +729,12 @@ impl DialogFrame {
         self
     }
 
+    /// A wider card than `size::DIALOG_W` (it still never grows past the window).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
     pub fn on_dismiss(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -744,7 +752,7 @@ impl RenderOnce for DialogFrame {
             .flex()
             .flex_col()
             .gap(px(space::S4))
-            .w(px(size::DIALOG_W))
+            .w(px(self.width))
             .max_w_full()
             .p(px(space::S5))
             .rounded(px(radius::CARD))
@@ -1195,17 +1203,16 @@ pub fn check_option(id: impl Into<ElementId>, label: impl Into<SharedString>, on
         .selected(on)
 }
 
-/// One colour of a colour picker: a filled tile with the NAME of the colour on it (text in
-/// black or white, whichever reads better), so a colour can be chosen without telling the
-/// hues apart. The current one is marked by a ring, a tick and the word "Current"; the ring
-/// is always there (transparent when unused), so the size never changes.
+/// One color of a color picker: a filled tile with the NAME of the color on it (text in
+/// black or white, whichever reads better), so a color can be chosen without telling the
+/// hues apart. The current one is marked by a ring only (the owner's choice: no second
+/// marker); the ring is always there (transparent when unused), so the size never changes.
 pub fn color_swatch(
     id: impl Into<ElementId>,
     rgb: Rgb,
     name: &'static str,
     current: bool,
 ) -> Stateful<Div> {
-    let fg = theme::readable_on(rgb);
     div()
         .id(id)
         .flex()
@@ -1226,31 +1233,14 @@ pub fn color_swatch(
             div()
                 .flex()
                 .flex_1()
-                .flex_col()
                 .items_center()
                 .justify_center()
                 .rounded(px(radius::CONTROL))
                 .bg(theme::from_rgb(rgb))
-                .text_color(fg)
-                .child(
-                    div()
-                        .text_size(px(text::LABEL))
-                        .font_weight(FontWeight::BOLD)
-                        .child(name),
-                )
-                .when(current, |tile| {
-                    tile.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(space::S1))
-                            .text_size(px(text::CAPTION))
-                            .font_weight(FontWeight::BOLD)
-                            .child(icon(Icon::Check, size::ICON_SM, fg))
-                            .child("Current"),
-                    )
-                }),
+                .text_color(theme::readable_on(rgb))
+                .text_size(px(text::LABEL))
+                .font_weight(FontWeight::BOLD)
+                .child(name),
         )
 }
 

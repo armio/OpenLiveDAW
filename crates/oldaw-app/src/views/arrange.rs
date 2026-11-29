@@ -765,7 +765,7 @@ impl ArrangeView {
                 .child(
                     // Opens the same dialog as a row's colour chip, for every picked track.
                     Button::new("tracks-color-selected")
-                        .label("Colour")
+                        .label("Color")
                         .disabled(self.selection.len() == 0)
                         .on_click(cx.listener(|this, _, _, cx| this.color_selection(cx))),
                 )

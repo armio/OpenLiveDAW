@@ -284,7 +284,7 @@ impl DemoConfig {
                 DemoAction::Alert(Alert {
                     severity: Severity::Info,
                     kind: AlertKind::ConsoleRestored,
-                    message: "Console link restored. Names and colours are in sync.".into(),
+                    message: "Console link restored. Names and colors are in sync.".into(),
                 }),
             ),
             (

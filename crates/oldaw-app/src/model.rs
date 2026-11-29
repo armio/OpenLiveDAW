@@ -1560,18 +1560,18 @@ mod tests {
 
     #[test]
     fn track_colour_is_locked_and_undo_restores_colour_and_lock() {
-        use crate::model::actions::{TRACK_COLORS, track_color_name};
+        use crate::model::actions::track_color_name;
         let (engine, mut model, now) = setup(plain());
         let (id, old) = (model.tracks()[0].id, model.tracks()[0].color);
         assert!(!model.tracks()[0].color_locked);
         assert_eq!(track_color_name(old), Some("Blue"));
-        let green = TRACK_COLORS[2].0;
+        let green = oldaw_core::color::DEFAULT_TRACK_PALETTE[2];
 
         // The chip opens the dialog; it knows the track and its colour.
         model.open_track_color_dialog(&[id], now);
         assert_eq!(model.dialog, Some(Dialog::TrackColor { ids: vec![id] }));
         assert!(!model.dialog.as_ref().unwrap().has_text_field());
-        assert_eq!(model.dialog_title(), "Track colour");
+        assert_eq!(model.dialog_title(), "Track color");
         assert_eq!(
             model.track_color_dialog_hint(),
             format!("Track 1 · {}", model.tracks()[0].name)
@@ -1597,7 +1597,7 @@ mod tests {
         assert!(model.tracks()[0].color_locked);
         let toast = model.toasts.back().expect("toast").clone();
         assert_eq!(toast.tone, ToastTone::Success);
-        assert!(toast.text.ends_with("colour: Green"), "{}", toast.text);
+        assert!(toast.text.ends_with("color: Green"), "{}", toast.text);
         assert!(toast.undo.is_some() && toast.undo_more.is_empty());
 
         model.undo_toast(toast.id);
@@ -1637,12 +1637,12 @@ mod tests {
 
     #[test]
     fn colouring_selected_tracks_is_one_edit_each_and_one_undo_for_all() {
-        use crate::model::actions::TRACK_COLORS;
+        use oldaw_core::color::DEFAULT_TRACK_PALETTE;
         let (engine, mut model, now) = setup(plain());
         // Three tracks with different colours; one of them already locked by hand.
         let picks = [0usize, 9, 12];
         let ids: Vec<TrackId> = picks.iter().map(|i| model.tracks()[*i].id).collect();
-        let pink = TRACK_COLORS[6].0;
+        let pink = DEFAULT_TRACK_PALETTE[6];
         model.set_track_colors(&ids[1..2], pink, now);
         model.tick(now);
         engine.sent();
@@ -1660,7 +1660,7 @@ mod tests {
             None,
             "they differ: no swatch is marked"
         );
-        let purple = TRACK_COLORS[7].0;
+        let purple = DEFAULT_TRACK_PALETTE[7];
         model.choose_track_color(purple, now);
         let sent = engine.sent();
         assert_eq!(sent.len(), 3, "one edit per track");
@@ -1682,7 +1682,7 @@ mod tests {
             assert!(model.tracks()[i].color_locked);
         }
         let toast = model.toasts.back().expect("toast").clone();
-        assert_eq!(toast.text, "3 tracks coloured Purple");
+        assert_eq!(toast.text, "3 tracks colored Purple");
         assert_eq!(toast.undo_more.len(), 2);
 
         // One Undo restores every colour and every lock.
@@ -1702,7 +1702,7 @@ mod tests {
             2,
             "the pink, locked track is left alone"
         );
-        assert_eq!(model.toasts.back().unwrap().text, "2 tracks coloured Pink");
+        assert_eq!(model.toasts.back().unwrap().text, "2 tracks colored Pink");
 
         // Nothing selected: a note, no dialog.
         model.open_track_color_dialog(&[], now);
@@ -1711,25 +1711,42 @@ mod tests {
     }
 
     #[test]
-    fn the_colour_dialog_offers_the_palette_and_grey_with_readable_names() {
-        use crate::model::actions::{TRACK_COLORS, track_color_name};
+    fn the_color_dialog_offers_24_distinct_named_colors_that_read_on_dark_surfaces() {
+        use crate::model::actions::{TRACK_COLOR_COLUMNS, TRACK_COLORS, track_color_name};
         use oldaw_core::color::{DEFAULT_TRACK_PALETTE, NEUTRAL_TRACK_COLOR};
-        assert_eq!(TRACK_COLORS.len(), 9);
-        for (i, color) in DEFAULT_TRACK_PALETTE.iter().enumerate() {
-            assert_eq!(TRACK_COLORS[i].0, *color);
+        // Four full rows of six.
+        assert_eq!(TRACK_COLORS.len(), 24);
+        assert_eq!(TRACK_COLORS.len() % TRACK_COLOR_COLUMNS, 0);
+        // Every automatic color (and the neutral gray) is offered with its RGB unchanged, so
+        // a track that was never recolored still shows its swatch ringed.
+        for color in DEFAULT_TRACK_PALETTE.iter().chain([&NEUTRAL_TRACK_COLOR]) {
+            assert!(track_color_name(*color).is_some(), "{color} is missing");
         }
-        assert_eq!(TRACK_COLORS[8], (NEUTRAL_TRACK_COLOR, "Grey"));
-        let names: Vec<&str> = TRACK_COLORS.iter().map(|(_, n)| *n).collect();
-        assert_eq!(
-            names,
-            [
-                "Blue", "Cyan", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Grey"
-            ]
-        );
-        // The name on a swatch (and the number on a row's chip) is readable: AA for text.
+        assert_eq!(track_color_name(DEFAULT_TRACK_PALETTE[0]), Some("Blue"));
+        assert_eq!(track_color_name(NEUTRAL_TRACK_COLOR), Some("Gray"));
+        // No two swatches share a color or a name.
+        for (i, (a, name_a)) in TRACK_COLORS.iter().enumerate() {
+            for (b, name_b) in &TRACK_COLORS[i + 1..] {
+                assert_ne!(a, b, "{name_a} and {name_b} are the same color");
+                assert_ne!(name_a, name_b);
+            }
+        }
+        let surfaces = [
+            Rgb::from_u32(0x0F172A), // theme BG
+            Rgb::from_u32(0x192134), // theme SURFACE (the dialog card)
+            Rgb::from_u32(0x232D45), // theme SURFACE_RAISED
+        ];
         for (color, name) in TRACK_COLORS {
+            // Visible as a non-text element on every dark surface (WCAG 1.4.11).
+            for surface in surfaces {
+                let contrast = color.contrast_ratio(surface);
+                assert!(contrast >= 3.0, "{name} on {surface}: {contrast:.2}");
+            }
+            // The name on a swatch (and the number on a row's chip) is readable: AA for text.
             let contrast = color.contrast_ratio(color.readable_text());
             assert!(contrast >= 4.5, "{name}: {contrast:.2}");
+            // Short enough for a swatch, and found again by its color.
+            assert!(name.len() <= 8, "{name} is too long for a swatch");
             assert_eq!(track_color_name(color), Some(name));
         }
         assert_eq!(track_color_name(Rgb::from_u32(0x123456)), None);
