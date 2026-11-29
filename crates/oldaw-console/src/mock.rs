@@ -35,6 +35,9 @@ pub struct MockConfig {
     pub current_scene: String,
     /// Leave `get` requests unanswered (a console that ignores them).
     pub silent_gets: bool,
+    /// Answer only this many `get` requests, then leave the rest unanswered (a console
+    /// that stalls in the middle of a snapshot).
+    pub answered_gets: Option<u64>,
 }
 
 impl MockConfig {
@@ -48,6 +51,7 @@ impl MockConfig {
             scenes: vec![("1.00".into(), "Soundcheck".into())],
             current_scene: "1.00".into(),
             silent_gets: false,
+            answered_gets: None,
         }
     }
 
@@ -99,6 +103,8 @@ impl MockConfig {
 struct State {
     config: MockConfig,
     clients: Vec<TcpStream>,
+    /// `get` requests answered so far.
+    gets: u64,
 }
 
 /// A running simulated console. Dropping it closes the port and every connection.
@@ -126,6 +132,7 @@ impl MockConsole {
         let state = Arc::new(Mutex::new(State {
             config,
             clients: Vec::new(),
+            gets: 0,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let accepted = Arc::new(AtomicU64::new(0));
@@ -342,8 +349,13 @@ fn serve(
                 requests.fetch_add(1, Ordering::Relaxed);
                 let (reply, notify) = {
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-                    if st.config.silent_gets && req.starts_with("get ") {
-                        continue;
+                    if req.starts_with("get ") {
+                        if st.config.silent_gets
+                            || st.config.answered_gets.is_some_and(|n| st.gets >= n)
+                        {
+                            continue;
+                        }
+                        st.gets += 1;
                     }
                     handle(&mut st.config, &req)
                 };

@@ -11,10 +11,15 @@
 //!      +------------------------- Lost <----------------------------------+
 //! ```
 //!
-//! Pacing: at most [`LinkOptions::window`] requests are outstanding and consecutive
-//! requests are at least [`LinkOptions::pace`] apart (default 4 and 5 ms; the Companion
-//! module sends one command every 5 ms to these consoles). A DM5 Compact snapshot is
-//! about 180 requests, so it completes in roughly one second without a burst.
+//! Pacing: at most [`LinkOptions::window`] requests are outstanding and requests go out
+//! one per [`LinkOptions::pace`] (default 4 and 5 ms; the Companion module sends one
+//! command every 5 ms to these consoles). The pace is kept on a schedule rather than by
+//! sleeping `pace` after each send: on hosts with coarse timers (macOS sleeps and socket
+//! timeouts can overshoot by tens of milliseconds) a late wake-up is made up by sending
+//! the requests that fell due meanwhile, at most `window` back to back, so the rate does
+//! not drop to one request per timer tick. A DM5 Compact snapshot is about 180
+//! requests, so it completes in roughly one second; every channel is reported as soon
+//! as its name and colour are read, so names appear progressively.
 
 use crate::profile::{self, LabelField, ModelProfile, SceneCommands};
 use crate::rcp::{self, Message, Status};
@@ -429,9 +434,15 @@ impl Worker {
 #[derive(Clone, Debug)]
 enum Req {
     DevInfo,
-    Get { sweep: bool, retried: bool },
+    /// A snapshot read of one label field of channel `key`.
+    Get {
+        key: (u8, u16),
+        retried: bool,
+    },
     SceneCurrent,
-    SceneInfo { recalled: bool },
+    SceneInfo {
+        recalled: bool,
+    },
     Other,
 }
 
@@ -451,6 +462,9 @@ struct Label {
 struct Sweep {
     initial: bool,
     remaining: usize,
+    /// Label fields of each channel still to be read (answered or failed).
+    pending: BTreeMap<(u8, u16), u8>,
+    /// What has been read of channels not yet complete.
     labels: BTreeMap<(u8, u16), Label>,
 }
 
@@ -506,6 +520,8 @@ struct Conn<'a> {
     queue: VecDeque<(String, Req)>,
     inflight: VecDeque<Pending>,
     last_send: Instant,
+    /// Earliest time the next request may go out (see the module notes on pacing).
+    next_send: Instant,
     last_rx: Instant,
     product: Option<String>,
     firmware: Option<String>,
@@ -532,6 +548,7 @@ impl<'a> Conn<'a> {
             queue: VecDeque::new(),
             inflight: VecDeque::new(),
             last_send: now - Duration::from_secs(1),
+            next_send: now,
             last_rx: now,
             product: None,
             firmware: None,
@@ -567,6 +584,7 @@ impl<'a> Conn<'a> {
         let mut buf: Vec<u8> = Vec::with_capacity(8192);
         let mut chunk = [0u8; 4096];
         let mut discarding = false;
+        let mut read_timeout = self.w.options.poll;
         loop {
             if self.w.stopping() {
                 return "stopped".into();
@@ -574,12 +592,25 @@ impl<'a> Conn<'a> {
             if let Err(e) = self.pump_out() {
                 return format!("send failed: {e}");
             }
-            // Nothing outstanding but more to send: wait out the pacing gap precisely
-            // (socket timeouts are coarse) instead of blocking in read.
-            if self.inflight.is_empty() && !self.queue.is_empty() {
-                let due = self.w.options.pace.saturating_sub(self.last_send.elapsed());
+            // More to send and room in the window: wait only until the next request is
+            // due. With nothing outstanding sleep (no reply can come); otherwise read
+            // with a short timeout so a slow reply does not hold back the next request.
+            let sendable = !self.queue.is_empty() && self.inflight.len() < self.window();
+            let due = self.next_send.saturating_duration_since(Instant::now());
+            if sendable && self.inflight.is_empty() {
                 std::thread::sleep(due.min(self.w.options.poll));
                 continue;
+            }
+            let timeout = if sendable {
+                due.clamp(Duration::from_millis(1), self.w.options.poll)
+            } else {
+                self.w.options.poll
+            };
+            if timeout != read_timeout {
+                if let Err(e) = reader.set_read_timeout(Some(timeout)) {
+                    return e.to_string();
+                }
+                read_timeout = timeout;
             }
             match reader.read(&mut chunk) {
                 Ok(0) => return "closed by the console".into(),
@@ -630,9 +661,14 @@ impl<'a> Conn<'a> {
         }
     }
 
+    fn window(&self) -> usize {
+        self.w.options.window.max(1)
+    }
+
     fn pump_out(&mut self) -> std::io::Result<()> {
-        while self.inflight.len() < self.w.options.window.max(1) {
-            if self.last_send.elapsed() < self.w.options.pace {
+        let pace = self.w.options.pace;
+        while self.inflight.len() < self.window() {
+            if Instant::now() < self.next_send {
                 break;
             }
             let Some((line, req)) = self.queue.pop_front() else {
@@ -646,15 +682,17 @@ impl<'a> Conn<'a> {
             self.w.stats.requests.fetch_add(1, Ordering::Relaxed);
             let now = Instant::now();
             self.last_send = now;
+            // Keep the schedule: a late wake-up may be made up, but by no more than
+            // `window` requests back to back; after a pause the schedule restarts.
+            let catch_up = pace.saturating_mul(u32::try_from(self.window() - 1).unwrap_or(0));
+            let base = self.next_send.max(now.checked_sub(catch_up).unwrap_or(now));
+            self.next_send = base + pace;
             self.inflight.push_back(Pending {
                 family: fam,
                 line: String::from_utf8_lossy(&bytes[..bytes.len() - 1]).into_owned(),
                 req,
                 sent: now,
             });
-            if !self.w.options.pace.is_zero() {
-                break;
-            }
         }
         Ok(())
     }
@@ -749,11 +787,7 @@ impl<'a> Conn<'a> {
     /// A request got no reply: a snapshot request is tried once more; when the console
     /// answers none of the first few, the snapshot is abandoned instead of taking minutes.
     fn on_timeout(&mut self, p: Pending) {
-        if let Req::Get {
-            sweep: true,
-            retried,
-        } = p.req
-        {
+        if let Req::Get { key, retried } = p.req {
             if !self.sweep_answered {
                 self.sweep_silent += 1;
                 if self.sweep_silent >= SILENT_GIVE_UP {
@@ -762,13 +796,8 @@ impl<'a> Conn<'a> {
                 }
             }
             if !retried {
-                self.queue.push_front((
-                    p.line,
-                    Req::Get {
-                        sweep: true,
-                        retried: true,
-                    },
-                ));
+                self.queue
+                    .push_front((p.line, Req::Get { key, retried: true }));
                 return;
             }
         }
@@ -776,10 +805,8 @@ impl<'a> Conn<'a> {
     }
 
     fn abandon_sweep(&mut self) {
-        self.queue
-            .retain(|(_, r)| !matches!(r, Req::Get { sweep: true, .. }));
-        self.inflight
-            .retain(|p| !matches!(p.req, Req::Get { sweep: true, .. }));
+        self.queue.retain(|(_, r)| !matches!(r, Req::Get { .. }));
+        self.inflight.retain(|p| !matches!(p.req, Req::Get { .. }));
         self.names_unanswered = true;
         if let Some(s) = &mut self.sweep {
             s.remaining = 0;
@@ -796,7 +823,7 @@ impl<'a> Conn<'a> {
                     self.send_identity();
                 }
             }
-            Req::Get { sweep: true, .. } => self.sweep_step(),
+            Req::Get { key, .. } => self.sweep_step(key),
             Req::SceneInfo { recalled: true } => {
                 // Recalled, but the title is unknown: still worth a marker.
                 if let Some((number, _)) = self.last_scene.clone() {
@@ -862,32 +889,31 @@ impl<'a> Conn<'a> {
             return;
         }
         let mut n = 0;
+        let mut pending = BTreeMap::new();
         for kind in &self.w.options.kinds {
             let Some(group) = profile.group(*kind) else {
                 continue;
             };
             let (name, color) = (group.name_address(), group.color_address());
             for i in 0..group.count {
-                self.queue.push_back((
-                    rcp::get(&name, i, 0),
-                    Req::Get {
-                        sweep: true,
-                        retried: false,
-                    },
-                ));
-                self.queue.push_back((
-                    rcp::get(&color, i, 0),
-                    Req::Get {
-                        sweep: true,
-                        retried: false,
-                    },
-                ));
+                let key = (kind_rank(group.kind), i);
+                for address in [&name, &color] {
+                    self.queue.push_back((
+                        rcp::get(address, i, 0),
+                        Req::Get {
+                            key,
+                            retried: false,
+                        },
+                    ));
+                }
+                pending.insert(key, 2);
                 n += 2;
             }
         }
         self.sweep = Some(Sweep {
             initial: !self.snapshot_sent,
             remaining: n,
+            pending,
             labels: BTreeMap::new(),
         });
         if n == 0 {
@@ -895,29 +921,46 @@ impl<'a> Conn<'a> {
         }
     }
 
-    fn sweep_step(&mut self) {
-        let done = match &mut self.sweep {
-            Some(s) => {
-                s.remaining = s.remaining.saturating_sub(1);
-                s.remaining == 0
-            }
-            None => false,
+    /// One label field of channel `key` was read (or could not be). A channel is
+    /// reported as soon as both its fields are in, not when the whole sweep ends.
+    fn sweep_step(&mut self, key: (u8, u16)) {
+        let Some(s) = &mut self.sweep else { return };
+        s.remaining = s.remaining.saturating_sub(1);
+        let complete = s.pending.get_mut(&key).is_some_and(|left| {
+            *left = left.saturating_sub(1);
+            *left == 0
+        });
+        let (initial, done) = (s.initial, s.remaining == 0);
+        let label = if complete {
+            s.pending.remove(&key);
+            s.labels.remove(&key)
+        } else {
+            None
         };
+        if let Some(label) = label {
+            self.report(key, label, initial);
+        }
         if done {
             self.finish_sweep();
         }
+    }
+
+    /// Report a channel read by a sweep: always during the first snapshot, afterwards
+    /// only when it changed.
+    fn report(&mut self, key: (u8, u16), label: Label, always: bool) {
+        if always || self.known.get(&key) != Some(&label) {
+            self.w.emit(ConsoleEvent::Channel(meta(key, &label)));
+        }
+        self.known.insert(key, label);
     }
 
     fn finish_sweep(&mut self) {
         let Some(sweep) = self.sweep.take() else {
             return;
         };
+        // Channels left incomplete (an abandoned sweep): report what was read.
         for (key, label) in sweep.labels {
-            let changed = self.known.get(&key) != Some(&label);
-            if sweep.initial || changed {
-                self.w.emit(ConsoleEvent::Channel(meta(key, &label)));
-            }
-            self.known.insert(key, label);
+            self.report(key, label, sweep.initial);
         }
         if sweep.initial {
             self.snapshot_sent = true;
@@ -953,7 +996,11 @@ impl<'a> Conn<'a> {
         status: Status,
         req: Option<Req>,
     ) {
-        let in_sweep = matches!(req, Some(Req::Get { sweep: true, .. }));
+        let sweep_key = match req {
+            Some(Req::Get { key, .. }) => Some(key),
+            _ => None,
+        };
+        let in_sweep = sweep_key.is_some();
         if in_sweep {
             self.sweep_answered = true;
         }
@@ -967,12 +1014,22 @@ impl<'a> Conn<'a> {
                 LabelField::Name => l.name = Some(value.clone()),
                 LabelField::Color => l.color = Some(value.clone()),
             };
-            if let Some(s) = &mut self.sweep
-                && (in_sweep || status == Status::Notify)
+            // A channel the current sweep is still reading collects the value; one
+            // already reported (by this sweep or an earlier one) takes a notification
+            // as a change right away.
+            let collecting = match &mut self.sweep {
+                Some(s) if s.pending.contains_key(&key) => {
+                    if in_sweep || status == Status::Notify {
+                        set(s.labels.entry(key).or_default());
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if status == Status::Notify
+                && !collecting
+                && (self.snapshot_sent || self.known.contains_key(&key))
             {
-                set(s.labels.entry(key).or_default());
-            }
-            if status == Status::Notify && self.snapshot_sent {
                 let entry = self.known.entry(key).or_default();
                 let before = entry.clone();
                 set(entry);
@@ -982,8 +1039,8 @@ impl<'a> Conn<'a> {
                 }
             }
         }
-        if in_sweep {
-            self.sweep_step();
+        if let Some(key) = sweep_key {
+            self.sweep_step(key);
         }
     }
 

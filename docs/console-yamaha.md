@@ -92,7 +92,7 @@ and `.../Label/Color <n> 0` for InCh (48 on the DM5 Compact), Mix (24), Mtrx (12
 (4). On a scene notification: `ssinfot_ex scene_a <number>` (title), then the labels are
 read again because a scene can change them. Every 4 s of silence: `devstatus runmode`.
 
-Requests are paced: at most 4 outstanding and at least 5 ms apart (the Companion module
+Requests are paced: at most 4 outstanding and one every 5 ms on average (at most 4 back to back after a late wake-up) (the Companion module
 uses 5 ms for these consoles), so the first full read takes about one second. One TCP
 connection stays open for the whole session; after a drop the app reconnects with a
 growing pause (0.5 s up to 10 s). A request without reply is retried once; if the console

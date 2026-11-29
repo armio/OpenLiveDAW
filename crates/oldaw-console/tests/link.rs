@@ -6,7 +6,10 @@ use oldaw_core::engine_api::ConsoleState;
 use oldaw_core::session::{ConsoleChannelKind as K, ConsoleConfig};
 use std::time::{Duration, Instant};
 
-const WAIT: Duration = Duration::from_secs(5);
+/// Ceiling for waits on a condition; generous because CI machines (notably macOS
+/// runners with coarse timers) can be much slower than a workstation. Passing tests
+/// return as soon as their condition holds.
+const WAIT: Duration = Duration::from_secs(30);
 
 fn config(port: u16) -> ConsoleConfig {
     ConsoleConfig {
@@ -218,6 +221,45 @@ fn connection_refused_keeps_retrying_and_reports_state() {
     if let Ok(_mock) = mock {
         collect_until(&link, connected);
     }
+}
+
+#[test]
+fn channels_are_reported_as_soon_as_they_are_read() {
+    // The console answers the first 20 reads (10 channels: name and colour) and then
+    // stalls: those channels must already be visible while the snapshot is unfinished.
+    let mut cfg = MockConfig::demo();
+    cfg.answered_gets = Some(20);
+    let mock = MockConsole::start(cfg).unwrap();
+    let link = ConsoleLink::start_with(&config(mock.port()), LinkOptions::default()).unwrap();
+    let seen = collect_until(&link, |seen| channels(seen).len() == 10);
+    let ch = channels(&seen);
+    assert_eq!(ch[0].name.as_deref(), Some("Kick In"));
+    assert_eq!(ch[0].color_name.as_deref(), Some("Red"));
+    assert_eq!(ch[9].name.as_deref(), Some("Bass DI"));
+    assert_eq!(link.state(), ConsoleState::Connecting);
+    assert!(!seen.iter().any(|e| matches!(
+        e,
+        ConsoleEvent::State {
+            state: ConsoleState::Connected,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn full_default_snapshot_completes() {
+    // All default kinds with default pacing: 88 channels of a DM5 Compact (no stereo
+    // inputs), about 180 requests at 5 ms, i.e. about one second.
+    let (mock, link, seen) = connect_demo(LinkOptions::default());
+    let ch = channels(&seen);
+    assert_eq!(ch.len(), 48 + 24 + 12 + 4);
+    assert_eq!(
+        link.stats()
+            .timeouts
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    assert!(mock.requests() >= 176);
 }
 
 #[test]
