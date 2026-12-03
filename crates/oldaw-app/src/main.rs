@@ -61,7 +61,8 @@ Options:
   --view NAME           Start on a view: meters, tracks, session, setup
   --window-size WxH     Initial window size in logical pixels (default 1440x900)
   --sim-console PORT    Also run a simulated Yamaha DM5 Compact (RCP) on 127.0.0.1:PORT;
-                        point SETUP > Console at 127.0.0.1:PORT to try the console link
+                        point SETUP > Console at 127.0.0.1:PORT (or tap Find console)
+                        to try the console link
   -h, --help            Show this help
 
 Environment:
@@ -261,11 +262,19 @@ fn create_engine(options: &Options) -> EngineChoice {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let config = oldaw_engine::EngineConfig {
+    let mut config = oldaw_engine::EngineConfig {
         // The Setup view shows this length until the operator changes it.
         pre_record_secs: model::actions::PRE_RECORD_DEFAULT_SECS,
         ..oldaw_engine::EngineConfig::default()
     };
+    if let Some(port) = options.sim_console {
+        // "Find console" also asks the simulated console (loopback is never swept).
+        config
+            .console_search
+            .discovery
+            .extra
+            .push(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+    }
     let engine = oldaw_engine::Engine::spawn(config, backends);
     EngineChoice {
         engine: Arc::new(engine.clone()),

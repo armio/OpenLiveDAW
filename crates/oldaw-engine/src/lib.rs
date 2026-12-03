@@ -45,7 +45,7 @@ pub use backend::{
     AudioBackend, AudioStream, BackendError, ErrorCallback, InputCallback, OutputCallback,
     StreamCallbacks, StreamError,
 };
-pub use engine::{Durability, Engine, EngineConfig};
+pub use engine::{ConsoleSearchConfig, Durability, Engine, EngineConfig};
 
 use std::sync::Arc;
 

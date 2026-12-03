@@ -20,6 +20,7 @@ fn config(port: u16) -> ConsoleConfig {
         sync_colors: true,
         scene_markers: true,
         first_channel: 0,
+        identity: None,
     }
 }
 
@@ -88,7 +89,9 @@ fn initial_snapshot_of_48_channels() {
     assert_eq!(ch[47].name.as_deref(), Some("ch 48"));
     assert!(seen.contains(&ConsoleEvent::Identity {
         model: "DM5 Compact".into(),
-        firmware: Some("V2.00".into())
+        firmware: Some("V2.00".into()),
+        product: "DM5C".into(),
+        device_name: None,
     }));
     // The current scene is reported, not as a recall.
     assert!(seen.iter().any(|e| matches!(e,
@@ -335,4 +338,29 @@ fn a_console_that_ignores_gets_is_not_waited_on_forever() {
 fn the_real_dm5_compact_product_name_selects_its_profile() {
     // Verified on the owner's console: `devinfo productname` -> `OK devinfo productname "DM5C"`.
     assert_eq!(profile::profile_for_product("DM5C").id, "dm5-compact");
+}
+
+#[test]
+fn identity_includes_the_console_name_when_reported() {
+    let mut cfg = MockConfig::demo();
+    cfg.device_name = Some("FOH".into());
+    let mock = MockConsole::start(cfg).unwrap();
+    let link = ConsoleLink::start_with(&config(mock.port()), inputs_only()).unwrap();
+    let seen = collect_until(&link, connected);
+    assert!(seen.contains(&ConsoleEvent::Identity {
+        model: "DM5 Compact".into(),
+        firmware: Some("V2.00".into()),
+        product: "DM5C".into(),
+        device_name: Some("FOH".into()),
+    }));
+    let log = mock.request_log();
+    assert_eq!(
+        &log[..3],
+        [
+            "devinfo productname",
+            "devinfo devicename",
+            "devinfo version"
+        ]
+    );
+    link.shutdown();
 }

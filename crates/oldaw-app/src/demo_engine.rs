@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 use chrono::{Local, Timelike, Utc};
 use oldaw_core::color::{DEFAULT_TRACK_PALETTE, NEUTRAL_TRACK_COLOR};
 use oldaw_core::engine_api::{
-    Alert, AlertKind, CheckStatus, ConsoleState, DeviceConfig, DeviceId, DeviceInfo, DeviceState,
-    EngineCommand, EngineControl, EngineEvent, EngineStatus, ExportFormat, NewSession,
-    PreflightCheck, Severity, TransportState,
+    Alert, AlertKind, CheckStatus, ConsoleSearch, ConsoleSearchReason, ConsoleState, DeviceConfig,
+    DeviceId, DeviceInfo, DeviceState, DiscoveredConsole, EngineCommand, EngineControl,
+    EngineEvent, EngineStatus, ExportFormat, NewSession, PreflightCheck, Severity, TransportState,
 };
 use oldaw_core::meter::{MeterBank, db_to_linear};
 use oldaw_core::naming::take_file_name;
@@ -663,6 +663,36 @@ impl DemoCore {
                     checks: self.preflight(),
                 });
             }
+            EngineCommand::FindConsoles { quiet } => {
+                // The demo "network" holds one console, found at once.
+                let reason = if quiet {
+                    ConsoleSearchReason::Quiet
+                } else {
+                    ConsoleSearchReason::Requested
+                };
+                let mut search = ConsoleSearch {
+                    reason,
+                    searching: true,
+                    networks: vec!["en0 192.168.0.10/24 (demo)".into()],
+                    ..ConsoleSearch::default()
+                };
+                self.events.push(EngineEvent::ConsoleSearch {
+                    search: search.clone(),
+                });
+                search.searching = false;
+                search.found = vec![DiscoveredConsole {
+                    host: "192.168.0.128".into(),
+                    port: 49280,
+                    product: "DM5C".into(),
+                    model: "DM5 Compact".into(),
+                    firmware: Some("V2.00".into()),
+                    device_name: None,
+                    interface: Some("en0".into()),
+                    matches_saved: false,
+                }];
+                self.events.push(EngineEvent::ConsoleSearch { search });
+            }
+            EngineCommand::CancelConsoleSearch => {}
             EngineCommand::Export { request } => {
                 let what = match request.format {
                     ExportFormat::Aaf => "AAF",
@@ -1189,6 +1219,7 @@ fn demo_session(tracks: u16, prepopulate: bool) -> Session {
                 sync_colors: true,
                 scene_markers: true,
                 first_channel: 0,
+                identity: None,
             }),
         },
     );

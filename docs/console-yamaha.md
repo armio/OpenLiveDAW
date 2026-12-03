@@ -27,8 +27,8 @@ The Mac and the console must be on the **same wired network and the same subnet*
 2. On the Mac: System Settings > Network > your wired (Ethernet/USB/Thunderbolt) adapter >
    Details > TCP/IP: Configure IPv4 **Manually**, address `192.168.0.10`, subnet mask
    `255.255.255.0`, router empty.
-3. In OpenLiveDAW: **SETUP > Console**, tap the host field, enter `192.168.0.128`, press
-   **Connect**.
+3. In OpenLiveDAW: **SETUP > Console**, tap **Find console** and tap the console in the
+   list (or tap the host field, enter `192.168.0.128`, press **Connect**).
 
 Nothing has to be switched on in the console for this: the Remote Control Protocol (RCP)
 answers on TCP port 49280 as soon as the network is set (verified on your DM5 Compact,
@@ -47,6 +47,73 @@ see below).
   wrong one. For shows, use **fixed addresses** on the wired adapter as above.
 - **Wi-Fi on at the same time** is fine once the wired adapter has its own fixed address
   in the console's subnet.
+
+## Find console
+
+**SETUP > Console > Find console** looks for Yamaha consoles for about three seconds and
+lists every one that answers, for example `DM5 Compact · 169.254.145.212` with
+`firmware V2.00` under it. Tap a row: its address is filled in and the app connects. The
+first time Setup opens while no console is set, the app looks once by itself and offers
+what it finds (it says nothing when nothing answers).
+
+How it looks (the Mac never changes anything on the console):
+
+- **Addresses the Mac already knows** (its ARP table, the list `arp -a` prints). This is
+  how a console on a `169.254.x.x` address is found: that network is far too large to try
+  every address.
+- **Every address of each small wired or Wi-Fi network** of the Mac (up to 254
+  addresses, for example `192.168.0.1` to `192.168.0.254`).
+- **Bonjour / mDNS** and one broadcast ping on the larger networks, so that devices that
+  answer show up in the ARP table. Whether the DM consoles answer either is not known yet.
+
+Each address gets a connection attempt on TCP port 49280. Where something answers, the
+app sends `devinfo productname` and accepts only the reply `OK devinfo productname "..."`;
+only a console that answered that is then asked `devinfo version` and
+`devinfo devicename` (the name set on the console). The connection is closed right
+away: the console accepts only a few RCP clients, and a running console link is not
+affected.
+
+If nothing answers, Setup says so and lists the usual causes: the Mac and the console on
+different networks (section 1), the console set to DHCP with no router on the cable (it
+then picks a `169.254.x.x` address that the Mac may not know yet; a fixed address is
+better), or the cable or switch. Running `nc <address> 49280` as in section 2 tells you
+whether the address answers at all.
+
+### The console moved to another address
+
+The app remembers which console it was connected to (its product name, `DM5C`, and the
+name set on the console). If the saved address stops answering for about 8 seconds, it
+looks for that console on the network every 30 seconds while it stays away:
+
+- exactly one console with the same model and name answers elsewhere: the link switches
+  to it and an information message says so ("The DM5 Compact stopped answering at
+  169.254.145.212 and was found at 169.254.20.7 ...");
+- several do: nothing changes; a message asks you to choose in SETUP > Console, where
+  they are listed;
+- only other models (or the same model with another name) answer: nothing changes. The
+  app never switches to a different console on its own.
+
+Typing a new address by hand forgets the remembered console until the link connects
+again.
+
+### Help us find out more (Mac Terminal)
+
+Run these with the console connected and send the output:
+
+```
+dns-sd -B _services._dns-sd._udp local.
+```
+
+lists every service type announced over Bonjour on the network (quit with Ctrl+C after a
+few seconds). If a Yamaha-looking type appears (for example `_yamaha...` or `_rcp...`),
+run `dns-sd -B <that type> local.` too.
+
+```
+arp -a
+```
+
+lists the addresses the Mac knows on each interface (`on en5` and so on), with the
+console's address among them once the Mac has talked to it.
 
 ## 2. Check it from Terminal before using the app
 
@@ -86,7 +153,8 @@ command the console does not know answers `ERROR <command> <reason>`.
 
 ## 3. What the app sends (exact RCP lines)
 
-On connect: `devinfo productname`, `devinfo version`, `scpmode sstype "text"`,
+On connect: `devinfo productname`, `devinfo devicename`, `devinfo version`,
+`scpmode sstype "text"`,
 `sscurrentt_ex scene_a`, then for every channel `get MIXER:Current/<kind>/Label/Name <n> 0`
 and `.../Label/Color <n> 0` for InCh (48 on the DM5 Compact), Mix (24), Mtrx (12) and St
 (4). On a scene notification: `ssinfot_ex scene_a <number>` (title), then the labels are
@@ -132,6 +200,13 @@ INFERRED (from the open-source Bitfocus Companion Yamaha RCP module, which lists
   them again after a recall anyway).
 - How many RCP clients the console accepts at once (DM Editor and StageMix use the same
   port).
+- `devinfo devicename` (the name set on the console, "Device Label" in Companion): the
+  Companion module sends it to every console model, including "DM7/DM5"
+  (`src/variables.ts`). Its exact reply on the DM5 is not verified; a console that
+  refuses it is still found and followed, by model only. No RCP command for a serial
+  number appears in the Companion module, so the product name plus this name is the
+  identity the app remembers.
+- Whether the console announces itself over Bonjour (see "Help us find out more").
 
 Not possible without Yamaha: Nuendo Live's "Control Integration" (record-arm, markers
 from the console surface) uses Yamaha/Steinberg's own extension, not RCP. Virtual

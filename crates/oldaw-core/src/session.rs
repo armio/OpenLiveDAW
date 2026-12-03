@@ -259,6 +259,35 @@ pub struct ConsoleConfig {
     /// Console channel index mirrored by the first track (tracks follow 1:1 after it).
     #[serde(default)]
     pub first_channel: u16,
+    /// The console last connected at `host`, as it identified itself. Lets the engine
+    /// find the same console again when its address changes. `None` until a link
+    /// has connected, and after the host is changed by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<ConsoleIdentity>,
+}
+
+/// Who a console is, as it reports itself over RCP.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsoleIdentity {
+    /// The model as reported by `devinfo productname`, e.g. `"DM5C"`.
+    pub product: String,
+    /// The name set on the console (`devinfo devicename`), when it reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+}
+
+impl ConsoleIdentity {
+    /// Whether a console reporting `product` and `device_name` is this one: the same
+    /// model, and the same name when both sides know one.
+    pub fn matches(&self, product: &str, device_name: Option<&str>) -> bool {
+        if !self.product.trim().eq_ignore_ascii_case(product.trim()) {
+            return false;
+        }
+        match (self.device_name.as_deref(), device_name) {
+            (Some(a), Some(b)) => a.trim() == b.trim(),
+            _ => true,
+        }
+    }
 }
 
 /// A clip on the timeline, derived from a take file.
@@ -625,9 +654,34 @@ mod tests {
             sync_colors: true,
             scene_markers: true,
             first_channel: 0,
+            identity: None,
         });
         let json = serde_json::to_string_pretty(&s).unwrap();
         let back: Session = serde_json::from_str(&json).unwrap();
         assert_eq!(s, back);
+        assert!(!json.contains("identity"), "absent identity is not written");
+        s.console.as_mut().unwrap().identity = Some(ConsoleIdentity {
+            product: "DM5C".into(),
+            device_name: Some("FOH".into()),
+        });
+        let back: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(s, back);
+    }
+
+    #[test]
+    fn console_identity_matches_model_and_name() {
+        let id = ConsoleIdentity {
+            product: "DM5C".into(),
+            device_name: Some("FOH".into()),
+        };
+        assert!(id.matches("DM5C", Some("FOH")));
+        assert!(id.matches(" dm5c ", None));
+        assert!(!id.matches("DM5C", Some("Monitor")));
+        assert!(!id.matches("DM7", Some("FOH")));
+        let no_name = ConsoleIdentity {
+            device_name: None,
+            ..id
+        };
+        assert!(no_name.matches("DM5C", Some("Monitor")));
     }
 }

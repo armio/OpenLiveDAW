@@ -10,7 +10,8 @@ use gpui::{
     Subscription, Window, div, point, prelude::*, px,
 };
 use oldaw_core::engine_api::{
-    CheckStatus, ConsoleState, DeviceId, DeviceInfo, DeviceState, PreflightCheck,
+    CheckStatus, ConsoleSearch, ConsoleSearchReason, ConsoleState, DeviceId, DeviceInfo,
+    DeviceState, DiscoveredConsole, PreflightCheck,
 };
 use oldaw_core::{SampleRate, TimelineMode};
 
@@ -703,8 +704,15 @@ impl SetupView {
             ConsoleState::Connected => (Icon::Check, "Connected", Tone::Play),
             ConsoleState::Lost => (Icon::Alert, "Connection lost, retrying", Tone::Warning),
         };
+        // The port only when it is not the protocol's own (keeps the address readable).
+        let default_port = CONSOLE_PROTOCOLS
+            .iter()
+            .find(|p| p.0 == draft.protocol)
+            .map(|p| p.2);
         let host = if draft.host.is_empty() {
             String::new()
+        } else if default_port == Some(draft.port) {
+            draft.host.clone()
         } else {
             format!("{}:{}", draft.host, draft.port)
         };
@@ -747,12 +755,33 @@ impl SetupView {
                 )
             })
             .child(field_label("Host (tap to edit)"))
-            .child(field_button(
-                "console-host",
-                host,
-                "No host set",
-                act(&self.model, |m, _| m.open_dialog(Dialog::ConsoleHost)),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::S2))
+                    .child(
+                        field_button(
+                            "console-host",
+                            host,
+                            "No host set",
+                            act(&self.model, |m, _| m.open_dialog(Dialog::ConsoleHost)),
+                        )
+                        .flex_1()
+                        .min_w_0(),
+                    )
+                    .child(
+                        Button::new("console-find")
+                            .label("Find console")
+                            .icon(Icon::Console)
+                            .disabled(model.console_search.as_ref().is_some_and(|s| s.searching))
+                            .on_click(act(&self.model, |m, _| m.find_consoles())),
+                    ),
+            )
+            .when_some(model.console_search.as_ref(), |card, search| {
+                card.child(self.console_search_block(search))
+            })
             .child(div().flex().flex_row().child(if enabled {
                 Button::new("console-disconnect")
                     .label("Disconnect")
@@ -800,6 +829,99 @@ impl SetupView {
                     })),
                 ),
             )
+    }
+
+    /// Progress and results of "Find console", under the host field.
+    fn console_search_block(&self, search: &ConsoleSearch) -> Div {
+        let mut block = div().flex().flex_col().gap(px(space::S2));
+        let headline = match (search.searching, search.reason, search.found.len()) {
+            (true, ..) => Some(search_progress(search.networks.len())),
+            (false, ConsoleSearchReason::Reconnect, n) => Some(format!(
+                "The saved console answers at {n} addresses. Tap the one to use."
+            )),
+            (false, ConsoleSearchReason::Quiet, 1) => {
+                Some("A console answered on this network. Tap it to connect.".into())
+            }
+            (false, _, 0) => None,
+            (false, _, 1) => Some("1 console found. Tap it to connect.".into()),
+            (false, _, n) => Some(format!("{n} consoles found. Tap one to connect.")),
+        };
+        if let Some(headline) = headline {
+            block = block.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::S2))
+                    .when(search.searching, |row| {
+                        row.child(icon(Icon::Refresh, size::ICON, Tone::Info.on_surface()))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(text::BODY))
+                            .line_height(px(text::BODY * 1.4))
+                            .child(SharedString::from(headline)),
+                    )
+                    .child(if search.searching {
+                        Button::new("console-search-cancel")
+                            .label("Cancel")
+                            .on_click(act(&self.model, |m, _| m.cancel_console_search()))
+                    } else {
+                        Button::new("console-search-close")
+                            .label("Close")
+                            .icon(Icon::Close)
+                            .on_click(act(&self.model, |m, _| m.close_console_search()))
+                    }),
+            );
+        }
+        for (i, found) in search.found.iter().enumerate() {
+            block = block.child(
+                found_row(i, found).on_click(act(&self.model, move |m, now| {
+                    m.choose_found_console(i, now)
+                })),
+            );
+        }
+        if !search.searching && search.found.is_empty() {
+            block = block
+                .child(helper_note(
+                    Tone::Warning,
+                    "No console answered.",
+                    vec![
+                        "The Mac and the console are on different networks: their addresses \
+                         must start with the same three numbers, for example 192.168.0.10 and \
+                         192.168.0.128."
+                            .into(),
+                        "The console is set to DHCP but nothing on the cable hands out \
+                         addresses: give it a fixed address in SETUP > NETWORK > For Mixer \
+                         Control."
+                            .into(),
+                        "The cable or the switch: check that the network lights are on at \
+                         both ends."
+                            .into(),
+                        "Step by step help: docs/console-yamaha.md, section 1.".into(),
+                    ],
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(space::S2))
+                        .child(
+                            Button::new("console-search-again")
+                                .label("Search again")
+                                .icon(Icon::Refresh)
+                                .on_click(act(&self.model, |m, _| m.find_consoles())),
+                        )
+                        .child(
+                            Button::new("console-search-close-empty")
+                                .label("Close")
+                                .on_click(act(&self.model, |m, _| m.close_console_search())),
+                        ),
+                );
+        }
+        block
     }
 
     fn preflight_card(&self, model: &AppModel) -> Div {
@@ -864,6 +986,84 @@ fn running_rate_chip(current: Option<u32>) -> Div {
 }
 
 /// A choice button; a thin wrapper so the cards read like a form.
+/// "Searching 2 networks…".
+pub fn search_progress(networks: usize) -> String {
+    match networks {
+        0 => "Searching for consoles…".into(),
+        1 => "Searching 1 network…".into(),
+        n => format!("Searching {n} networks…"),
+    }
+}
+
+/// One found console: a full-width row (64 px) that connects to it when tapped.
+fn found_row(index: usize, found: &DiscoveredConsole) -> Stateful<Div> {
+    // "DM5 Compact · 169.254.145.212", then "firmware V2.00 · ..." on the line below so
+    // the address never breaks in a narrow card.
+    let mut title = format!("{} · {}", found.model, found.host);
+    if found.port != CONSOLE_PROTOCOLS[0].2 {
+        title.push_str(&format!(":{}", found.port));
+    }
+    let mut details: Vec<String> = Vec::new();
+    if let Some(v) = &found.firmware {
+        details.push(format!("firmware {v}"));
+    }
+    if let Some(name) = &found.device_name {
+        details.push(format!("Name \"{name}\""));
+    }
+    if found.matches_saved {
+        details.push("The console saved in this session".into());
+    }
+    if let Some(iface) = &found.interface {
+        details.push(format!("found on {iface}"));
+    }
+    div()
+        .id(("console-found", index))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S3))
+        .min_h(px(size::ROW_H))
+        .px(px(space::S4))
+        .py(px(space::S2))
+        .rounded(px(radius::CONTROL))
+        .border_2()
+        .border_color(color::BORDER)
+        .bg(color::SURFACE_RAISED)
+        .cursor_pointer()
+        .active(|style| style.bg(color::SURFACE_PRESSED))
+        .child(icon(Icon::Console, size::ICON, color::TEXT))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(SharedString::from(title)),
+                )
+                .when(!details.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .text_size(px(text::BODY))
+                            .text_color(color::TEXT_MUTED)
+                            .child(SharedString::from(details.join(" · "))),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(text::BODY))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color::ACCENT)
+                .child("Connect"),
+        )
+        .child(icon(Icon::ChevronRight, size::ICON, color::ACCENT))
+}
+
 fn choice_button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,

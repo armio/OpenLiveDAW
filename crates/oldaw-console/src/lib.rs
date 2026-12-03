@@ -16,11 +16,13 @@ use oldaw_core::engine_api::ConsoleState;
 use oldaw_core::session::{ConsoleSource, MarkerKind};
 use oldaw_core::{Rgb, Session, SessionEvent};
 
+pub mod discover;
 mod link;
 pub mod mock;
 pub mod profile;
 pub mod rcp;
 
+pub use discover::{DiscoverOptions, Discovery, DiscoveryEvent, FoundConsole, discover};
 pub use link::{ConsoleLink, LinkOptions, LinkStats};
 pub use profile::{ConsoleColor, ModelProfile};
 
@@ -66,8 +68,13 @@ pub enum ConsoleEvent {
     },
     /// The console identified itself.
     Identity {
+        /// Model for people (`"DM5 Compact"`).
         model: String,
         firmware: Option<String>,
+        /// `devinfo productname` as reported (`"DM5C"`); empty when unknown.
+        product: String,
+        /// `devinfo devicename`, when the console reports one.
+        device_name: Option<String>,
     },
     /// A channel's name or colour: every channel once after each (re)connect, then
     /// only channels that changed.
@@ -198,6 +205,7 @@ mod tests {
             sync_colors: true,
             scene_markers: true,
             first_channel: 0,
+            identity: None,
         });
         s
     }

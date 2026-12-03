@@ -101,6 +101,7 @@ fn an_overflow_becomes_silence_of_exactly_the_lost_length() {
         checkpoint_secs: 1,
         durability: Durability::Fast,
         ring_secs: 1.0,
+        ..EngineConfig::default()
     });
     rig.session_and_device(4);
     rig.record_frames(20_000);

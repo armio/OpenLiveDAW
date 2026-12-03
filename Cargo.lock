@@ -3759,6 +3759,8 @@ dependencies = [
 name = "oldaw-console"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "log",
  "oldaw-core",
  "tempfile",
  "thiserror 2.0.17",

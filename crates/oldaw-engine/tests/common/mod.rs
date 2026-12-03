@@ -29,6 +29,11 @@ pub fn config(pre_record_secs: u32) -> EngineConfig {
         checkpoint_secs: 1,
         durability: Durability::Fast,
         ring_secs: 20.0,
+        // Console searches never leave the test machine.
+        console_search: oldaw_engine::ConsoleSearchConfig {
+            discovery: oldaw_console::DiscoverOptions::only(Vec::new()),
+            ..Default::default()
+        },
     }
 }
 

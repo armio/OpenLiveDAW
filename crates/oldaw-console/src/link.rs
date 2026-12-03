@@ -434,6 +434,8 @@ impl Worker {
 #[derive(Clone, Debug)]
 enum Req {
     DevInfo,
+    /// `devinfo devicename`: optional, a refusal changes nothing.
+    DeviceName,
     /// A snapshot read of one label field of channel `key`.
     Get {
         key: (u8, u16),
@@ -525,6 +527,7 @@ struct Conn<'a> {
     last_rx: Instant,
     product: Option<String>,
     firmware: Option<String>,
+    device_name: Option<String>,
     identity_sent: bool,
     profile: Option<&'static ModelProfile>,
     sweep: Option<Sweep>,
@@ -552,6 +555,7 @@ impl<'a> Conn<'a> {
             last_rx: now,
             product: None,
             firmware: None,
+            device_name: None,
             identity_sent: false,
             profile: None,
             sweep: None,
@@ -565,6 +569,10 @@ impl<'a> Conn<'a> {
         };
         c.queue
             .push_back(("devinfo productname".into(), Req::DevInfo));
+        // The name set on the console tells two consoles of one model apart (asked
+        // before the version, whose reply completes the identity).
+        c.queue
+            .push_back(("devinfo devicename".into(), Req::DeviceName));
         c.queue.push_back(("devinfo version".into(), Req::DevInfo));
         c
     }
@@ -727,6 +735,10 @@ impl<'a> Conn<'a> {
                         self.firmware = Some(value);
                         self.send_identity();
                     }
+                    "devicename" => {
+                        let name = value.trim();
+                        self.device_name = (!name.is_empty()).then(|| name.to_string());
+                    }
                     _ => {}
                 }
             }
@@ -847,6 +859,8 @@ impl<'a> Conn<'a> {
         self.w.emit(ConsoleEvent::Identity {
             model,
             firmware: self.firmware.clone(),
+            product: self.product.clone().unwrap_or_default(),
+            device_name: self.device_name.clone(),
         });
     }
 

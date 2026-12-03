@@ -179,6 +179,7 @@ pub(crate) fn run(
         },
         exports: Vec::new(),
         console: None,
+        console_search: None,
     };
     service.main_loop();
 }
@@ -218,6 +219,8 @@ struct Service {
     exports: Vec<JoinHandle<()>>,
     /// Link to the mixing console while the open session has one configured.
     console: Option<console::ActiveConsole>,
+    /// A console search running in the background.
+    console_search: Option<console::Search>,
 }
 
 impl Service {
@@ -320,6 +323,8 @@ impl Service {
             EngineCommand::Locate { position } => self.locate(position),
             EngineCommand::SetLoop { range } => self.set_loop(range),
             EngineCommand::RunPreflight => self.run_preflight(),
+            EngineCommand::FindConsoles { quiet } => self.find_consoles(quiet),
+            EngineCommand::CancelConsoleSearch => self.cancel_console_search(),
             EngineCommand::Export { request } => self.export(request),
             // Handled by the main loop.
             EngineCommand::Shutdown => {}
@@ -1824,6 +1829,7 @@ impl Service {
         self.reap_exports(true);
         self.store = None;
         self.console = None;
+        self.console_search = None;
         self.emit(EngineEvent::Stopped);
     }
 

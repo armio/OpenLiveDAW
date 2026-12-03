@@ -166,6 +166,7 @@ fn silence_in_place_of_dropped_blocks_is_in_the_peaks() {
         checkpoint_secs: 1,
         durability: Durability::Fast,
         ring_secs: 1.0,
+        ..EngineConfig::default()
     });
     rig.session_and_device(2);
     rig.record_frames(20_000);

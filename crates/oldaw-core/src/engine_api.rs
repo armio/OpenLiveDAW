@@ -103,6 +103,54 @@ pub enum ConsoleState {
     Lost,
 }
 
+/// Why a console search runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsoleSearchReason {
+    /// The operator pressed "Find console".
+    #[default]
+    Requested,
+    /// The front end looked on its own (Setup opened with no console set): show a
+    /// result as an offer, say nothing when there is none.
+    Quiet,
+    /// The engine looks for the saved console because its address stopped answering.
+    Reconnect,
+}
+
+/// A console that answered a search.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredConsole {
+    /// IP address to put in the console settings.
+    pub host: String,
+    pub port: u16,
+    /// As reported (`devinfo productname`), e.g. `"DM5C"`.
+    pub product: String,
+    /// For people, e.g. `"DM5 Compact"`.
+    pub model: String,
+    /// e.g. `"V2.00"`.
+    pub firmware: Option<String>,
+    /// The name set on the console, when it reports one.
+    pub device_name: Option<String>,
+    /// Network interface it was found on (e.g. `"en5"`), when known.
+    pub interface: Option<String>,
+    /// Same identity as the console saved in the session.
+    pub matches_saved: bool,
+}
+
+/// State of a console search, sent whole whenever it changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ConsoleSearch {
+    pub reason: ConsoleSearchReason,
+    /// Still running.
+    pub searching: bool,
+    /// Local networks searched, one line each (`"en0 192.168.0.10/24"`).
+    pub networks: Vec<String>,
+    /// Consoles found so far, in the order they answered.
+    pub found: Vec<DiscoveredConsole>,
+    /// Ended by [`EngineCommand::CancelConsoleSearch`].
+    pub cancelled: bool,
+}
+
 /// Formats a session can be exported to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -194,6 +242,15 @@ pub enum EngineCommand {
     ClearClips,
     /// Run the pre-flight checks; answered with [`EngineEvent::Preflight`].
     RunPreflight,
+    /// Look for Yamaha consoles on the local networks (a few seconds, off the control
+    /// and audio threads); progress and results arrive as
+    /// [`EngineEvent::ConsoleSearch`]. Restarts a search already running.
+    FindConsoles {
+        #[serde(default)]
+        quiet: bool,
+    },
+    /// Stop the running console search.
+    CancelConsoleSearch,
 
     // ---- export ----
     Export {
@@ -304,6 +361,10 @@ pub enum EngineEvent {
     ConsoleChanged {
         state: ConsoleState,
         description: String,
+    },
+    /// Progress or result of a console search.
+    ConsoleSearch {
+        search: ConsoleSearch,
     },
     /// The engine has shut down; no further events follow.
     Stopped,

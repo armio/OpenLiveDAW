@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use oldaw_core::color::{DEFAULT_TRACK_PALETTE, NEUTRAL_TRACK_COLOR};
+use oldaw_core::engine_api::{ConsoleSearch, ConsoleSearchReason};
 use oldaw_core::engine_api::{
     DeviceConfig, DeviceInfo, EngineCommand, ExportFormat, ExportRequest, NewSession,
 };
-use oldaw_core::session::ConsoleConfig;
+use oldaw_core::session::{ConsoleConfig, ConsoleIdentity};
 use oldaw_core::{
     FrameRate, Frames, Marker, MarkerId, Rgb, SampleFormat, SampleRate, SessionEvent, TimelineMode,
     TrackId,
@@ -97,6 +98,7 @@ pub fn default_console_config() -> ConsoleConfig {
         sync_colors: true,
         scene_markers: true,
         first_channel: 0,
+        identity: None,
     }
 }
 
@@ -308,6 +310,10 @@ impl AppModel {
                 };
                 self.dialog = None;
                 self.change_console(|c| {
+                    if c.host != host || c.port != port {
+                        // Typed by hand: no longer the console saved before.
+                        c.identity = None;
+                    }
                     c.host = host;
                     c.port = port;
                 });
@@ -1193,6 +1199,73 @@ impl AppModel {
         } else if self.console_enabled() {
             self.edit(SessionEvent::ConsoleConfigChanged { console: None });
         }
+    }
+
+    /// [Find console]: search the local networks (a few seconds, in the engine).
+    pub fn find_consoles(&mut self) {
+        self.console_search = Some(ConsoleSearch {
+            reason: ConsoleSearchReason::Requested,
+            searching: true,
+            ..ConsoleSearch::default()
+        });
+        self.engine
+            .send(EngineCommand::FindConsoles { quiet: false });
+    }
+
+    /// [Cancel] while searching.
+    pub fn cancel_console_search(&mut self) {
+        if self.console_search.take().is_some_and(|s| s.searching) {
+            self.engine.send(EngineCommand::CancelConsoleSearch);
+        }
+    }
+
+    /// [Close] under the results.
+    pub fn close_console_search(&mut self) {
+        self.cancel_console_search();
+    }
+
+    /// A tap on a found console: use its address and connect.
+    pub fn choose_found_console(&mut self, index: usize, now: Instant) {
+        let Some(found) = self
+            .console_search
+            .as_ref()
+            .and_then(|s| s.found.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let was_searching = self.console_search.as_ref().is_some_and(|s| s.searching);
+        let config = {
+            let mut c = self.console_draft.clone();
+            c.host = found.host.clone();
+            c.port = found.port;
+            c.identity = Some(ConsoleIdentity {
+                product: found.product.clone(),
+                device_name: found.device_name.clone(),
+            });
+            c
+        };
+        if self.session.is_none() {
+            // Keep the address for later; the link is saved with a session.
+            self.console_draft = config;
+            return self.warn(
+                "Console address filled in. Open or create a session, then tap Connect: \
+                 the console link is saved with the session.",
+                now,
+            );
+        }
+        if was_searching {
+            self.engine.send(EngineCommand::CancelConsoleSearch);
+        }
+        self.console_search = None;
+        self.console_draft = config.clone();
+        self.edit(SessionEvent::ConsoleConfigChanged {
+            console: Some(config),
+        });
+        self.info(
+            &format!("Connecting to the {} at {}", found.model, found.host),
+            now,
+        );
     }
 
     /// [Run pre-flight].

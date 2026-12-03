@@ -28,8 +28,30 @@ pub enum Durability {
     Paranoid,
 }
 
+/// How the engine looks for consoles ("Find console" and finding the saved console
+/// again at a new address).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConsoleSearchConfig {
+    /// Networks, timeouts and extra addresses of every search.
+    pub discovery: oldaw_console::DiscoverOptions,
+    /// The saved console has not answered for this long: search for it elsewhere.
+    pub reconnect_after: std::time::Duration,
+    /// Pause between two such searches while it stays unreachable.
+    pub research_every: std::time::Duration,
+}
+
+impl Default for ConsoleSearchConfig {
+    fn default() -> Self {
+        ConsoleSearchConfig {
+            discovery: oldaw_console::DiscoverOptions::default(),
+            reconnect_after: std::time::Duration::from_secs(8),
+            research_every: std::time::Duration::from_secs(30),
+        }
+    }
+}
+
 /// Engine settings fixed at start-up.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EngineConfig {
     /// Seconds of audio kept in memory before Record is pressed (can be changed
     /// later with [`EngineCommand::SetPreRecordSecs`]).
@@ -40,6 +62,8 @@ pub struct EngineConfig {
     /// Length of the capture ring between the audio thread and the writer, in
     /// seconds (at least 1 s, at most 256 MiB).
     pub ring_secs: f32,
+    /// Console searches.
+    pub console_search: ConsoleSearchConfig,
 }
 
 impl Default for EngineConfig {
@@ -49,6 +73,7 @@ impl Default for EngineConfig {
             checkpoint_secs: 5,
             durability: Durability::Balanced,
             ring_secs: 3.0,
+            console_search: ConsoleSearchConfig::default(),
         }
     }
 }

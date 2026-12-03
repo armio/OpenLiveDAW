@@ -26,6 +26,9 @@ pub struct MockConfig {
     pub product: String,
     /// Reply to `devinfo version`.
     pub firmware: String,
+    /// Reply to `devinfo devicename` (the name set on the console); `None` answers
+    /// `ERROR devinfo UnknownCommand`.
+    pub device_name: Option<String>,
     /// Names and colours per kind, indexed by channel. Missing entries read as
     /// `"ch N"` / `"Blue"`.
     pub channels: HashMap<ConsoleChannelKind, Vec<(String, String)>>,
@@ -47,6 +50,7 @@ impl MockConfig {
             profile,
             product: product.into(),
             firmware: "V2.00".into(),
+            device_name: None,
             channels: HashMap::new(),
             scenes: vec![("1.00".into(), "Soundcheck".into())],
             current_scene: "1.00".into(),
@@ -105,6 +109,8 @@ struct State {
     clients: Vec<TcpStream>,
     /// `get` requests answered so far.
     gets: u64,
+    /// The first request lines received, in order.
+    log: Vec<String>,
 }
 
 /// A running simulated console. Dropping it closes the port and every connection.
@@ -133,6 +139,7 @@ impl MockConsole {
             config,
             clients: Vec::new(),
             gets: 0,
+            log: Vec::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let accepted = Arc::new(AtomicU64::new(0));
@@ -174,6 +181,11 @@ impl MockConsole {
     /// Request lines received so far.
     pub fn requests(&self) -> u64 {
         self.requests.load(Ordering::Relaxed)
+    }
+
+    /// The first 1000 request lines received, in order.
+    pub fn request_log(&self) -> Vec<String> {
+        self.lock().log.clone()
     }
 
     /// Clients connected now.
@@ -349,6 +361,9 @@ fn serve(
                 requests.fetch_add(1, Ordering::Relaxed);
                 let (reply, notify) = {
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if st.log.len() < 1000 {
+                        st.log.push(req.clone());
+                    }
                     if req.starts_with("get ") {
                         if st.config.silent_gets
                             || st.config.answered_gets.is_some_and(|n| st.gets >= n)
@@ -398,10 +413,10 @@ fn handle(cfg: &mut MockConfig, req: &str) -> (String, Option<String>) {
             format!("OK devinfo version {}", rcp::quote(&cfg.firmware)),
             None,
         ),
-        ("devinfo", ["devicename"]) => (
-            format!("OK devinfo devicename {}", rcp::quote(&cfg.product)),
-            None,
-        ),
+        ("devinfo", ["devicename"]) => match &cfg.device_name {
+            Some(name) => (format!("OK devinfo devicename {}", rcp::quote(name)), None),
+            None => err("UnknownCommand"),
+        },
         ("devstatus", ["runmode"]) => ("OK devstatus runmode \"normal\"".into(), None),
         ("scpmode", [what, value]) => {
             let value = if tokens[2].quoted {

@@ -299,6 +299,7 @@ fn a_full_console_of_128_tracks_records_in_one_take() {
         checkpoint_secs: 1,
         durability: Durability::Balanced,
         ring_secs: 5.0,
+        ..EngineConfig::default()
     });
     let dir = rig.tmp.path().join("Festival");
     rig.send(EngineCommand::NewSession {

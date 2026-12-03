@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike};
 use oldaw_core::engine_api::{
-    Alert, AlertKind, ConsoleState, DeviceConfig, DeviceInfo, DeviceState, EngineCommand,
-    EngineControl, EngineEvent, EngineStatus, PreflightCheck, Severity, TransportState,
+    Alert, AlertKind, ConsoleSearch, ConsoleSearchReason, ConsoleState, DeviceConfig, DeviceInfo,
+    DeviceState, EngineCommand, EngineControl, EngineEvent, EngineStatus, PreflightCheck, Severity,
+    TransportState,
 };
 use oldaw_core::meter::MeterBallistics;
 use oldaw_core::session::ConsoleConfig;
@@ -276,6 +277,11 @@ pub struct AppModel {
     timeline_toast_pending: Option<TimelineToast>,
     /// [Refresh devices] was tapped: confirm when the engine answers with the list.
     devices_refresh_pending: bool,
+    /// The console search shown in Setup > Console (running, or its results until a
+    /// console is chosen or the list is closed).
+    pub console_search: Option<ConsoleSearch>,
+    /// Setup has looked for a console on its own once (first open, none configured).
+    quiet_console_search_done: bool,
 }
 
 impl AppModel {
@@ -318,6 +324,8 @@ impl AppModel {
             frame_rate_toast_pending: false,
             timeline_toast_pending: None,
             devices_refresh_pending: false,
+            console_search: None,
+            quiet_console_search_done: false,
         }
     }
 
@@ -644,6 +652,7 @@ impl AppModel {
                 self.status.console = state;
                 self.console_description = description;
             }
+            EngineEvent::ConsoleSearch { search } => self.on_console_search(search),
             EngineEvent::Stopped => self.engine_stopped = true,
         }
         true
@@ -1037,8 +1046,49 @@ impl AppModel {
     pub fn set_view(&mut self, view: ViewId) {
         if view == ViewId::Setup && self.view != ViewId::Setup && !self.is_recording() {
             self.engine.send(EngineCommand::RefreshDevices);
+            self.maybe_quiet_console_search();
         }
         self.view = view;
+    }
+
+    /// The first time Setup opens with no console set, look for one without being
+    /// asked and offer what answers (nothing is shown when none does).
+    fn maybe_quiet_console_search(&mut self) {
+        if self.quiet_console_search_done
+            || !self.console_draft.host.trim().is_empty()
+            || self.console_search.is_some()
+        {
+            return;
+        }
+        self.quiet_console_search_done = true;
+        self.console_search = Some(ConsoleSearch {
+            reason: ConsoleSearchReason::Quiet,
+            searching: true,
+            ..ConsoleSearch::default()
+        });
+        self.engine
+            .send(EngineCommand::FindConsoles { quiet: true });
+    }
+
+    fn on_console_search(&mut self, search: ConsoleSearch) {
+        match search.reason {
+            // A quiet look that found nothing, or was cancelled, leaves no trace.
+            ConsoleSearchReason::Quiet if !search.searching && search.found.is_empty() => {
+                self.console_search = None;
+            }
+            ConsoleSearchReason::Quiet | ConsoleSearchReason::Requested => {
+                // Only the search Setup is showing (a closed list stays closed).
+                if self
+                    .console_search
+                    .as_ref()
+                    .is_some_and(|s| s.reason == search.reason)
+                {
+                    self.console_search = (!search.cancelled).then_some(search);
+                }
+            }
+            // The engine asks which of several consoles to follow.
+            ConsoleSearchReason::Reconnect => self.console_search = Some(search),
+        }
     }
 
     pub fn acknowledge_banner(&mut self, id: u64) {
@@ -2011,6 +2061,98 @@ mod tests {
         model.tick(now);
         assert_eq!(model.status.console, ConsoleState::Connected);
         assert!(model.console_description.contains("dm5.local:50000"));
+    }
+
+    #[test]
+    fn setup_offers_a_found_console_and_connects_to_it() {
+        let (engine, mut model, now) = setup(plain());
+        // No console set: the first visit to Setup looks quietly.
+        model.set_console_connected(false, now);
+        model.tick(now);
+        model.console_draft.host.clear();
+        engine.sent();
+        model.set_view(ViewId::Setup);
+        assert!(
+            engine
+                .sent()
+                .contains(&EngineCommand::FindConsoles { quiet: true })
+        );
+        model.tick(now);
+        let search = model.console_search.clone().expect("offer");
+        assert_eq!(search.reason, ConsoleSearchReason::Quiet);
+        assert!(!search.searching);
+        assert_eq!(search.found[0].model, "DM5 Compact");
+        // Only once.
+        model.set_view(ViewId::Meters);
+        model.set_view(ViewId::Setup);
+        assert!(
+            !engine
+                .sent()
+                .iter()
+                .any(|c| matches!(c, EngineCommand::FindConsoles { .. }))
+        );
+        // A tap connects, remembering who the console is.
+        model.choose_found_console(0, now);
+        assert!(model.console_search.is_none());
+        let sent = engine.sent();
+        let config = sent
+            .iter()
+            .find_map(|c| match c {
+                EngineCommand::Edit {
+                    event: SessionEvent::ConsoleConfigChanged { console: Some(c) },
+                } => Some(c.clone()),
+                _ => None,
+            })
+            .expect("connect");
+        assert_eq!(
+            (config.host.as_str(), config.port),
+            ("192.168.0.128", 49280)
+        );
+        assert_eq!(config.identity.unwrap().product, "DM5C");
+        model.tick(now);
+        assert_eq!(model.status.console, ConsoleState::Connected);
+        assert!(model.toasts.iter().any(|t| t.text.contains("DM5 Compact")));
+
+        // Typing another host by hand forgets the identity.
+        model.open_dialog(Dialog::ConsoleHost);
+        model.submit_text("192.168.0.129", now);
+        model.tick(now);
+        assert_eq!(model.console_draft.identity, None);
+    }
+
+    #[test]
+    fn find_console_shows_progress_then_results_and_can_be_closed() {
+        let (engine, mut model, now) = setup(plain());
+        model.find_consoles();
+        assert!(model.console_search.as_ref().unwrap().searching);
+        assert!(
+            engine
+                .sent()
+                .contains(&EngineCommand::FindConsoles { quiet: false })
+        );
+        model.tick(now);
+        let s = model.console_search.clone().unwrap();
+        assert_eq!(s.reason, ConsoleSearchReason::Requested);
+        assert_eq!(s.found.len(), 1);
+        model.close_console_search();
+        assert!(model.console_search.is_none());
+        // A quiet look that finds nothing leaves nothing behind.
+        model.on_console_search(ConsoleSearch {
+            reason: ConsoleSearchReason::Quiet,
+            ..ConsoleSearch::default()
+        });
+        assert!(model.console_search.is_none());
+        // The engine asking which console to follow is always shown.
+        model.on_console_search(ConsoleSearch {
+            reason: ConsoleSearchReason::Reconnect,
+            found: s.found.clone(),
+            ..ConsoleSearch::default()
+        });
+        assert!(model.console_search.is_some());
+        assert_eq!(
+            crate::views::setup::search_progress(2),
+            "Searching 2 networks…"
+        );
     }
 
     #[test]
