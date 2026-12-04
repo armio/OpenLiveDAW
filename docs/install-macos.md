@@ -6,6 +6,13 @@ Apple yet, so the first launch needs one extra step.
 
 ## 1. Download
 
+**Released versions:** open the project's
+[Releases page](https://github.com/armio/OpenLiveDAW/releases), download the
+`.dmg` of the newest release, open it and drag **OpenLiveDAW** onto
+**Applications**.
+
+**Latest development build** (newer, less tested; needs a GitHub account):
+
 1. Sign in to GitHub and open the project's
    [Actions page](https://github.com/armio/OpenLiveDAW/actions/workflows/ci.yml).
 2. Open the most recent run with a green tick.

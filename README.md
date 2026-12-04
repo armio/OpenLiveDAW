@@ -175,8 +175,20 @@ cargo test --workspace
 | `oldaw-cli` | Headless devices / record / play / recover / info |
 | `oldaw-console` | Not started |
 
-See [docs/install-macos.md](docs/install-macos.md) for installing on a Mac.
+Download the Mac app from the [Releases page](https://github.com/armio/OpenLiveDAW/releases); see [docs/install-macos.md](docs/install-macos.md) for the first launch.
 
 ## Licence
 
 GPL-3.0-or-later.
+
+## Releasing
+
+Bump `version` in `[workspace.package]` of `Cargo.toml`, merge to `main`, then tag
+that commit with the same version:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The Release workflow tests the workspace, builds the Mac app and publishes a
+pre-release with the `.dmg` and `.zip` attached.
