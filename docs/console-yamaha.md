@@ -208,8 +208,8 @@ INFERRED (from the open-source Bitfocus Companion Yamaha RCP module, which lists
   identity the app remembers.
 - Whether the console announces itself over Bonjour (see "Help us find out more").
 
-Not possible without Yamaha: Nuendo Live's "Control Integration" (record-arm, markers
-from the console surface) uses Yamaha/Steinberg's own extension, not RCP. Virtual
+Not possible without Yamaha: transport control and record-arm from the console
+surface use Yamaha's own DAW integration, not RCP. Virtual
 soundcheck is switched on the console (PATCH > Recording patch > Virtual Sound Check
 button), not by the app.
 
