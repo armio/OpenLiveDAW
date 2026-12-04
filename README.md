@@ -1,9 +1,8 @@
 # OpenLiveDAW
 
 An open-source, lightweight multitrack recorder and virtual-soundcheck player for
-live sound, written in Rust with [GPUI](https://www.gpui.rs). Think Nuendo Live:
-arm everything, press one button, never lose the show, and play it back to the
-console the next afternoon.
+live sound, written in Rust with [GPUI](https://www.gpui.rs): arm everything, press
+one button, never lose the show, and play it back to the console the next afternoon.
 
 > **Status: early development.** See [Status](#status) for what is built and tested
 > today and what is still on the plan. Do not rely on it for a paid gig yet.
