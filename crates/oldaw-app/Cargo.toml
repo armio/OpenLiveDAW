@@ -1,0 +1,40 @@
+[package]
+name = "oldaw-app"
+description = "OpenLiveDAW desktop application (GPUI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "openlivedaw"
+path = "src/main.rs"
+
+[dependencies]
+oldaw-core.workspace = true
+# The real audio engine. Its default feature `cpal-backend` brings real devices (CoreAudio on
+# macOS, ALSA on Linux, WASAPI on Windows); the simulated devices are always present.
+oldaw-engine.workspace = true
+# The console link's simulator, for --sim-console.
+oldaw-console.workspace = true
+gpui.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+# Already in gpui 0.2.2's dependency graph (zero extra compile cost).
+log = "0.4"
+unicode-segmentation = "1.12"
+# Not used directly: a resolver guard. gpui 0.2.2 -> zed-async-tar -> xattr 0.2.3 needs
+# `libc::ENOATTR`, which libc 0.2.190 removed on Linux, so any newer libc in Cargo.lock breaks the
+# gpui build. This cap keeps the workspace on a libc that works for both gpui and cpal/alsa
+# (alsa 0.11 needs >= 0.2.178). Remove it when gpui no longer pulls xattr 0.2.x.
+libc = ">=0.2.178, <0.2.190"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# On macOS compile the Metal shaders at run time. Without this gpui's build script
+# calls `xcrun metal`, which needs full Xcode plus the separately downloaded Metal
+# toolchain; with it the Xcode Command Line Tools are enough.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { workspace = true, features = ["runtime_shaders"] }

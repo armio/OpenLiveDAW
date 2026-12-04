@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Crates that are complete and must stay green. Extended as the others land.
+  CHECKED: -p oldaw-core -p oldaw-bwf -p oldaw-export -p oldaw-engine -p oldaw-console -p oldaw-cli -p oldaw-aaf -p oldaw-app
+  # The toolchain the code is developed and linted with. Pinned so that a new stable
+  # release (and its new clippy lints) cannot turn CI red without a code change.
+  RUST_VERSION: "1.97.0"
+
+jobs:
+  linux:
+    name: Linux (lint, test, build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libfontconfig-dev libfreetype-dev libxcb1-dev libx11-dev \
+            libssl-dev pkg-config clang cmake
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup default "$RUST_VERSION"
+          cargo --version
+      - uses: Swatinem/rust-cache@v2
+      - name: AAF test oracle
+        # The AAF tests read every written file back with the aaf2 Python library.
+        run: |
+          python3 -m pip install --user --break-system-packages pyaaf2
+          echo "OLDAW_REQUIRE_AAF2=1" >> "$GITHUB_ENV"
+      - name: Format
+        run: cargo fmt --check $CHECKED
+      - name: Clippy
+        run: cargo clippy $CHECKED --all-targets -- -D warnings
+      - name: Test
+        run: cargo test $CHECKED
+      - name: Build the app
+        run: cargo build -p oldaw-app
+
+  macos:
+    name: macOS (test, app bundle)
+    runs-on: macos-latest # Apple Silicon
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0 # the bundle's build number is the commit count
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          cargo --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test $CHECKED
+      - name: Build OpenLiveDAW.app
+        run: scripts/bundle-macos.sh
+      - name: Inspect the bundle
+        run: |
+          test -x dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw
+          plutil -p dist/OpenLiveDAW.app/Contents/Info.plist
+          codesign -dv dist/OpenLiveDAW.app 2>&1 | head -20
+          file dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw
+      - name: Launch the app in demo mode
+        # The build succeeding says nothing about whether the app starts. Run it for a
+        # few seconds on the runner's desktop session, fail if it exits, and keep a
+        # screenshot as evidence.
+        run: |
+          dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw --demo > launch.log 2>&1 &
+          pid=$!
+          sleep 15
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::OpenLiveDAW exited within 15 seconds of launch"
+            cat launch.log
+            exit 1
+          fi
+          screencapture -x launch.png || echo "screencapture is not available on this runner"
+          kill "$pid" || true
+          echo "--- last lines of the app log"
+          tail -n 40 launch.log || true
+      - name: Launch the app with the real engine
+        # Without --demo the app starts the audio engine and asks CoreAudio for its
+        # devices. No device is opened and nothing is recorded.
+        run: |
+          dist/OpenLiveDAW.app/Contents/MacOS/openlivedaw > launch-engine.log 2>&1 &
+          pid=$!
+          sleep 12
+          if ! kill -0 "$pid" 2>/dev/null; then
+            echo "::error::OpenLiveDAW (real engine) exited within 12 seconds of launch"
+            cat launch-engine.log
+            exit 1
+          fi
+          screencapture -x launch-engine.png || true
+          kill "$pid" || true
+          tail -n 40 launch-engine.log || true
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: macOS-launch-evidence
+          path: |
+            launch.png
+            launch.log
+            launch-engine.png
+            launch-engine.log
+          retention-days: 14
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: OpenLiveDAW-macOS
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          retention-days: 30
+          if-no-files-found: error

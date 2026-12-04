@@ -1,0 +1,26 @@
+[package]
+name = "oldaw-cli"
+description = "Headless command line for the OpenLiveDAW engine: record, play, recover, inspect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "oldaw"
+path = "src/main.rs"
+
+[features]
+default = ["cpal-backend"]
+# Real audio devices (CoreAudio / WASAPI / ALSA). Without it only the simulated device exists.
+cpal-backend = ["oldaw-engine/cpal-backend"]
+
+[dependencies]
+oldaw-core.workspace = true
+oldaw-bwf.workspace = true
+oldaw-engine = { path = "../oldaw-engine", default-features = false }
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

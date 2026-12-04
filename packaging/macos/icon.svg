@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OpenLiveDAW application icon (original artwork, GPL-3.0-or-later like the rest of the project).
+  1024 x 1024 canvas, macOS icon grid: 824 x 824 rounded square with 100 px margins.
+  Palette = the app theme: background #0F172A, record red #DC2626, meter green #22C55E.
+  Only plain shapes and gradients (no filters, no text) so that every SVG renderer draws it the same.
+  icon-1024.png is rendered from this file; scripts/bundle-macos.sh turns that PNG into AppIcon.icns.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E293B"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="rec" cx="0.38" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#EF4444"/>
+      <stop offset="0.55" stop-color="#DC2626"/>
+      <stop offset="1" stop-color="#B91C1C"/>
+    </radialGradient>
+  </defs>
+
+  <!-- soft drop shadow, built from stacked translucent shapes instead of a blur filter -->
+  <g>
+    <rect x="100" y="108" width="824" height="824" rx="186" fill="#000000" fill-opacity="0.04"/>
+    <rect x="98" y="106" width="828" height="828" rx="188" fill="#000000" fill-opacity="0.04"/>
+    <rect x="96" y="104" width="832" height="832" rx="190" fill="#000000" fill-opacity="0.04"/>
+    <rect x="94" y="102" width="836" height="836" rx="192" fill="#000000" fill-opacity="0.04"/>
+    <rect x="92" y="100" width="840" height="840" rx="194" fill="#000000" fill-opacity="0.04"/>
+  </g>
+
+  <!-- dark rounded square -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#edge)" stroke-width="6"/>
+
+  <!-- record: red dot with a halo ring -->
+  <circle cx="512" cy="356" r="164" fill="none" stroke="#DC2626" stroke-opacity="0.38" stroke-width="16"/>
+  <circle cx="512" cy="356" r="122" fill="url(#rec)"/>
+
+  <!-- meter bridge: seven channels, five segments each -->
+  <g>
+    <rect x="204" y="786" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="204" y="734" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="204" y="682" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="204" y="630" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="204" y="578" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="296" y="786" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="296" y="734" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="296" y="682" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="296" y="630" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="296" y="578" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="388" y="786" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="388" y="734" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="388" y="682" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="388" y="630" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="388" y="578" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="480" y="786" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="480" y="734" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="480" y="682" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="480" y="630" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="480" y="578" width="64" height="40" rx="8" fill="#F59E0B"/>
+    <rect x="572" y="786" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="572" y="734" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="572" y="682" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="572" y="630" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="572" y="578" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="664" y="786" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="664" y="734" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="664" y="682" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="664" y="630" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="664" y="578" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="756" y="786" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="756" y="734" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="756" y="682" width="64" height="40" rx="8" fill="#22C55E"/>
+    <rect x="756" y="630" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+    <rect x="756" y="578" width="64" height="40" rx="8" fill="#334155" fill-opacity="0.5"/>
+  </g>
+</svg>

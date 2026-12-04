@@ -1,0 +1,19 @@
+[package]
+name = "oldaw-console"
+description = "Mixing-console metadata link for OpenLiveDAW: channel names, colours and scene recalls (Yamaha DM series first)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oldaw-core.workspace = true
+thiserror.workspace = true
+log = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
