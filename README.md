@@ -4,6 +4,17 @@ An open-source, lightweight multitrack recorder and virtual-soundcheck player fo
 live sound, written in Rust with [GPUI](https://www.gpui.rs): arm everything, press
 one button, never lose the show, and play it back to the console the next afternoon.
 
+![OpenLiveDAW Tracks view: 48 tracks with waveforms, markers and the transport bar](docs/images/tracks-view.png)
+
+<details>
+<summary>Meters view</summary>
+
+![OpenLiveDAW Meters view: a 48-channel meter bridge with peak, RMS, peak hold and clip indicators](docs/images/meters-view.png)
+
+</details>
+
+*Screenshots from the built-in demo show (`openlivedaw --demo`).*
+
 > **Status: early development.** See [Status](#status) for what is built and tested
 > today and what is still on the plan. Do not rely on it for a paid gig yet.
 
