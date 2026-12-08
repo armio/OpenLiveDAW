@@ -383,8 +383,16 @@ mod tests {
                 "{size} in {box_h}"
             );
         }
-        assert_eq!(text::snap_baseline(11.73, 1.0).floor(), 12.0);
-        assert_eq!(text::snap_baseline(12.2, 1.0).floor(), 12.0);
+        // At 1x: GPUI's rounding down keeps a snapped baseline on the nearest grid line.
+        let steps = if cfg!(target_os = "macos") { 4.0 } else { 1.0 };
+        for baseline in [11.73_f32, 12.2] {
+            let snapped = text::snap_baseline(baseline, 1.0);
+            assert_eq!(
+                (snapped * steps).floor(),
+                (baseline * steps).round(),
+                "{baseline}"
+            );
+        }
     }
 
     #[test]
