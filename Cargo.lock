@@ -3711,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "oldaw-aaf"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cfb",
  "serde_json",
@@ -3721,7 +3721,7 @@ dependencies = [
 
 [[package]]
 name = "oldaw-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "gpui",
@@ -3737,7 +3737,7 @@ dependencies = [
 
 [[package]]
 name = "oldaw-bwf"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "tempfile",
@@ -3746,7 +3746,7 @@ dependencies = [
 
 [[package]]
 name = "oldaw-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "oldaw-bwf",
@@ -3757,7 +3757,7 @@ dependencies = [
 
 [[package]]
 name = "oldaw-console"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "log",
@@ -3768,7 +3768,7 @@ dependencies = [
 
 [[package]]
 name = "oldaw-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "serde",
@@ -3780,7 +3780,7 @@ dependencies = [
 
 [[package]]
 name = "oldaw-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "cpal",
@@ -3799,7 +3799,7 @@ dependencies = [
 
 [[package]]
 name = "oldaw-export"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "oldaw-aaf",
