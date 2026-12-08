@@ -67,14 +67,14 @@ pub fn page_target(top: usize, rows_visible: usize, count: usize, forward: bool)
     }
 }
 
-/// "1-9 of 48" for the page indicator.
+/// "1–9 of 48" for the page indicator.
 pub fn range_label(top: usize, rows_visible: usize, count: usize) -> String {
     if count == 0 {
         return "0 of 0".to_string();
     }
     let first = top.min(count - 1) + 1;
     let last = (top + rows_visible.max(1)).min(count);
-    format!("{first}-{last} of {count}")
+    format!("{first}–{last} of {count}")
 }
 
 #[cfg(test)]
@@ -145,9 +145,9 @@ mod tests {
 
     #[test]
     fn range_label_counts_from_one() {
-        assert_eq!(range_label(0, 9, 48), "1-9 of 48");
-        assert_eq!(range_label(39, 9, 48), "40-48 of 48");
-        assert_eq!(range_label(0, 9, 5), "1-5 of 5");
+        assert_eq!(range_label(0, 9, 48), "1–9 of 48");
+        assert_eq!(range_label(39, 9, 48), "40–48 of 48");
+        assert_eq!(range_label(0, 9, 5), "1–5 of 5");
         assert_eq!(range_label(0, 9, 0), "0 of 0");
     }
 }

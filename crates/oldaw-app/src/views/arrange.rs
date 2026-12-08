@@ -1414,7 +1414,7 @@ impl ArrangeView {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(text::LABEL))
+                            .text_size(px(text::HEADING))
                             .font_weight(FontWeight::BOLD)
                             .child(format!("Markers ({marker_count})")),
                     )
@@ -1468,7 +1468,8 @@ impl ArrangeView {
                             recording,
                             label: match take.name.trim() {
                                 "" => format::take_title(take.number, "").into(),
-                                name => format!("{}  {name}", take.number).into(),
+                                // An en space, not two spaces: one clean gap after the number.
+                                name => format!("{}\u{2002}{name}", take.number).into(),
                             },
                             waveform,
                             dropouts: take
@@ -1666,7 +1667,7 @@ fn paint_arrange(
     };
     let ui = font(font_token::UI);
     let ui_bold = font(font_token::UI).bold();
-    let mono = font(font_token::MONO);
+    let numbers = font_token::numbers();
     let caption_line = text::CAPTION + 5.0;
     let (ruler_h, strip_h) = (arrange::RULER_H, arrange::LOOP_STRIP_H);
     let top_h = ruler_h + strip_h;
@@ -1827,7 +1828,7 @@ fn paint_arrange(
                 window,
                 cx,
                 &SharedString::from(tick.label.clone()),
-                &mono,
+                &numbers,
                 text::CAPTION,
                 label_color,
                 ox + tick.x + space::S2,
@@ -1895,7 +1896,7 @@ fn paint_arrange(
                     }
                     let text_x = xa.max(0.0) + handle_w + space::S2;
                     let word = SharedString::from(format!(
-                        "LOOP  {} to {}",
+                        "LOOP\u{2002}{} – {}",
                         format::clock_short(start, data.sr),
                         format::clock_short(end, data.sr)
                     ));
@@ -1961,7 +1962,7 @@ fn paint_arrange(
                         &SharedString::from("Playhead locked while recording"),
                         &ui,
                         text::CAPTION,
-                        color::TEXT_DISABLED,
+                        color::TEXT_MUTED,
                         ox + hint_x,
                         oy + strip_text_y,
                         caption_line,
@@ -1970,14 +1971,27 @@ fn paint_arrange(
                 }
             }
             (None, None) => {
+                // The strip's name, then what to do with it (not padded with spaces).
+                let name_w = paint_text(
+                    window,
+                    cx,
+                    &SharedString::from("LOOP"),
+                    &ui_bold,
+                    text::CAPTION,
+                    color::TEXT_MUTED,
+                    ox + space::S3,
+                    oy + strip_text_y,
+                    caption_line,
+                    Align::Left,
+                );
                 paint_text(
                     window,
                     cx,
-                    &SharedString::from("LOOP   drag here to set a loop range"),
+                    &SharedString::from("Drag here to set a loop range"),
                     &ui,
                     text::CAPTION,
-                    color::TEXT_DISABLED,
-                    ox + space::S3,
+                    color::TEXT_MUTED,
+                    ox + space::S3 + name_w + space::S3,
                     oy + strip_text_y,
                     caption_line,
                     Align::Left,

@@ -437,7 +437,7 @@ impl SetupView {
                     .child(
                         div()
                             .text_size(px(text::LABEL))
-                            .line_height(px(text::LABEL * 1.3))
+                            .line_height(px(text::LABEL * text::LEADING_TIGHT))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(SharedString::from(info.id.name.clone())),
                     )
@@ -467,7 +467,7 @@ impl SetupView {
                         rows.child(
                             div()
                                 .text_size(px(text::CAPTION))
-                                .line_height(px(text::CAPTION * 1.4))
+                                .line_height(px(text::CAPTION * text::LEADING))
                                 .text_color(color::TEXT_MUTED)
                                 .child(format!(
                                     "{} in / {} out · can run at {}",
@@ -687,14 +687,14 @@ impl SetupView {
             .child(
                 div()
                     .text_size(px(text::BODY))
-                    .line_height(px(text::BODY * 1.4))
+                    .line_height(px(text::BODY * text::LEADING))
                     .text_color(color::TEXT_MUTED)
                     .child(format::TIMELINE_MODE_HELP),
             )
             .children(model.takes_out_of_place_hint().map(|hint| {
                 div()
                     .text_size(px(text::BODY))
-                    .line_height(px(text::BODY * 1.4))
+                    .line_height(px(text::BODY * text::LEADING))
                     .text_color(color::TEXT_MUTED)
                     .child(hint)
             }))
@@ -737,7 +737,7 @@ impl SetupView {
                 card.child(
                     div()
                         .text_size(px(text::CAPTION))
-                        .line_height(px(text::CAPTION * 1.4))
+                        .line_height(px(text::CAPTION * text::LEADING))
                         .text_color(color::TEXT_MUTED)
                         .child(SharedString::from(model.console_description.clone())),
                 )
@@ -866,7 +866,7 @@ impl SetupView {
                             .flex_1()
                             .min_w_0()
                             .text_size(px(text::BODY))
-                            .line_height(px(text::BODY * 1.4))
+                            .line_height(px(text::BODY * text::LEADING))
                             .child(SharedString::from(headline)),
                     )
                     .child(if search.searching {

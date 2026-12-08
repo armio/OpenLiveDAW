@@ -33,12 +33,19 @@ pub fn icon(icon: Icon, size_px: f32, color: Rgba) -> Svg {
         .text_color(color)
 }
 
-/// Text in the numeric (monospaced) font, for values that change.
+/// Text with tabular figures, for values that change: the digits keep their width, so a
+/// running value does not jitter or push its neighbours.
 pub fn numeric(value: impl Into<SharedString>) -> Div {
-    div()
-        .font_family(font::MONO)
-        .whitespace_nowrap()
-        .child(value.into())
+    tabular(div()).whitespace_nowrap().child(value.into())
+}
+
+/// Switch on tabular figures for `element` and everything in it.
+pub fn tabular<E: Styled>(mut element: E) -> E {
+    element
+        .text_style()
+        .get_or_insert_with(Default::default)
+        .font_features = Some(font::tabular());
+    element
 }
 
 // ---------------------------------------------------------------- Button
@@ -600,7 +607,7 @@ pub struct StatusItem {
     icon: Icon,
     text: SharedString,
     urgency: Urgency,
-    mono: bool,
+    numeric: bool,
     width: f32,
     text_px: f32,
 }
@@ -611,7 +618,7 @@ impl StatusItem {
             icon,
             text: text.into(),
             urgency: Urgency::Normal,
-            mono: false,
+            numeric: false,
             width: 150.0,
             text_px: text::BODY,
         }
@@ -622,9 +629,9 @@ impl StatusItem {
         self
     }
 
-    /// Use the numeric font (for values that change).
-    pub fn mono(mut self, mono: bool) -> Self {
-        self.mono = mono;
+    /// Tabular figures (for values that change).
+    pub fn numeric(mut self, numeric: bool) -> Self {
+        self.numeric = numeric;
         self
     }
 
@@ -668,7 +675,7 @@ impl RenderOnce for StatusItem {
                     .w(px(text_w))
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .when(self.mono, |d| d.font_family(font::MONO))
+                    .map(|d| if self.numeric { tabular(d) } else { d })
                     .child(shown),
             )
     }
@@ -762,6 +769,7 @@ impl RenderOnce for DialogFrame {
             .child(
                 div()
                     .text_size(px(text::TITLE))
+                    .line_height(px(text::TITLE * text::LEADING_TIGHT))
                     .font_weight(FontWeight::BOLD)
                     .text_color(color::TEXT)
                     .child(self.title),
@@ -770,7 +778,7 @@ impl RenderOnce for DialogFrame {
                 card.child(
                     div()
                         .text_size(px(text::BODY))
-                        .line_height(px(text::BODY * 1.5))
+                        .line_height(px(text::BODY * text::LEADING))
                         .text_color(color::TEXT_MUTED)
                         .child(self.body),
                 )
@@ -976,10 +984,7 @@ impl RenderOnce for BannerBar {
                     .font_weight(FontWeight::MEDIUM)
                     .child(self.message),
             )
-            .children(
-                self.position
-                    .map(|p| div().flex_none().font_family(font::MONO).child(p)),
-            )
+            .children(self.position.map(|p| numeric(p).flex_none()))
             .children(self.on_acknowledge.map(|handler| {
                 Button::new("banner-ack")
                     .label("Acknowledge")
@@ -1045,7 +1050,8 @@ pub fn card(title: impl Into<SharedString>) -> Div {
         .border_color(color::BORDER)
         .child(
             div()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::HEADING))
+                .line_height(px(text::HEADING * text::LEADING_TIGHT))
                 .font_weight(FontWeight::BOLD)
                 .child(title.into()),
         )
@@ -1071,7 +1077,8 @@ pub fn card_with_action(title: impl Into<SharedString>, action: impl IntoElement
                 .gap(px(space::S3))
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::HEADING))
+                        .line_height(px(text::HEADING * text::LEADING_TIGHT))
                         .font_weight(FontWeight::BOLD)
                         .child(title.into()),
                 )
@@ -1110,14 +1117,14 @@ pub fn helper_note(tone: Tone, headline: impl Into<SharedString>, lines: Vec<Str
                 .child(
                     div()
                         .text_size(px(text::BODY))
-                        .line_height(px(text::BODY * 1.4))
+                        .line_height(px(text::BODY * text::LEADING))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(headline.into()),
                 )
                 .children(lines.into_iter().map(|line| {
                     div()
                         .text_size(px(text::CAPTION))
-                        .line_height(px(text::CAPTION * 1.5))
+                        .line_height(px(text::CAPTION * text::LEADING))
                         .text_color(color::TEXT_MUTED)
                         .child(SharedString::from(line))
                 })),
@@ -1154,9 +1161,12 @@ pub fn view_header(title: impl Into<SharedString>, summary: impl Into<SharedStri
 
 /// A caption above or beside a control.
 pub fn field_label(label: impl Into<SharedString>) -> Div {
+    // Medium, not regular: small muted text stays legible from arm's length in the dark.
     div()
         .flex_none()
         .text_size(px(text::CAPTION))
+        .line_height(px(text::CAPTION * text::LEADING_TIGHT))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(color::TEXT_MUTED)
         .child(label.into())
 }
@@ -1312,7 +1322,7 @@ pub fn field_button(
             one_line(if empty { placeholder.into() } else { value })
                 .text_size(px(text::LABEL))
                 .text_color(if empty {
-                    color::TEXT_DISABLED
+                    color::TEXT_MUTED
                 } else {
                     color::TEXT
                 }),

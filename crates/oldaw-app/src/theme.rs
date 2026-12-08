@@ -227,20 +227,39 @@ pub mod radius {
     pub const PILL: f32 = 999.0;
 }
 
-/// Type scale (font sizes).
+/// Type scale (font sizes) and leading.
+///
+/// One family throughout (the platform UI font); hierarchy comes from size and weight:
+/// TITLE bold for a view or dialog, HEADING bold for a card, LABEL semibold for controls,
+/// BODY regular for text, CAPTION (medium when it labels a field) for everything smaller.
 pub mod text {
     /// Smallest text anywhere.
     pub const CAPTION: f32 = 13.0;
     pub const BODY: f32 = 15.0;
+    /// Control labels (buttons, choices, field values).
     pub const LABEL: f32 = 17.0;
-    pub const TITLE: f32 = 22.0;
+    /// Card titles: a step above the controls inside the card.
+    pub const HEADING: f32 = 19.0;
+    /// View and dialog titles.
+    pub const TITLE: f32 = 24.0;
     pub const TIME_SECONDARY: f32 = 30.0;
+    /// The secondary time line of a narrow window.
+    pub const TIME_SECONDARY_COMPACT: f32 = 22.0;
     pub const TIME_PRIMARY: f32 = 56.0;
+
+    /// Line height of running text (help, notes, toasts), as a multiple of the size.
+    pub const LEADING: f32 = 1.45;
+    /// Line height of headings and of labels that may wrap to a second line.
+    pub const LEADING_TIGHT: f32 = 1.25;
 }
 
-/// Font families. Nothing is bundled; these are platform fonts.
+/// Font families and features. Nothing is bundled; the UI font is the platform's.
 pub mod font {
-    /// UI font.
+    use std::sync::Arc;
+
+    use gpui::{Font, FontFeatures};
+
+    /// The one UI font, also for numbers.
     pub const UI: &str = if cfg!(target_os = "macos") {
         ".SystemUIFont"
     } else if cfg!(target_os = "windows") {
@@ -248,14 +267,21 @@ pub mod font {
     } else {
         "DejaVu Sans"
     };
-    /// Monospaced font for numbers that change (timers, timecode, dB, disk time).
-    pub const MONO: &str = if cfg!(target_os = "macos") {
-        "Menlo"
-    } else if cfg!(target_os = "windows") {
-        "Consolas"
-    } else {
-        "DejaVu Sans Mono"
-    };
+
+    /// Tabular (equal-width) figures: numbers that change (clock, timecode, levels, disk
+    /// time) keep their width, so nothing beside them moves. The system font's figures are
+    /// proportional by default.
+    pub fn tabular() -> FontFeatures {
+        FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+    }
+
+    /// The UI font with tabular figures, for numbers painted on a canvas.
+    pub fn numbers() -> Font {
+        Font {
+            features: tabular(),
+            ..gpui::font(UI)
+        }
+    }
 }
 
 /// Timing.

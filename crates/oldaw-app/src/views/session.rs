@@ -114,8 +114,9 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
         .border_b_1()
         .border_color(color::BORDER)
         .child(
-            numeric(format!("{:>2}", take.number))
+            numeric(take.number.to_string())
                 .flex_none()
+                .text_right()
                 .w(px(size::ROW_NUMBER_W))
                 .text_size(px(text::LABEL))
                 .text_color(color::TEXT_MUTED),
@@ -347,7 +348,7 @@ impl Render for SessionView {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(text::LABEL))
+                            .text_size(px(text::HEADING))
                             .font_weight(FontWeight::BOLD)
                             .child(format!("Takes ({take_count})")),
                     )

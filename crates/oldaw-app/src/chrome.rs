@@ -132,7 +132,7 @@ impl Render for ClockView {
         let face = model.clock.clone();
         let recording = model.is_recording();
         let secondary_px = if is_compact(window) {
-            text::TITLE
+            text::TIME_SECONDARY_COMPACT
         } else {
             text::TIME_SECONDARY
         };
@@ -250,17 +250,17 @@ impl Render for StatusCluster {
             Icon::Disk,
             format::disk_remaining(status.disk_remaining_secs),
         )
-        .mono(true)
+        .numeric(true)
         .urgency(format::disk_urgency(status.disk_remaining_secs));
         let buffer = item(
             1,
             Icon::Buffer,
             format!("Buf {}", format::percent(status.capture_fill)),
         )
-        .mono(true)
+        .numeric(true)
         .urgency(format::buffer_urgency(status.capture_fill));
         let drops = item(2, Icon::Check, format::dropouts(status.dropouts))
-            .mono(true)
+            .numeric(true)
             .urgency(if status.dropouts > 0 {
                 Urgency::Critical
             } else {
@@ -290,7 +290,7 @@ impl Render for StatusCluster {
             Icon::Load,
             format!("Load {}", format::percent(status.callback_load)),
         )
-        .mono(true);
+        .numeric(true);
 
         let gap = if compact { space::S1 } else { space::S3 };
         let row = || div().flex().flex_row().items_center().gap(px(gap));
