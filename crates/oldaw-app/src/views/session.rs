@@ -2,7 +2,7 @@
 //! exports.
 
 use gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, IntoElement, Render, SharedString, Subscription,
+    AnyElement, Context, Div, Entity, IntoElement, Render, SharedString, Subscription,
     UniformListScrollHandle, Window, div, point, prelude::*, px, uniform_list,
 };
 use oldaw_core::engine_api::ExportFormat;
@@ -15,7 +15,7 @@ use crate::components::{
 };
 use crate::format;
 use crate::model::{AppModel, Dialog};
-use crate::theme::{color, radius, size, space, text};
+use crate::theme::{color, radius, size, space, text, weight};
 use crate::views::{act, open_session, page_root};
 
 pub struct SessionView {
@@ -132,7 +132,7 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
                         .line_clamp(1)
                         .text_ellipsis()
                         .text_size(px(text::LABEL))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(weight::NAME)
                         .child(SharedString::from(format::take_title(
                             take.number,
                             &take.name,
@@ -159,7 +159,7 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
                 .text_size(px(text::CAPTION))
                 .when(dropouts > 0, |d| {
                     d.text_color(color::WARNING)
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(weight::STRONG)
                         .child(icon(Icon::Alert, size::ICON_SM, color::WARNING))
                         .child(format::dropouts(dropouts as u64))
                 }),
@@ -173,7 +173,7 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
                 .gap(px(space::S2))
                 .w(px(size::FACT_LABEL_W))
                 .text_size(px(text::BODY))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(weight::NAME)
                 .child(icon(status_icon, size::ICON_SM, tone.on_surface()))
                 .child(word),
         )
@@ -349,7 +349,7 @@ impl Render for SessionView {
                         div()
                             .flex_1()
                             .text_size(px(text::HEADING))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(weight::NAME)
                             .child(format!("Takes ({take_count})")),
                     )
                     .child(

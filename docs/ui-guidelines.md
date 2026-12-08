@@ -37,8 +37,8 @@ empty state with the next step as a button [empty-states]; colors are semantic t
 | Sizes | hit_min 48 · control_h 56 · color swatch 64 high, at least 56 wide (color dialog 680 wide) · track color chip 40 in a 48 target · transport button 72 x 72 (RECORD 120 x 72) · nav item 80 x 64 · row_h 64 · top bar 72 · transport bar 104 · nav rail 88 · drag threshold 6 |
 | Spacing | 4, 8, 12, 16, 24, 32, 48 (`space::S1` .. `S7`) |
 | Radii | 8 controls · 12 cards and dialogs · pill for chips |
-| Type | 13 caption (minimum anywhere) · 15 body · 17 label · 19 heading (card titles) · 24 title (views, dialogs) · 30 secondary time (22 in a narrow window) · 56 primary time. Line height 1.45 for running text (`text::LEADING`, the window default), 1.25 for headings and labels that may wrap (`text::LEADING_TIGHT`). Weights: bold for titles, headings and the clock; semibold for control labels; medium for field labels |
-| Fonts | One family: the system font (`font::UI`), chosen per platform in `theme.rs`; nothing is bundled. Numbers use the same family with the `tnum` feature (`font::tabular()`). |
+| Type | 13 caption (minimum anywhere) · 15 body · 17 label and row names · 19 heading (card titles) · 24 title (views, dialogs) · 30 secondary time (22 in a narrow window) · 56 primary time. Line height 1.45 for running text (`text::LEADING`, the window default), 1.25 for headings and labels that may wrap (`text::LEADING_TIGHT`). Weights by role (`theme::weight`): `CONTROL` medium for button labels, values and field captions; `NAME` semibold for the name of a row, card headings and note headlines; `STRONG` bold for titles, the clock and short all-caps state labels (ARM, CLIP, R). Light text on a dark background looks heavier than it is, so controls are not semibold |
+| Fonts | Inter, bundled (`assets/fonts`, built by `scripts/build-fonts.py`, SIL Open Font License), so every computer and every screenshot shows the same text. `font::UI` (Inter) for everything up to 19 px, `font::DISPLAY` (Inter Display, Inter's cut for large sizes) from 22 px: the clock, the timecode, titles. The bundled files have a serifed capital I and a tailed lowercase l built in, so I, l and 1 never look alike. Numbers use `tnum` (`font::tabular()`). |
 
 | Color | Value | Use |
 |---|---|---|
@@ -149,7 +149,7 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
 - [ ] Any drag has the 6 px threshold and a button that does the same thing.
 - [ ] Destructive or irreversible actions confirm; reversible ones offer Undo in a toast.
       Nothing new can stop a recording with one tap or one key, and RECORD LOCK still wins.
-- [ ] No literal colors, sizes or fonts in views: tokens from `theme.rs` only. Text is at
+- [ ] No literal colors, sizes, weights or fonts in views: tokens from `theme.rs` only. Text is at
       least 13 px; changing numbers use `numeric()` or `tabular()` (painted text: `font::numbers()`).
 - [ ] Long names end in "…" (`one_line()`, or `line_clamp(1)` + `text_ellipsis()`; `truncate()`
       does not ellipsize in a flex row). Ranges use an en dash ("1–6 of 48", "04:08 – 10:59").

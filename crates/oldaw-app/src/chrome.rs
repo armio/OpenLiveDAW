@@ -6,9 +6,7 @@
 
 use std::time::Instant;
 
-use gpui::{
-    Context, Entity, FontWeight, IntoElement, Render, Subscription, Window, div, prelude::*, px,
-};
+use gpui::{Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
 use oldaw_core::engine_api::{ConsoleState, DeviceState, TransportState};
 
 use crate::assets::Icon;
@@ -17,7 +15,7 @@ use crate::components::{
 };
 use crate::format::{self, Urgency};
 use crate::model::{AppModel, ViewId};
-use crate::theme::{color, size, space, text};
+use crate::theme::{color, font, size, space, text, weight};
 
 /// Whether the window is narrow enough for the compact top bar.
 fn is_compact(window: &Window) -> bool {
@@ -93,7 +91,7 @@ impl Render for TopLeft {
                     div()
                         .whitespace_nowrap()
                         .text_size(px(text::CAPTION))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(weight::NAME)
                         .child(format::ellipsize(&name, 10)),
                 );
         }
@@ -108,7 +106,7 @@ impl Render for TopLeft {
             .child(
                 one_line(name)
                     .text_size(px(text::LABEL))
-                    .font_weight(FontWeight::SEMIBOLD),
+                    .font_weight(weight::NAME),
             )
     }
 }
@@ -144,9 +142,10 @@ impl Render for ClockView {
             .gap(px(space::S4))
             .child(
                 numeric(face.primary)
+                    .font_family(font::DISPLAY)
                     .text_size(px(text::TIME_PRIMARY))
                     .line_height(px(size::TOPBAR_H - space::S2))
-                    .font_weight(FontWeight::BOLD),
+                    .font_weight(weight::STRONG),
             )
             .child(
                 div()
@@ -157,7 +156,7 @@ impl Render for ClockView {
                         div()
                             .text_size(px(text::BODY))
                             .line_height(px(text::BODY + space::S1))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(weight::STRONG)
                             .text_color(if recording {
                                 color::RECORD_LIVE
                             } else {
@@ -168,6 +167,7 @@ impl Render for ClockView {
                     )
                     .child(
                         numeric(face.secondary)
+                            .font_family(font::DISPLAY)
                             .text_size(px(secondary_px))
                             .line_height(px(secondary_px + space::S1))
                             .text_color(color::TEXT),

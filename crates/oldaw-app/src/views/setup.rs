@@ -6,8 +6,8 @@
 use std::time::Instant;
 
 use gpui::{
-    Context, Div, Entity, FontWeight, IntoElement, Render, ScrollHandle, SharedString, Stateful,
-    Subscription, Window, div, point, prelude::*, px,
+    Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString, Stateful, Subscription,
+    Window, div, point, prelude::*, px,
 };
 use oldaw_core::engine_api::{
     CheckStatus, ConsoleSearch, ConsoleSearchReason, ConsoleState, DeviceId, DeviceInfo,
@@ -23,7 +23,7 @@ use crate::components::{
 use crate::format;
 use crate::model::actions::{CONSOLE_PROTOCOLS, ConsoleOption, PRE_RECORD_MAX_SECS};
 use crate::model::{AppModel, Dialog};
-use crate::theme::{color, radius, size, space, text};
+use crate::theme::{color, radius, size, space, text, weight};
 use crate::views::{act, page_root};
 
 /// Buffer sizes offered by the stepper.
@@ -438,7 +438,7 @@ impl SetupView {
                         div()
                             .text_size(px(text::LABEL))
                             .line_height(px(text::LABEL * text::LEADING_TIGHT))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(weight::NAME)
                             .child(SharedString::from(info.id.name.clone())),
                     )
                     // What the device is doing NOW, apart from what it could do.
@@ -455,7 +455,7 @@ impl SetupView {
                                         div()
                                             .flex_none()
                                             .text_size(px(text::CAPTION))
-                                            .font_weight(FontWeight::BOLD)
+                                            .font_weight(weight::STRONG)
                                             .text_color(color::PLAY)
                                             .child("OPEN"),
                                     )
@@ -485,7 +485,7 @@ impl SetupView {
                             .gap(px(space::S1))
                             .text_size(px(text::CAPTION))
                             .line_height(px(size::ICON_SM))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(weight::STRONG)
                             .child(icon(Icon::Alert, size::ICON_SM, color::WARNING))
                             .child(div().flex_1().min_w_0().child(flag))
                     })),
@@ -730,7 +730,7 @@ impl SetupView {
                     .gap(px(space::S2))
                     .text_size(px(text::BODY))
                     .child(icon(state_icon, size::ICON, tone.on_surface()))
-                    .child(div().flex_none().font_weight(FontWeight::BOLD).child(word)),
+                    .child(div().flex_none().font_weight(weight::NAME).child(word)),
             )
             // The link's own sentence: model, firmware, address, or why it cannot connect.
             .when(!model.console_description.is_empty(), |card| {
@@ -975,7 +975,7 @@ fn running_rate_chip(current: Option<u32>) -> Div {
         .rounded(px(radius::PILL))
         .border_1()
         .text_size(px(text::CAPTION))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(weight::STRONG)
         .whitespace_nowrap();
     match current {
         Some(hz) => chip
@@ -1046,7 +1046,7 @@ fn found_row(index: usize, found: &DiscoveredConsole) -> Stateful<Div> {
                 .child(
                     div()
                         .text_size(px(text::LABEL))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(weight::NAME)
                         .child(SharedString::from(title)),
                 )
                 .when(!details.is_empty(), |col| {
@@ -1062,7 +1062,7 @@ fn found_row(index: usize, found: &DiscoveredConsole) -> Stateful<Div> {
             div()
                 .flex_none()
                 .text_size(px(text::BODY))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(weight::NAME)
                 .text_color(color::ACCENT)
                 .child("Connect"),
         )
@@ -1098,7 +1098,7 @@ fn preflight_row(check: &PreflightCheck) -> Div {
                 .flex_none()
                 .w(px(space::S7))
                 .text_size(px(text::BODY))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(weight::NAME)
                 .text_color(tone.on_surface()),
         )
         .child(
@@ -1110,7 +1110,7 @@ fn preflight_row(check: &PreflightCheck) -> Div {
                 .child(
                     div()
                         .text_size(px(text::BODY))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(weight::NAME)
                         .child(SharedString::from(check.name.clone())),
                 )
                 .child(

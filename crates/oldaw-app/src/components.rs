@@ -12,13 +12,13 @@
 #![allow(dead_code)]
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, ParentElement,
-    RenderOnce, Rgba, SharedString, Stateful, Styled, Svg, Window, div, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, IntoElement, ParentElement, RenderOnce, Rgba,
+    SharedString, Stateful, Styled, Svg, Window, div, prelude::*, px, svg,
 };
 
 use crate::assets::Icon;
 use crate::format::Urgency;
-use crate::theme::{self, color, font, radius, size, space, text};
+use crate::theme::{self, color, font, radius, size, space, text, weight};
 use oldaw_core::Rgb;
 
 /// A click handler as stored by components.
@@ -305,7 +305,7 @@ impl RenderOnce for Button {
             .bg(colors.bg)
             .text_color(colors.fg)
             .text_size(px(label_px))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(weight::CONTROL)
             .whitespace_nowrap();
         root = match width {
             Some(w) => root.w(px(w)),
@@ -491,7 +491,7 @@ impl RenderOnce for Toggle {
             .bg(bg)
             .text_color(fg)
             .text_size(px(label_px))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(weight::CONTROL)
             .whitespace_nowrap();
         root = match width {
             Some(w) => root.w(px(w)),
@@ -593,7 +593,7 @@ impl RenderOnce for Chip {
             .bg(bg)
             .text_color(fg)
             .text_size(px(text::BODY))
-            .font_weight(FontWeight::BOLD)
+            .font_weight(weight::STRONG)
             .whitespace_nowrap()
             .children(self.icon.map(|i| icon(i, size::ICON_SM, fg)))
             .child(self.label)
@@ -768,9 +768,10 @@ impl RenderOnce for DialogFrame {
             .border_color(color::BORDER)
             .child(
                 div()
+                    .font_family(font::DISPLAY)
                     .text_size(px(text::TITLE))
                     .line_height(px(text::TITLE * text::LEADING_TIGHT))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(weight::STRONG)
                     .text_color(color::TEXT)
                     .child(self.title),
             )
@@ -973,7 +974,7 @@ impl RenderOnce for BannerBar {
             .child(
                 div()
                     .flex_none()
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(weight::STRONG)
                     .text_size(px(text::LABEL))
                     .child(word),
             )
@@ -981,7 +982,7 @@ impl RenderOnce for BannerBar {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(weight::CONTROL)
                     .child(self.message),
             )
             .children(self.position.map(|p| numeric(p).flex_none()))
@@ -1021,8 +1022,9 @@ pub fn empty_state(
                 .border_color(color::BORDER)
                 .child(
                     div()
+                        .font_family(font::DISPLAY)
                         .text_size(px(text::TITLE))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(weight::STRONG)
                         .child(title.into()),
                 )
                 .child(
@@ -1052,7 +1054,7 @@ pub fn card(title: impl Into<SharedString>) -> Div {
             div()
                 .text_size(px(text::HEADING))
                 .line_height(px(text::HEADING * text::LEADING_TIGHT))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(weight::NAME)
                 .child(title.into()),
         )
 }
@@ -1079,7 +1081,7 @@ pub fn card_with_action(title: impl Into<SharedString>, action: impl IntoElement
                     div()
                         .text_size(px(text::HEADING))
                         .line_height(px(text::HEADING * text::LEADING_TIGHT))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(weight::NAME)
                         .child(title.into()),
                 )
                 .child(action),
@@ -1118,7 +1120,7 @@ pub fn helper_note(tone: Tone, headline: impl Into<SharedString>, lines: Vec<Str
                     div()
                         .text_size(px(text::BODY))
                         .line_height(px(text::BODY * text::LEADING))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(weight::NAME)
                         .child(headline.into()),
                 )
                 .children(lines.into_iter().map(|line| {
@@ -1143,8 +1145,9 @@ pub fn view_header(title: impl Into<SharedString>, summary: impl Into<SharedStri
         .child(
             div()
                 .flex_none()
+                .font_family(font::DISPLAY)
                 .text_size(px(text::TITLE))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(weight::STRONG)
                 .child(title.into()),
         )
         .child(
@@ -1166,7 +1169,7 @@ pub fn field_label(label: impl Into<SharedString>) -> Div {
         .flex_none()
         .text_size(px(text::CAPTION))
         .line_height(px(text::CAPTION * text::LEADING_TIGHT))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(weight::CONTROL)
         .text_color(color::TEXT_MUTED)
         .child(label.into())
 }
@@ -1249,7 +1252,7 @@ pub fn color_swatch(
                 .bg(theme::from_rgb(rgb))
                 .text_color(theme::readable_on(rgb))
                 .text_size(px(text::LABEL))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(weight::NAME)
                 .child(name),
         )
 }
@@ -1282,7 +1285,7 @@ pub fn stepper(
                 .justify_center()
                 .min_w(px(size::STEPPER_VALUE_W))
                 .text_size(px(text::LABEL))
-                .font_weight(FontWeight::SEMIBOLD),
+                .font_weight(weight::CONTROL),
         )
         .child(
             Button::new((id, 1usize))

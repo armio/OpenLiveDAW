@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, Corners, Div, ElementId, Entity, FontWeight, IntoElement, MouseButton,
+    App, Bounds, Context, Corners, Div, ElementId, Entity, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Rgba, ScrollWheelEvent,
     SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, canvas, div, fill,
     font, point, prelude::*, px, quad, size as gsize, uniform_list,
@@ -39,7 +39,7 @@ use crate::components::{Button, ButtonSize, field_label, icon, numeric, view_hea
 use crate::format;
 use crate::gesture::{DragTracker, Release};
 use crate::model::{AppModel, Dialog};
-use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
+use crate::theme::{self, color, font as font_token, meter, radius, size, space, text, weight};
 use crate::timeline_layout::{self as layout, Span, TimeScale};
 use crate::views::meters::{Align, fit_label, measure, paint_text};
 use crate::views::tracks::{Selection, page_target, range_label};
@@ -1043,13 +1043,12 @@ impl ArrangeView {
             clip: clipped,
         };
         let compact = geometry.header_w < arrange::HEADER_W;
-        let (toggle_w, name_chars) = match (compact, select_mode) {
-            (true, false) => (48.0, 7),
-            (false, false) => (52.0, 11),
+        let toggle_w = match (compact, select_mode) {
+            (true, false) => 48.0,
+            (false, false) => 52.0,
             // Select mode adds the checkbox; the state cells are not buttons there, so
-            // they give up a little width and the name is cut with an ellipsis sooner.
-            (true, true) => (46.0, 5),
-            (false, true) => (46.0, 10),
+            // they give up a little width to the name.
+            (_, true) => 46.0,
         };
 
         // The colour chip: the track number on the track colour (text in black or white,
@@ -1069,7 +1068,7 @@ impl ArrangeView {
         let chip = chip_base().child(
             numeric(format!("{}", index + 1))
                 .text_size(px(text::BODY))
-                .font_weight(FontWeight::BOLD),
+                .font_weight(weight::STRONG),
         );
         // As a button the chip carries a small chevron: it opens something.
         let chip_button = chip_base()
@@ -1078,7 +1077,7 @@ impl ArrangeView {
                 numeric(format!("{}", index + 1))
                     .text_size(px(text::BODY))
                     .line_height(px(text::BODY + 1.0))
-                    .font_weight(FontWeight::BOLD),
+                    .font_weight(weight::STRONG),
             )
             .child(icon(
                 Icon::ChevronDown,
@@ -1086,7 +1085,9 @@ impl ArrangeView {
                 theme::readable_on(track.color),
             ));
 
-        // The name, with the clip flag above it while the latch is set.
+        // The name, with the clip flag above it while the latch is set. A narrow header
+        // keeps more of the name at the body size.
+        let name_px = if compact { text::BODY } else { text::LABEL };
         let name_block = div()
             .flex_1()
             .min_w_0()
@@ -1103,22 +1104,21 @@ impl ArrangeView {
                             .bg(color::METER_CLIP)
                             .text_color(color::ON_METER_CLIP)
                             .text_size(px(text::CAPTION))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(weight::STRONG)
                             .line_height(px(text::CAPTION + 1.0))
                             .child("CLIP"),
                     ),
                 )
             })
             .child(
+                // Cut with "…" where the name meets the toggles, measured at the real width.
                 div()
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_size(px(text::BODY))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(SharedString::from(format::ellipsize(
-                        &track.name,
-                        name_chars,
-                    ))),
+                    .line_clamp(1)
+                    .text_ellipsis()
+                    .text_size(px(name_px))
+                    .line_height(px(name_px * text::LEADING_TIGHT))
+                    .font_weight(weight::NAME)
+                    .child(SharedString::from(track.name.clone())),
             );
 
         let main = div()
@@ -1317,7 +1317,7 @@ impl ArrangeView {
                             .line_clamp(1)
                             .text_ellipsis()
                             .text_size(px(text::BODY))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(weight::NAME)
                             .child(SharedString::from(marker.name.clone())),
                     )
                     .child(
@@ -1415,7 +1415,7 @@ impl ArrangeView {
                         div()
                             .flex_1()
                             .text_size(px(text::HEADING))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(weight::NAME)
                             .child(format!("Markers ({marker_count})")),
                     )
                     .child(
@@ -1572,7 +1572,7 @@ fn head_state(width: f32, on: bool, (fill, on_fill): ToggleFill) -> Div {
         .bg(bg)
         .text_color(fg)
         .text_size(px(text::CAPTION))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(weight::STRONG)
 }
 
 /// A fixed-size ARM / MUTE / SOLO button in a header cell.

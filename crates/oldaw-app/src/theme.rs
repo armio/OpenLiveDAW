@@ -229,9 +229,10 @@ pub mod radius {
 
 /// Type scale (font sizes) and leading.
 ///
-/// One family throughout (the platform UI font); hierarchy comes from size and weight:
-/// TITLE bold for a view or dialog, HEADING bold for a card, LABEL semibold for controls,
-/// BODY regular for text, CAPTION (medium when it labels a field) for everything smaller.
+/// One family throughout (Inter, with Inter Display from 22 px); hierarchy comes from size
+/// and weight (see `weight`): TITLE bold for a view or dialog, HEADING semibold for a card,
+/// LABEL medium for controls and semibold for names, BODY regular for text, CAPTION (medium
+/// when it labels a field) for everything smaller.
 pub mod text {
     /// Smallest text anywhere.
     pub const CAPTION: f32 = 13.0;
@@ -253,23 +254,26 @@ pub mod text {
     pub const LEADING_TIGHT: f32 = 1.25;
 }
 
-/// Font families and features. Nothing is bundled; the UI font is the platform's.
+/// Font families and features.
+///
+/// The UI font is bundled with the app (`assets/fonts`, cut from Inter by
+/// `scripts/build-fonts.py`), so it looks the same on every computer. Inter was chosen for
+/// legibility: a tall lowercase that stays readable at 13 px from a step back, and, baked into
+/// the bundled files, a capital I with serifs and a lowercase l with a tail, so that I, l and 1
+/// are three different shapes ("Kick In" never reads "Kick ln").
 pub mod font {
     use std::sync::Arc;
 
     use gpui::{Font, FontFeatures};
 
-    /// The one UI font, also for numbers.
-    pub const UI: &str = if cfg!(target_os = "macos") {
-        ".SystemUIFont"
-    } else if cfg!(target_os = "windows") {
-        "Segoe UI"
-    } else {
-        "DejaVu Sans"
-    };
+    /// The UI font, also for numbers.
+    pub const UI: &str = "Inter";
+    /// Inter's cut for large sizes (tighter spacing, finer detail), for text of 22 px and more:
+    /// the clock, the timecode, view and dialog titles. Regular, semibold and bold only.
+    pub const DISPLAY: &str = "Inter Display";
 
     /// Tabular (equal-width) figures: numbers that change (clock, timecode, levels, disk
-    /// time) keep their width, so nothing beside them moves. The system font's figures are
+    /// time) keep their width, so nothing beside them moves. Inter's figures are
     /// proportional by default.
     pub fn tabular() -> FontFeatures {
         FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
@@ -282,6 +286,21 @@ pub mod font {
             ..gpui::font(UI)
         }
     }
+}
+
+/// Font weights by role. Light text on a dark background looks heavier than the same weight
+/// on paper, so controls are medium rather than semibold, and bold is kept for the few
+/// things that must be found at a glance.
+pub mod weight {
+    use gpui::FontWeight;
+
+    /// Control labels (buttons, toggles, choices) and values in steppers.
+    pub const CONTROL: FontWeight = FontWeight::MEDIUM;
+    /// The name that identifies a row (track, take, marker, device), a card heading, the
+    /// headline of a note.
+    pub const NAME: FontWeight = FontWeight::SEMIBOLD;
+    /// View and dialog titles, the clock, and short all-caps state labels (ARM, CLIP, R).
+    pub const STRONG: FontWeight = FontWeight::BOLD;
 }
 
 /// Timing.

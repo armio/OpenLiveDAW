@@ -12,9 +12,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, Corners, Div, Entity, Font, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, Render, Rgba, SharedString, Subscription, TextRun,
-    Window, canvas, div, fill, font, point, prelude::*, px, quad, size as gsize,
+    App, Bounds, Context, Corners, Div, Entity, Font, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, Render, Rgba, SharedString, Subscription, TextRun, Window, canvas,
+    div, fill, font, point, prelude::*, px, quad, size as gsize,
 };
 use oldaw_core::engine_api::DeviceState;
 use oldaw_core::meter::MeterBallistics;
@@ -28,7 +28,7 @@ use crate::meter_layout::{
     BridgeLayout, NAME_LINE_H, Rect, STRIP_GAP, STRIP_WIDTHS, number_stride,
 };
 use crate::model::AppModel;
-use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
+use crate::theme::{self, color, font as font_token, meter, radius, size, space, text, weight};
 use crate::views::{act, no_device_state, no_session_state};
 
 /// What the canvas needs to know about one track.
@@ -213,8 +213,9 @@ impl MetersView {
             .h(px(size::CONTROL_H))
             .child(
                 div()
+                    .font_family(font_token::DISPLAY)
                     .text_size(px(text::TITLE))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(weight::STRONG)
                     .child("Meters"),
             )
             .child(
@@ -343,7 +344,7 @@ impl MetersView {
                             .items_center()
                             .gap(px(space::S2))
                             .text_size(px(text::LABEL))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(weight::NAME)
                             .child(
                                 numeric(format!("{:02}", index + 1)).text_color(color::TEXT_MUTED),
                             )

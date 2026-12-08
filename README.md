@@ -191,6 +191,9 @@ Download the Mac app from the [Releases page](https://github.com/armio/OpenLiveD
 
 GPL-3.0-or-later.
 
+The app bundles the [Inter](https://rsms.me/inter) typeface (SIL Open Font License 1.1,
+`crates/oldaw-app/assets/fonts/OFL.txt`), cut for the app by `scripts/build-fonts.py`.
+
 ## Releasing
 
 Bump `version` in `[workspace.package]` of `Cargo.toml`, merge to `main`, then tag
