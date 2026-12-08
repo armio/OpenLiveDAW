@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, Corners, Div, ElementId, Entity, FontWeight, IntoElement, MouseButton,
+    App, Bounds, Context, Corners, Div, ElementId, Entity, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Rgba, ScrollWheelEvent,
     SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, canvas, div, fill,
     font, point, prelude::*, px, quad, size as gsize, uniform_list,
@@ -27,7 +27,8 @@ use gpui::{
 use oldaw_core::meter::MeterBallistics;
 use oldaw_core::peaks::Peak;
 use oldaw_core::{
-    Frames, Marker, MarkerId, MarkerKind, SampleRate, TakeId, TakeStatus, Track, TrackId,
+    Frames, Marker, MarkerId, MarkerKind, SampleRate, TakeId, TakeStatus, TimelineMode, Track,
+    TrackId,
 };
 
 use crate::arrange_layout::{
@@ -38,8 +39,8 @@ use crate::components::{Button, ButtonSize, field_label, icon, numeric, view_hea
 use crate::format;
 use crate::gesture::{DragTracker, Release};
 use crate::model::{AppModel, Dialog};
-use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
-use crate::timeline_layout::{self as layout, TimeScale};
+use crate::theme::{self, color, font as font_token, meter, radius, size, space, text, weight};
+use crate::timeline_layout::{self as layout, Span, TimeScale};
 use crate::views::meters::{Align, fit_label, measure, paint_text};
 use crate::views::tracks::{Selection, page_target, range_label};
 use crate::views::{act, act_inner, no_session_state, page_root};
@@ -54,6 +55,9 @@ const FOLLOW_BUTTON_COMPACT_W: f32 = 160.0;
 const HEAD_METER_H: f32 = 6.0;
 /// The chevron under the number of a track's colour chip (it marks the chip as a button).
 const CHIP_CHEVRON: f32 = 14.0;
+/// Height of the CLIP tag above a track name. Odd, so that 13 px capitals can sit within a
+/// quarter pixel of its middle on a 1x screen.
+const CLIP_TAG_H: f32 = 15.0;
 /// Space between a clip and the edges of its lane.
 const CLIP_INSET: f32 = 3.0;
 /// A clip narrower than this shows no label.
@@ -131,6 +135,8 @@ fn kind_word(kind: &MarkerKind) -> &'static str {
 #[derive(Clone)]
 struct ArrangeData {
     sr: SampleRate,
+    /// First frame the view shows (see [`start_frame`]).
+    start: Frames,
     total: Frames,
     header_w: f32,
     row_h: f32,
@@ -147,6 +153,15 @@ struct ArrangeData {
     running: bool,
 }
 
+impl ArrangeData {
+    fn span(&self) -> Span {
+        Span {
+            start: self.start,
+            end: self.total,
+        }
+    }
+}
+
 /// End of the material: the session, or the take being recorded.
 fn total_frames(model: &AppModel) -> Frames {
     let Some(session) = model.session.as_ref() else {
@@ -157,6 +172,32 @@ fn total_frames(model: &AppModel) -> Frames {
         .iter()
         .map(|take| take.timeline_start + take_length(take, model))
         .fold(session.end_frame(), Frames::max)
+}
+
+/// Where the view starts: frame zero, or in a time-of-day session the earliest take or
+/// marker, so that Fit does not show the empty hours since midnight.
+fn start_frame(model: &AppModel) -> Frames {
+    let Some(session) = model.session.as_ref() else {
+        return 0;
+    };
+    if session.timeline_mode != TimelineMode::TimeOfDay {
+        return 0;
+    }
+    session
+        .takes
+        .iter()
+        .map(|take| take.timeline_start)
+        .chain(session.markers.iter().map(|marker| marker.position))
+        .min()
+        .unwrap_or(0)
+}
+
+/// The stretch of the timeline the view shows.
+fn span_of(model: &AppModel) -> Span {
+    Span {
+        start: start_frame(model),
+        end: total_frames(model),
+    }
 }
 
 fn take_length(take: &oldaw_core::Take, model: &AppModel) -> Frames {
@@ -393,16 +434,16 @@ impl ArrangeView {
         self.model.read(cx).tracks().len()
     }
 
-    fn extent(&self, cx: &App) -> (Frames, SampleRate) {
+    fn extent(&self, cx: &App) -> (Span, SampleRate) {
         let model = self.model.read(cx);
-        (total_frames(model), model.sample_rate())
+        (span_of(model), model.sample_rate())
     }
 
     fn set_scale(&mut self, scale: TimeScale, geometry: &Geometry, cx: &App) {
-        let (total, sr) = self.extent(cx);
+        let (span, sr) = self.extent(cx);
         self.fit.set(false);
         self.scale
-            .set(Some(scale.clamped(total, geometry.lane_w(), sr)));
+            .set(Some(scale.clamped(span, geometry.lane_w(), sr)));
     }
 
     fn zoom(&mut self, factor: f64, anchor: Option<f32>, window: &Window, cx: &mut Context<Self>) {
@@ -564,8 +605,8 @@ impl ArrangeView {
                 let Some(frame) = self.frame_at(x, &geometry, false, cx) else {
                     return;
                 };
-                let (total, _) = self.extent(cx);
-                self.loop_preview = Some(drag.preview(frame, total));
+                let (span, _) = self.extent(cx);
+                self.loop_preview = Some(drag.preview(frame, span.end));
             }
             Gesture::Lanes {
                 axis,
@@ -875,7 +916,7 @@ impl ArrangeView {
         cx: &Context<Self>,
     ) -> Div {
         let (can_out, can_in) = match self.scale.get() {
-            Some(scale) => scale.zoom_limits(data.total, geometry.lane_w(), data.sr),
+            Some(scale) => scale.zoom_limits(data.span(), geometry.lane_w(), data.sr),
             None => (false, true),
         };
         let group = |label: &'static str| {
@@ -1005,14 +1046,9 @@ impl ArrangeView {
             clip: clipped,
         };
         let compact = geometry.header_w < arrange::HEADER_W;
-        let (toggle_w, name_chars) = match (compact, select_mode) {
-            (true, false) => (48.0, 7),
-            (false, false) => (52.0, 11),
-            // Select mode adds the checkbox; the state cells are not buttons there, so
-            // they give up a little width and the name is cut with an ellipsis sooner.
-            (true, true) => (46.0, 5),
-            (false, true) => (46.0, 10),
-        };
+        // Wide enough for MUTE in Inter Caps with a little air at each side. Select mode adds
+        // the checkbox; the state cells are not buttons there, so they take the compact width.
+        let toggle_w = if compact || select_mode { 48.0 } else { 52.0 };
 
         // The colour chip: the track number on the track colour (text in black or white,
         // whichever reads better). In the normal mode it is a button that opens the Track
@@ -1031,7 +1067,8 @@ impl ArrangeView {
         let chip = chip_base().child(
             numeric(format!("{}", index + 1))
                 .text_size(px(text::BODY))
-                .font_weight(FontWeight::BOLD),
+                .line_height(px(text::caps_line(text::BODY, size::COLOR_CHIP)))
+                .font_weight(weight::STRONG),
         );
         // As a button the chip carries a small chevron: it opens something.
         let chip_button = chip_base()
@@ -1039,8 +1076,8 @@ impl ArrangeView {
             .child(
                 numeric(format!("{}", index + 1))
                     .text_size(px(text::BODY))
-                    .line_height(px(text::BODY + 1.0))
-                    .font_weight(FontWeight::BOLD),
+                    .line_height(px(text::caps_line(text::BODY, text::BODY + 1.0)))
+                    .font_weight(weight::STRONG),
             )
             .child(icon(
                 Icon::ChevronDown,
@@ -1048,7 +1085,9 @@ impl ArrangeView {
                 theme::readable_on(track.color),
             ));
 
-        // The name, with the clip flag above it while the latch is set.
+        // The name, with the clip flag above it while the latch is set. A narrow header
+        // keeps more of the name at the body size.
+        let name_px = if compact { text::BODY } else { text::LABEL };
         let name_block = div()
             .flex_1()
             .min_w_0()
@@ -1064,23 +1103,24 @@ impl ArrangeView {
                             .rounded(px(2.0))
                             .bg(color::METER_CLIP)
                             .text_color(color::ON_METER_CLIP)
+                            .h(px(CLIP_TAG_H))
                             .text_size(px(text::CAPTION))
-                            .font_weight(FontWeight::BOLD)
-                            .line_height(px(text::CAPTION + 1.0))
+                            .font_family(font_token::CAPS)
+                            .font_weight(weight::STRONG)
+                            .line_height(px(text::caps_line(text::CAPTION, CLIP_TAG_H)))
                             .child("CLIP"),
                     ),
                 )
             })
             .child(
+                // Cut with "…" where the name meets the toggles, measured at the real width.
                 div()
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_size(px(text::BODY))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(SharedString::from(format::ellipsize(
-                        &track.name,
-                        name_chars,
-                    ))),
+                    .line_clamp(1)
+                    .text_ellipsis()
+                    .text_size(px(name_px))
+                    .line_height(px(name_px * text::LEADING_TIGHT))
+                    .font_weight(weight::NAME)
+                    .child(SharedString::from(track.name.clone())),
             );
 
         let main = div()
@@ -1276,9 +1316,10 @@ impl ArrangeView {
                     .flex_col()
                     .child(
                         div()
-                            .truncate()
+                            .line_clamp(1)
+                            .text_ellipsis()
                             .text_size(px(text::BODY))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(weight::NAME)
                             .child(SharedString::from(marker.name.clone())),
                     )
                     .child(
@@ -1375,8 +1416,8 @@ impl ArrangeView {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(text::LABEL))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(text::HEADING))
+                            .font_weight(weight::NAME)
                             .child(format!("Markers ({marker_count})")),
                     )
                     .child(
@@ -1429,7 +1470,8 @@ impl ArrangeView {
                             recording,
                             label: match take.name.trim() {
                                 "" => format::take_title(take.number, "").into(),
-                                name => format!("{}  {name}", take.number).into(),
+                                // An en space, not two spaces: one clean gap after the number.
+                                name => format!("{}\u{2002}{name}", take.number).into(),
                             },
                             waveform,
                             dropouts: take
@@ -1480,6 +1522,7 @@ impl ArrangeView {
             .or(engine_loop);
         ArrangeData {
             sr,
+            start: start_frame(model),
             total: total_frames(model),
             header_w: geometry.header_w,
             row_h: geometry.row_h,
@@ -1531,7 +1574,9 @@ fn head_state(width: f32, on: bool, (fill, on_fill): ToggleFill) -> Div {
         .bg(bg)
         .text_color(fg)
         .text_size(px(text::CAPTION))
-        .font_weight(FontWeight::BOLD)
+        .line_height(px(text::caps_line(text::CAPTION, size::HIT_MIN - 4.0)))
+        .font_family(font_token::CAPS)
+        .font_weight(weight::STRONG)
 }
 
 /// A fixed-size ARM / MUTE / SOLO button in a header cell.
@@ -1626,7 +1671,8 @@ fn paint_arrange(
     };
     let ui = font(font_token::UI);
     let ui_bold = font(font_token::UI).bold();
-    let mono = font(font_token::MONO);
+    let caps_bold = font(font_token::CAPS).bold();
+    let numbers = font_token::numbers();
     let caption_line = text::CAPTION + 5.0;
     let (ruler_h, strip_h) = (arrange::RULER_H, arrange::LOOP_STRIP_H);
     let top_h = ruler_h + strip_h;
@@ -1787,7 +1833,7 @@ fn paint_arrange(
                 window,
                 cx,
                 &SharedString::from(tick.label.clone()),
-                &mono,
+                &numbers,
                 text::CAPTION,
                 label_color,
                 ox + tick.x + space::S2,
@@ -1855,7 +1901,7 @@ fn paint_arrange(
                     }
                     let text_x = xa.max(0.0) + handle_w + space::S2;
                     let word = SharedString::from(format!(
-                        "LOOP  {} to {}",
+                        "LOOP\u{2002}{} – {}",
                         format::clock_short(start, data.sr),
                         format::clock_short(end, data.sr)
                     ));
@@ -1863,13 +1909,13 @@ fn paint_arrange(
                     let room = xb.min(lane_w) - handle_w - space::S2 - text_x;
                     let label = [word, short]
                         .into_iter()
-                        .find(|l| measure(window, l, &ui_bold, text::CAPTION) <= room);
+                        .find(|l| measure(window, l, &caps_bold, text::CAPTION) <= room);
                     if let Some(label) = label {
                         paint_text(
                             window,
                             cx,
                             &label,
-                            &ui_bold,
+                            &caps_bold,
                             text::CAPTION,
                             color::TEXT,
                             ox + text_x,
@@ -1891,7 +1937,7 @@ fn paint_arrange(
                         window,
                         cx,
                         &SharedString::from("LOOP START"),
-                        &ui_bold,
+                        &caps_bold,
                         text::CAPTION,
                         color::ACCENT,
                         ox + xa + space::S2,
@@ -1921,7 +1967,7 @@ fn paint_arrange(
                         &SharedString::from("Playhead locked while recording"),
                         &ui,
                         text::CAPTION,
-                        color::TEXT_DISABLED,
+                        color::TEXT_MUTED,
                         ox + hint_x,
                         oy + strip_text_y,
                         caption_line,
@@ -1930,14 +1976,27 @@ fn paint_arrange(
                 }
             }
             (None, None) => {
+                // The strip's name, then what to do with it (not padded with spaces).
+                let name_w = paint_text(
+                    window,
+                    cx,
+                    &SharedString::from("LOOP"),
+                    &caps_bold,
+                    text::CAPTION,
+                    color::TEXT_MUTED,
+                    ox + space::S3,
+                    oy + strip_text_y,
+                    caption_line,
+                    Align::Left,
+                );
                 paint_text(
                     window,
                     cx,
-                    &SharedString::from("LOOP   drag here to set a loop range"),
+                    &SharedString::from("Drag here to set a loop range"),
                     &ui,
                     text::CAPTION,
-                    color::TEXT_DISABLED,
-                    ox + space::S3,
+                    color::TEXT_MUTED,
+                    ox + space::S3 + name_w + space::S3,
                     oy + strip_text_y,
                     caption_line,
                     Align::Left,
@@ -2036,7 +2095,7 @@ fn paint_arrange(
                     window,
                     cx,
                     &SharedString::from("REC"),
-                    &ui_bold,
+                    &caps_bold,
                     text::CAPTION,
                     color::RECORD_LIVE,
                     ox + x - space::S2,
@@ -2183,11 +2242,11 @@ impl Render for ArrangeView {
                     move |bounds: Bounds<Pixels>, _window: &mut Window, _cx: &mut App| {
                         bounds_cell.set(Some(bounds));
                         let width = (f32::from(bounds.size.width) - paint_data.header_w).max(1.0);
-                        let (total, playhead) = (paint_data.total, paint_data.playhead);
+                        let (span, playhead) = (paint_data.span(), paint_data.playhead);
                         let fitted = fit.get() || scale_cell.get().is_none();
                         let mut scale = match scale_cell.get() {
                             Some(scale) if !fitted => scale,
-                            _ => TimeScale::fit(total, width, sr),
+                            _ => TimeScale::fit(span, width, sr),
                         };
                         if !hands_on && !fitted && last_playhead.get() != Some(playhead) {
                             if paint_data.running {
@@ -2206,9 +2265,12 @@ impl Render for ArrangeView {
                         // While recording the material ends at the record head: let the
                         // view run ahead of it, or a page flip could not show empty tape.
                         let reach = if paint_data.recording && !fitted {
-                            total + (scale.frames_per_px * width as f64) as Frames
+                            Span {
+                                end: span.end + (scale.frames_per_px * width as f64) as Frames,
+                                ..span
+                            }
                         } else {
-                            total
+                            span
                         };
                         let scale = scale.clamped(reach, width, sr);
                         scale_cell.set(Some(scale));

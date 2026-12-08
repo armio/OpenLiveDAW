@@ -34,7 +34,7 @@ development and CI; Windows is planned.
 4. **Touch first.** Usable on a touchscreen at front-of-house in the dark: large
    targets, no hover, no right-click, no modifier keys, nothing destructive on a
    single tap.
-5. **The console is the source of truth.** Track names, colours and scene recalls
+5. **The console is the source of truth.** Track names, colors and scene recalls
    come from the desk (Yamaha DM series first).
 
 ## How it protects your audio
@@ -106,10 +106,10 @@ Legend: **done** = implemented with automated tests · **wip** = being built ·
 
 | Feature | State |
 | --- | --- |
-| Yamaha DM5 / DM5 Compact, DM7, DM3: track names and colours follow the console | wip |
+| Yamaha DM5 / DM5 Compact, DM7, DM3: track names and colors follow the console | wip |
 | Scene recall notifications | wip |
 | Mock console for development without hardware | wip |
-| Find the console on the network automatically | next |
+| Find the console on the network automatically | done |
 | Transport from console user-defined keys | later |
 | Other consoles (Behringer/Midas, Allen & Heath, DiGiCo) | later |
 
@@ -127,7 +127,7 @@ Legend: **done** = implemented with automated tests · **wip** = being built ·
 | Feature | State |
 | --- | --- |
 | AAF with linked Broadcast WAVs (Pro Tools, Nuendo, Logic, Resolve, Ardour) | wip |
-| Reaper project, markers as CSV | next |
+| Reaper project, markers as CSV | done |
 | Per-song export of consolidated multitracks | next |
 | Stereo reference bounce for the band | later |
 
@@ -183,13 +183,16 @@ cargo test --workspace
 | `oldaw-export` | AAF, Reaper project and markers CSV, reachable from the Session view. No DAW has imported an export yet. |
 | `oldaw-app` | Meters, combined Tracks view with waveforms, Session and Setup, wired to the engine |
 | `oldaw-cli` | Headless devices / record / play / recover / info |
-| `oldaw-console` | Not started |
+| `oldaw-console` | Yamaha RCP link, mock console and network discovery. Finding and connecting to a DM5 Compact confirmed on real hardware; name, color and scene sync not yet confirmed on a real console. |
 
 Download the Mac app from the [Releases page](https://github.com/armio/OpenLiveDAW/releases); see [docs/install-macos.md](docs/install-macos.md) for the first launch.
 
-## Licence
+## License
 
 GPL-3.0-or-later.
+
+The app bundles the [Inter](https://rsms.me/inter) typeface (SIL Open Font License 1.1,
+`crates/oldaw-app/assets/fonts/OFL.txt`), cut for the app by `scripts/build-fonts.py`.
 
 ## Releasing
 

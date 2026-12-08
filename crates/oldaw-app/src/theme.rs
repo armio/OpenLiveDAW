@@ -137,7 +137,7 @@ pub mod meter {
     /// Height of the clip latch block at the top of a meter.
     pub const CLIP_BLOCK_H: f32 = 18.0;
     /// Minimum meter width at which the word "CLIP" is drawn inside the block.
-    pub const CLIP_TEXT_MIN_W: f32 = 38.0;
+    pub const CLIP_TEXT_MIN_W: f32 = 40.0;
     /// Minimum width of one strip in the meter bridge.
     pub const STRIP_MIN_W: f32 = 28.0;
     /// Widest a strip is allowed to grow.
@@ -227,35 +227,127 @@ pub mod radius {
     pub const PILL: f32 = 999.0;
 }
 
-/// Type scale (font sizes).
+/// Type scale (font sizes) and leading.
+///
+/// One family throughout (Inter, with Inter Display from 22 px); hierarchy comes from size
+/// and weight (see `weight`): TITLE bold for a view or dialog, HEADING semibold for a card,
+/// LABEL medium for controls and semibold for names, BODY regular for text, CAPTION (medium
+/// when it labels a field) for everything smaller.
 pub mod text {
     /// Smallest text anywhere.
     pub const CAPTION: f32 = 13.0;
     pub const BODY: f32 = 15.0;
+    /// Control labels (buttons, choices, field values).
     pub const LABEL: f32 = 17.0;
-    pub const TITLE: f32 = 22.0;
+    /// Card titles: a step above the controls inside the card.
+    pub const HEADING: f32 = 19.0;
+    /// View and dialog titles.
+    pub const TITLE: f32 = 24.0;
     pub const TIME_SECONDARY: f32 = 30.0;
+    /// The secondary time line of a narrow window.
+    pub const TIME_SECONDARY_COMPACT: f32 = 22.0;
     pub const TIME_PRIMARY: f32 = 56.0;
+
+    /// Line height of running text (help, notes, toasts), as a multiple of the size.
+    pub const LEADING: f32 = 1.45;
+    /// Line height of headings and of labels that may wrap to a second line.
+    pub const LEADING_TIGHT: f32 = 1.25;
+
+    /// How far the middle of Inter's capitals and figures is above the baseline, in em:
+    /// (ascender - descender) / 2 = (1984 - 494) / 2 / 2048. Inter is drawn so that this is
+    /// also the middle of its line box (ascender - cap height = descender).
+    const CAPS_MIDDLE_EM: f32 = 0.363_77;
+
+    /// Where GPUI can put a baseline, in device pixels: it rounds a baseline down to a whole
+    /// pixel on Linux and Windows, and to a quarter of one on macOS.
+    const BASELINE_STEPS_PER_PX: f32 = if cfg!(target_os = "macos") { 4.0 } else { 1.0 };
+
+    /// `baseline` (in logical pixels) moved to the nearest place GPUI can draw it, plus a
+    /// hair so that GPUI's rounding down keeps it there. Rounded down instead, a short label
+    /// in capitals or figures sits up to a pixel above the middle of its badge on Linux.
+    pub fn snap_baseline(baseline: f32, scale: f32) -> f32 {
+        let steps = scale * BASELINE_STEPS_PER_PX;
+        ((baseline * steps).round() + 0.05) / steps
+    }
+
+    /// Line height for a short label (capitals, figures) in a box of its own, such as a
+    /// badge, a chip or a header cell: close to `box_h`, it puts the middle of the capitals
+    /// as near the middle of the box as GPUI's baseline grid allows. Give the text's box the
+    /// height `box_h` (its content height, inside any border) and this line height. Assumes
+    /// a Retina screen on macOS and 1x elsewhere; elsewhere it is only less exact.
+    pub fn caps_line(size: f32, box_h: f32) -> f32 {
+        let middle = size * CAPS_MIDDLE_EM;
+        let scale = if cfg!(target_os = "macos") { 2.0 } else { 1.0 };
+        2.0 * (snap_baseline(box_h / 2.0 + middle, scale) - middle)
+    }
 }
 
-/// Font families. Nothing is bundled; these are platform fonts.
+/// Font families and features.
+///
+/// The UI font is bundled with the app (`assets/fonts`, cut from Inter by
+/// `scripts/build-fonts.py`), so it looks the same on every computer. Inter was chosen for
+/// legibility: a tall lowercase that stays readable at 13 px from a step back, and, baked into
+/// the bundled files, a capital I with serifs and a lowercase l with a tail, so that I, l and 1
+/// are three different shapes ("Kick In" never reads "Kick ln").
 pub mod font {
-    /// UI font.
-    pub const UI: &str = if cfg!(target_os = "macos") {
-        ".SystemUIFont"
-    } else if cfg!(target_os = "windows") {
-        "Segoe UI"
-    } else {
-        "DejaVu Sans"
-    };
-    /// Monospaced font for numbers that change (timers, timecode, dB, disk time).
-    pub const MONO: &str = if cfg!(target_os = "macos") {
-        "Menlo"
-    } else if cfg!(target_os = "windows") {
-        "Consolas"
-    } else {
-        "DejaVu Sans Mono"
-    };
+    use std::sync::Arc;
+
+    use gpui::{Font, FontFeatures};
+
+    /// The UI font, also for numbers.
+    pub const UI: &str = "Inter";
+    /// Inter's cut for large sizes (tighter spacing, finer detail), for text of 22 px and more:
+    /// the clock, the timecode, view and dialog titles. Regular, semibold and bold only.
+    pub const DISPLAY: &str = "Inter Display";
+    /// Inter with 0.06 em between letters, for short all-caps labels (ARM, MUTE, SOLO, CLIP,
+    /// PLAYHEAD, the transport): capitals at small sizes clump together without it. GPUI has
+    /// no letter-spacing, so the spacing is built into the font. Medium and bold only.
+    pub const CAPS: &str = "Inter Caps";
+
+    /// Tabular (equal-width) figures: numbers that change (clock, timecode, levels, disk
+    /// time) keep their width, so nothing beside them moves. Inter's figures are
+    /// proportional by default.
+    pub fn tabular() -> FontFeatures {
+        FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+    }
+
+    /// The family for a control's label: Inter Caps for a word in capitals (at least two
+    /// letters, none lowercase: "MUTE", "REC"), Inter for anything else.
+    pub fn for_label(label: &str) -> &'static str {
+        let mut capitals = 0;
+        for c in label.chars() {
+            if c.is_lowercase() {
+                return UI;
+            }
+            if c.is_uppercase() {
+                capitals += 1;
+            }
+        }
+        if capitals >= 2 { CAPS } else { UI }
+    }
+
+    /// The UI font with tabular figures, for numbers painted on a canvas.
+    pub fn numbers() -> Font {
+        Font {
+            features: tabular(),
+            ..gpui::font(UI)
+        }
+    }
+}
+
+/// Font weights by role. Light text on a dark background looks heavier than the same weight
+/// on paper, so controls are medium rather than semibold, and bold is kept for the few
+/// things that must be found at a glance.
+pub mod weight {
+    use gpui::FontWeight;
+
+    /// Control labels (buttons, toggles, choices) and values in steppers.
+    pub const CONTROL: FontWeight = FontWeight::MEDIUM;
+    /// The name that identifies a row (track, take, marker, device), a card heading, the
+    /// headline of a note.
+    pub const NAME: FontWeight = FontWeight::SEMIBOLD;
+    /// View and dialog titles, the clock, and short all-caps state labels (ARM, CLIP, R).
+    pub const STRONG: FontWeight = FontWeight::BOLD;
 }
 
 /// Timing.
@@ -272,6 +364,46 @@ pub mod timing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapped_baselines_land_on_the_grid_near_the_middle() {
+        for (size, box_h) in [
+            (text::CAPTION, 14.0),
+            (text::CAPTION, 40.0),
+            (text::BODY, 32.0),
+        ] {
+            let line = text::caps_line(size, box_h);
+            assert!((line - box_h).abs() <= 1.0, "{size} in {box_h}: {line}");
+            // GPUI: baseline = top + (line - ascent - descent) / 2 + ascent.
+            let baseline = line / 2.0 + size * 0.363_77;
+            let steps = if cfg!(target_os = "macos") { 8.0 } else { 1.0 };
+            assert_eq!(
+                (baseline * steps).floor(),
+                (baseline * steps).round(),
+                "{size} in {box_h}"
+            );
+        }
+        // At 1x: GPUI's rounding down keeps a snapped baseline on the nearest grid line.
+        let steps = if cfg!(target_os = "macos") { 4.0 } else { 1.0 };
+        for baseline in [11.73_f32, 12.2] {
+            let snapped = text::snap_baseline(baseline, 1.0);
+            assert_eq!(
+                (snapped * steps).floor(),
+                (baseline * steps).round(),
+                "{baseline}"
+            );
+        }
+    }
+
+    #[test]
+    fn labels_in_capitals_use_the_tracked_font() {
+        for label in ["MUTE", "REC", "+ MARKER", "TAKE 3 ELAPSED"] {
+            assert_eq!(font::for_label(label), font::CAPS, "{label}");
+        }
+        for label in ["Arm all", "48 kHz", "R", "Loop start", ""] {
+            assert_eq!(font::for_label(label), font::UI, "{label}");
+        }
+    }
 
     fn luminance(c: Rgba) -> f32 {
         let f = |v: f32| {

@@ -1,4 +1,5 @@
-//! Compile-time embedded assets (SVG icons), served to GPUI through `AssetSource`.
+//! Compile-time embedded assets: SVG icons, served to GPUI through `AssetSource`, and the
+//! UI fonts, registered with the text system at start-up.
 //!
 //! `svg().path(Icon::Record.path())` resolves through the source passed to
 //! `Application::new().with_assets(Assets)`. The icons are original 24 px line drawings with
@@ -302,6 +303,22 @@ impl AssetSource for Assets {
     }
 }
 
+/// The bundled UI fonts (Inter, Inter Display and Inter Caps, SIL Open Font License 1.1; see
+/// `assets/fonts/OFL.txt` and `scripts/build-fonts.py`).
+pub fn fonts() -> Vec<Cow<'static, [u8]>> {
+    vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterCaps-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterCaps-Bold.ttf")),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +338,15 @@ mod tests {
         }
         assert_eq!(Assets.list("icons/").unwrap().len(), Icon::ALL.len());
         assert!(Assets.load("icons/nope.svg").unwrap().is_none());
+    }
+
+    #[test]
+    fn the_bundled_fonts_are_truetype_files() {
+        let fonts = fonts();
+        assert_eq!(fonts.len(), 9);
+        for font in fonts {
+            assert_eq!(&font[..4], &[0, 1, 0, 0], "not a TrueType font");
+            assert!(font.len() > 50_000);
+        }
     }
 }

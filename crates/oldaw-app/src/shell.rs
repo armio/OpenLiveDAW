@@ -775,6 +775,9 @@ impl Render for Shell {
             .text_color(color::TEXT)
             .font_family(font::UI)
             .text_size(px(text::BODY))
+            // Running text everywhere (toasts, dialogs, help) at one leading, not gpui's
+            // default of 1.618, which spreads two-line messages apart.
+            .line_height(gpui::relative(text::LEADING))
             .child(top_bar)
             .children(banner)
             .child(

@@ -99,11 +99,7 @@ pub fn percent(fraction: f32) -> String {
 
 /// Sample rate for the status cluster: `"48 kHz"`, `"44.1 kHz"`.
 pub fn sample_rate_short(hz: u32) -> String {
-    if hz.is_multiple_of(1000) {
-        format!("{} kHz", hz / 1000)
-    } else {
-        format!("{:.1} kHz", hz as f64 / 1000.0)
-    }
+    oldaw_core::khz(hz)
 }
 
 /// Dropout count: `"No drops"`, `"1 drop"`, `"12 drops"`.

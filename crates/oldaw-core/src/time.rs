@@ -82,11 +82,16 @@ impl From<SampleRate> for u32 {
 
 impl fmt::Display for SampleRate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_multiple_of(1000) {
-            write!(f, "{} kHz", self.0 / 1000)
-        } else {
-            write!(f, "{:.1} kHz", self.0 as f64 / 1000.0)
-        }
+        f.write_str(&khz(self.0))
+    }
+}
+
+/// A sample rate in Hz as people say it: `"48 kHz"`, `"44.1 kHz"`.
+pub fn khz(hz: u32) -> String {
+    if hz.is_multiple_of(1000) {
+        format!("{} kHz", hz / 1000)
+    } else {
+        format!("{:.1} kHz", hz as f64 / 1000.0)
     }
 }
 

@@ -22,7 +22,7 @@ brackets. Tokens live in `crates/oldaw-app/src/theme.rs`; GPUI patterns are in
 | P7 | Critical alerts are a persistent banner with icon, cause and next step, until acknowledged. Informational toasts leave after about 4 s and never take focus. | persistent-errors, error-clarity, toast-dismiss |
 | P8 | One primary action per screen: RECORD is the only large solid red control outside a confirmation dialog. The small ARM buttons of armed tracks are also record red (owner's request): red means "this will be recorded". | primary-action |
 | P9 | Lists over 50 rows are virtualized; a frame stays well under 16 ms with 128 meters moving. Animated areas are custom-painted, not built from one element per meter. | virtualize-lists, main-thread-budget |
-| P10 | Numbers that change (timers, timecode, dB, disk time) use the monospaced font. | number-tabular |
+| P10 | Numbers that change (timers, timecode, dB, disk time) use tabular figures of the UI font (`numeric()`, `tabular()`, `font::numbers()`), so their width never changes and nothing beside them moves. | number-tabular |
 
 Also: navigation is a persistent rail of at most five destinations (today four: Meters, Tracks, Session, Setup), each icon + label, the
 active one marked by the accent and a bar [persistent-nav, navigation-consistency,
@@ -37,8 +37,8 @@ empty state with the next step as a button [empty-states]; colors are semantic t
 | Sizes | hit_min 48 · control_h 56 · color swatch 64 high, at least 56 wide (color dialog 680 wide) · track color chip 40 in a 48 target · transport button 72 x 72 (RECORD 120 x 72) · nav item 80 x 64 · row_h 64 · top bar 72 · transport bar 104 · nav rail 88 · drag threshold 6 |
 | Spacing | 4, 8, 12, 16, 24, 32, 48 (`space::S1` .. `S7`) |
 | Radii | 8 controls · 12 cards and dialogs · pill for chips |
-| Type | 13 caption (minimum anywhere) · 15 body · 17 label · 22 title · 30 secondary time · 56 primary time |
-| Fonts | UI: system font (`font::UI`); numbers: monospace (`font::MONO`). Nothing is bundled; both are chosen per platform in `theme.rs`. |
+| Type | 13 caption (minimum anywhere) · 15 body · 17 label and row names · 19 heading (card titles) · 24 title (views, dialogs) · 30 secondary time (22 in a narrow window) · 56 primary time. Line height 1.45 for running text (`text::LEADING`, the window default), 1.25 for headings and labels that may wrap (`text::LEADING_TIGHT`). Weights by role (`theme::weight`): `CONTROL` medium for button labels, values and field captions; `NAME` semibold for the name of a row, card headings and note headlines; `STRONG` bold for titles, the clock and short all-caps state labels (ARM, CLIP, R). Light text on a dark background looks heavier than it is, so controls are not semibold |
+| Fonts | Inter, bundled (`assets/fonts`, built by `scripts/build-fonts.py`, SIL Open Font License), so every computer and every screenshot shows the same text. `font::UI` (Inter) for everything up to 19 px, `font::DISPLAY` (Inter Display, Inter's cut for large sizes) from 22 px: the clock, the timecode, titles. `font::CAPS` (Inter Caps: Inter with 0.06 em between letters, since GPUI has no letter-spacing) for short words in capitals (ARM, MUTE, SOLO, CLIP, PLAYHEAD, the transport): capitals at small sizes clump together without the extra space. Buttons, toggles and chips pick it themselves for a label in capitals (`font::for_label`). The bundled files have a serifed capital I and a tailed lowercase l built in, so I, l and 1 never look alike. Numbers use `tnum` (`font::tabular()`). A label centered in a box of its own (button, chip, badge, header cell) takes its line height from `text::caps_line(size, box_height)`: the line fills the box and the baseline lands on the pixel grid, so capitals and figures sit in the middle instead of being rounded up. Canvas text goes through `paint_text`, which does the same. |
 
 | Color | Value | Use |
 |---|---|---|
@@ -149,8 +149,10 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
 - [ ] Any drag has the 6 px threshold and a button that does the same thing.
 - [ ] Destructive or irreversible actions confirm; reversible ones offer Undo in a toast.
       Nothing new can stop a recording with one tap or one key, and RECORD LOCK still wins.
-- [ ] No literal colors, sizes or fonts in views: tokens from `theme.rs` only. Text is at
-      least 13 px; changing numbers use `font::MONO`.
+- [ ] No literal colors, sizes, weights or fonts in views: tokens from `theme.rs` only. Text is at
+      least 13 px; changing numbers use `numeric()` or `tabular()` (painted text: `font::numbers()`).
+- [ ] Long names end in "…" (`one_line()`, or `line_clamp(1)` + `text_ellipsis()`; `truncate()`
+      does not ellipsize in a flex row). Ranges use an en dash ("1–6 of 48", "04:08 – 10:59").
 - [ ] No new solid red control outside a confirmation dialog (RECORD and armed ARM buttons are the red ones).
 - [ ] Messages are in the operator's words (kHz, "did not close properly"), never the
       program's (Hz counts, journal, engine), and say what to do next.

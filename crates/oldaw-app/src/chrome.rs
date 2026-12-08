@@ -6,18 +6,16 @@
 
 use std::time::Instant;
 
-use gpui::{
-    Context, Entity, FontWeight, IntoElement, Render, Subscription, Window, div, prelude::*, px,
-};
+use gpui::{Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
 use oldaw_core::engine_api::{ConsoleState, DeviceState, TransportState};
 
 use crate::assets::Icon;
 use crate::components::{
-    Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, numeric,
+    Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, numeric, one_line,
 };
 use crate::format::{self, Urgency};
 use crate::model::{AppModel, ViewId};
-use crate::theme::{color, size, space, text};
+use crate::theme::{color, font, size, space, text, weight};
 
 /// Whether the window is narrow enough for the compact top bar.
 fn is_compact(window: &Window) -> bool {
@@ -93,7 +91,7 @@ impl Render for TopLeft {
                     div()
                         .whitespace_nowrap()
                         .text_size(px(text::CAPTION))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(weight::NAME)
                         .child(format::ellipsize(&name, 10)),
                 );
         }
@@ -106,13 +104,9 @@ impl Render for TopLeft {
             .overflow_hidden()
             .child(chip)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
+                one_line(name)
                     .text_size(px(text::LABEL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name),
+                    .font_weight(weight::NAME),
             )
     }
 }
@@ -136,7 +130,7 @@ impl Render for ClockView {
         let face = model.clock.clone();
         let recording = model.is_recording();
         let secondary_px = if is_compact(window) {
-            text::TITLE
+            text::TIME_SECONDARY_COMPACT
         } else {
             text::TIME_SECONDARY
         };
@@ -148,9 +142,10 @@ impl Render for ClockView {
             .gap(px(space::S4))
             .child(
                 numeric(face.primary)
+                    .font_family(font::DISPLAY)
                     .text_size(px(text::TIME_PRIMARY))
                     .line_height(px(size::TOPBAR_H - space::S2))
-                    .font_weight(FontWeight::BOLD),
+                    .font_weight(weight::STRONG),
             )
             .child(
                 div()
@@ -161,7 +156,8 @@ impl Render for ClockView {
                         div()
                             .text_size(px(text::BODY))
                             .line_height(px(text::BODY + space::S1))
-                            .font_weight(FontWeight::BOLD)
+                            .font_family(font::CAPS)
+                            .font_weight(weight::STRONG)
                             .text_color(if recording {
                                 color::RECORD_LIVE
                             } else {
@@ -172,6 +168,7 @@ impl Render for ClockView {
                     )
                     .child(
                         numeric(face.secondary)
+                            .font_family(font::DISPLAY)
                             .text_size(px(secondary_px))
                             .line_height(px(secondary_px + space::S1))
                             .text_color(color::TEXT),
@@ -254,17 +251,17 @@ impl Render for StatusCluster {
             Icon::Disk,
             format::disk_remaining(status.disk_remaining_secs),
         )
-        .mono(true)
+        .numeric(true)
         .urgency(format::disk_urgency(status.disk_remaining_secs));
         let buffer = item(
             1,
             Icon::Buffer,
             format!("Buf {}", format::percent(status.capture_fill)),
         )
-        .mono(true)
+        .numeric(true)
         .urgency(format::buffer_urgency(status.capture_fill));
         let drops = item(2, Icon::Check, format::dropouts(status.dropouts))
-            .mono(true)
+            .numeric(true)
             .urgency(if status.dropouts > 0 {
                 Urgency::Critical
             } else {
@@ -294,7 +291,7 @@ impl Render for StatusCluster {
             Icon::Load,
             format!("Load {}", format::percent(status.callback_load)),
         )
-        .mono(true);
+        .numeric(true);
 
         let gap = if compact { space::S1 } else { space::S3 };
         let row = || div().flex().flex_row().items_center().gap(px(gap));

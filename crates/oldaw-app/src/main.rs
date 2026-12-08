@@ -332,6 +332,10 @@ fn main() {
     Application::new()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
+            // Without the bundled fonts the text falls back to a system font: still usable.
+            if let Err(err) = cx.text_system().add_fonts(assets::fonts()) {
+                eprintln!("openlivedaw: could not load the bundled fonts: {err}");
+            }
             shell::bind_keys(cx);
             text_input::bind_keys(cx);
             // The window is the application: closing it quits.

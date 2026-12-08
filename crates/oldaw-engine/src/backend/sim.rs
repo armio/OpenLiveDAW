@@ -249,7 +249,8 @@ impl AudioBackend for SimBackend {
         let sample_rate = config.sample_rate.hz();
         if !SAMPLE_RATES.contains(&sample_rate) {
             return Err(BackendError::Unsupported(format!(
-                "sample rate {sample_rate} Hz"
+                "sample rate {}",
+                oldaw_core::khz(sample_rate)
             )));
         }
         let buffer_frames = config

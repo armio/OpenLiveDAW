@@ -512,7 +512,8 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), color::TEXT_DISABLED.into())
+            // Muted, not disabled grey: a placeholder still has to be read (4.5:1).
+            (input.placeholder.clone(), color::TEXT_MUTED.into())
         } else {
             (content, style.color)
         };

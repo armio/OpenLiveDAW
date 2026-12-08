@@ -12,13 +12,13 @@
 #![allow(dead_code)]
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, ParentElement,
-    RenderOnce, Rgba, SharedString, Stateful, Styled, Svg, Window, div, prelude::*, px, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, IntoElement, ParentElement, RenderOnce, Rgba,
+    SharedString, Stateful, Styled, Svg, Window, div, prelude::*, px, svg,
 };
 
 use crate::assets::Icon;
 use crate::format::Urgency;
-use crate::theme::{self, color, font, radius, size, space, text};
+use crate::theme::{self, color, font, radius, size, space, text, weight};
 use oldaw_core::Rgb;
 
 /// A click handler as stored by components.
@@ -33,12 +33,19 @@ pub fn icon(icon: Icon, size_px: f32, color: Rgba) -> Svg {
         .text_color(color)
 }
 
-/// Text in the numeric (monospaced) font, for values that change.
+/// Text with tabular figures, for values that change: the digits keep their width, so a
+/// running value does not jitter or push its neighbours.
 pub fn numeric(value: impl Into<SharedString>) -> Div {
-    div()
-        .font_family(font::MONO)
-        .whitespace_nowrap()
-        .child(value.into())
+    tabular(div()).whitespace_nowrap().child(value.into())
+}
+
+/// Switch on tabular figures for `element` and everything in it.
+pub fn tabular<E: Styled>(mut element: E) -> E {
+    element
+        .text_style()
+        .get_or_insert_with(Default::default)
+        .font_features = Some(font::tabular());
+    element
 }
 
 // ---------------------------------------------------------------- Button
@@ -127,7 +134,9 @@ impl Button {
         self
     }
 
-    /// Colour of the icon when it differs from the label (ignored when disabled).
+    /// Color of the icon when it differs from the label, on a neutral or ghost button. A
+    /// solid button (PLAY while playing, RECORD) and a disabled one draw the icon in the
+    /// label's color, so that the icon cannot vanish into the button's own fill.
     pub fn icon_color(mut self, color: Rgba) -> Self {
         self.icon_color = Some(color);
         self
@@ -237,6 +246,25 @@ impl Button {
         }
         colors
     }
+
+    fn icon_tint(&self, colors: &ButtonColors) -> Rgba {
+        let on_surface = matches!(self.variant, ButtonVariant::Neutral | ButtonVariant::Ghost);
+        match self.icon_color {
+            Some(tint) if on_surface && !self.disabled => tint,
+            _ => colors.fg,
+        }
+    }
+}
+
+/// Line height of a control's label (see `text::caps_line`): a label beside an icon, or
+/// alone, fills the content box inside the 2 px border; one stacked under an icon gets a
+/// line of its own.
+fn label_line(label_px: f32, height: f32, stacked: bool) -> f32 {
+    if stacked {
+        text::caps_line(label_px, (label_px * text::LEADING).round())
+    } else {
+        text::caps_line(label_px, height - 4.0)
+    }
 }
 
 impl RenderOnce for Button {
@@ -274,12 +302,9 @@ impl RenderOnce for Button {
                 text::CAPTION,
             ),
         };
-        let icon_color = if self.disabled {
-            colors.fg
-        } else {
-            self.icon_color.unwrap_or(colors.fg)
-        };
+        let icon_color = self.icon_tint(&colors);
         let pressed = colors.pressed;
+        let family = self.label.as_ref().map_or(font::UI, |l| font::for_label(l));
 
         let mut root: Stateful<Div> = div()
             .id(self.id)
@@ -298,7 +323,9 @@ impl RenderOnce for Button {
             .bg(colors.bg)
             .text_color(colors.fg)
             .text_size(px(label_px))
-            .font_weight(FontWeight::SEMIBOLD)
+            .line_height(px(label_line(label_px, height, stacked)))
+            .font_family(family)
+            .font_weight(weight::CONTROL)
             .whitespace_nowrap();
         root = match width {
             Some(w) => root.w(px(w)),
@@ -484,7 +511,9 @@ impl RenderOnce for Toggle {
             .bg(bg)
             .text_color(fg)
             .text_size(px(label_px))
-            .font_weight(FontWeight::SEMIBOLD)
+            .line_height(px(label_line(label_px, height, stacked)))
+            .font_family(font::for_label(&label))
+            .font_weight(weight::CONTROL)
             .whitespace_nowrap();
         root = match width {
             Some(w) => root.w(px(w)),
@@ -586,7 +615,9 @@ impl RenderOnce for Chip {
             .bg(bg)
             .text_color(fg)
             .text_size(px(text::BODY))
-            .font_weight(FontWeight::BOLD)
+            .line_height(px(text::caps_line(text::BODY, space::S6)))
+            .font_family(font::for_label(&self.label))
+            .font_weight(weight::STRONG)
             .whitespace_nowrap()
             .children(self.icon.map(|i| icon(i, size::ICON_SM, fg)))
             .child(self.label)
@@ -600,7 +631,7 @@ pub struct StatusItem {
     icon: Icon,
     text: SharedString,
     urgency: Urgency,
-    mono: bool,
+    numeric: bool,
     width: f32,
     text_px: f32,
 }
@@ -611,7 +642,7 @@ impl StatusItem {
             icon,
             text: text.into(),
             urgency: Urgency::Normal,
-            mono: false,
+            numeric: false,
             width: 150.0,
             text_px: text::BODY,
         }
@@ -622,9 +653,9 @@ impl StatusItem {
         self
     }
 
-    /// Use the numeric font (for values that change).
-    pub fn mono(mut self, mono: bool) -> Self {
-        self.mono = mono;
+    /// Tabular figures (for values that change).
+    pub fn numeric(mut self, numeric: bool) -> Self {
+        self.numeric = numeric;
         self
     }
 
@@ -668,7 +699,7 @@ impl RenderOnce for StatusItem {
                     .w(px(text_w))
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .when(self.mono, |d| d.font_family(font::MONO))
+                    .map(|d| if self.numeric { tabular(d) } else { d })
                     .child(shown),
             )
     }
@@ -761,8 +792,10 @@ impl RenderOnce for DialogFrame {
             .border_color(color::BORDER)
             .child(
                 div()
+                    .font_family(font::DISPLAY)
                     .text_size(px(text::TITLE))
-                    .font_weight(FontWeight::BOLD)
+                    .line_height(px(text::TITLE * text::LEADING_TIGHT))
+                    .font_weight(weight::STRONG)
                     .text_color(color::TEXT)
                     .child(self.title),
             )
@@ -770,7 +803,7 @@ impl RenderOnce for DialogFrame {
                 card.child(
                     div()
                         .text_size(px(text::BODY))
-                        .line_height(px(text::BODY * 1.5))
+                        .line_height(px(text::BODY * text::LEADING))
                         .text_color(color::TEXT_MUTED)
                         .child(self.body),
                 )
@@ -965,7 +998,8 @@ impl RenderOnce for BannerBar {
             .child(
                 div()
                     .flex_none()
-                    .font_weight(FontWeight::BOLD)
+                    .font_family(font::CAPS)
+                    .font_weight(weight::STRONG)
                     .text_size(px(text::LABEL))
                     .child(word),
             )
@@ -973,13 +1007,10 @@ impl RenderOnce for BannerBar {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(weight::CONTROL)
                     .child(self.message),
             )
-            .children(
-                self.position
-                    .map(|p| div().flex_none().font_family(font::MONO).child(p)),
-            )
+            .children(self.position.map(|p| numeric(p).flex_none()))
             .children(self.on_acknowledge.map(|handler| {
                 Button::new("banner-ack")
                     .label("Acknowledge")
@@ -1016,8 +1047,9 @@ pub fn empty_state(
                 .border_color(color::BORDER)
                 .child(
                     div()
+                        .font_family(font::DISPLAY)
                         .text_size(px(text::TITLE))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(weight::STRONG)
                         .child(title.into()),
                 )
                 .child(
@@ -1045,8 +1077,9 @@ pub fn card(title: impl Into<SharedString>) -> Div {
         .border_color(color::BORDER)
         .child(
             div()
-                .text_size(px(text::LABEL))
-                .font_weight(FontWeight::BOLD)
+                .text_size(px(text::HEADING))
+                .line_height(px(text::HEADING * text::LEADING_TIGHT))
+                .font_weight(weight::NAME)
                 .child(title.into()),
         )
 }
@@ -1071,8 +1104,9 @@ pub fn card_with_action(title: impl Into<SharedString>, action: impl IntoElement
                 .gap(px(space::S3))
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
-                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(text::HEADING))
+                        .line_height(px(text::HEADING * text::LEADING_TIGHT))
+                        .font_weight(weight::NAME)
                         .child(title.into()),
                 )
                 .child(action),
@@ -1110,14 +1144,14 @@ pub fn helper_note(tone: Tone, headline: impl Into<SharedString>, lines: Vec<Str
                 .child(
                     div()
                         .text_size(px(text::BODY))
-                        .line_height(px(text::BODY * 1.4))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_height(px(text::BODY * text::LEADING))
+                        .font_weight(weight::NAME)
                         .child(headline.into()),
                 )
                 .children(lines.into_iter().map(|line| {
                     div()
                         .text_size(px(text::CAPTION))
-                        .line_height(px(text::CAPTION * 1.5))
+                        .line_height(px(text::CAPTION * text::LEADING))
                         .text_color(color::TEXT_MUTED)
                         .child(SharedString::from(line))
                 })),
@@ -1136,8 +1170,9 @@ pub fn view_header(title: impl Into<SharedString>, summary: impl Into<SharedStri
         .child(
             div()
                 .flex_none()
+                .font_family(font::DISPLAY)
                 .text_size(px(text::TITLE))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(weight::STRONG)
                 .child(title.into()),
         )
         .child(
@@ -1154,9 +1189,12 @@ pub fn view_header(title: impl Into<SharedString>, summary: impl Into<SharedStri
 
 /// A caption above or beside a control.
 pub fn field_label(label: impl Into<SharedString>) -> Div {
+    // Medium, not regular: small muted text stays legible from arm's length in the dark.
     div()
         .flex_none()
         .text_size(px(text::CAPTION))
+        .line_height(px(text::CAPTION * text::LEADING_TIGHT))
+        .font_weight(weight::CONTROL)
         .text_color(color::TEXT_MUTED)
         .child(label.into())
 }
@@ -1239,7 +1277,7 @@ pub fn color_swatch(
                 .bg(theme::from_rgb(rgb))
                 .text_color(theme::readable_on(rgb))
                 .text_size(px(text::LABEL))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(weight::NAME)
                 .child(name),
         )
 }
@@ -1272,7 +1310,7 @@ pub fn stepper(
                 .justify_center()
                 .min_w(px(size::STEPPER_VALUE_W))
                 .text_size(px(text::LABEL))
-                .font_weight(FontWeight::SEMIBOLD),
+                .font_weight(weight::CONTROL),
         )
         .child(
             Button::new((id, 1usize))
@@ -1309,18 +1347,47 @@ pub fn field_button(
         .active(|style| style.bg(color::SURFACE_PRESSED))
         .on_click(on_click)
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
+            one_line(if empty { placeholder.into() } else { value })
                 .text_size(px(text::LABEL))
                 .text_color(if empty {
-                    color::TEXT_DISABLED
+                    color::TEXT_MUTED
                 } else {
                     color::TEXT
-                })
-                .child(if empty { placeholder.into() } else { value }),
+                }),
         )
         .child(icon(Icon::Edit, size::ICON_SM, color::TEXT_MUTED))
+}
+
+/// One line of text that fills the rest of a row and ends with an ellipsis when it does not
+/// fit. Not `truncate()`: gpui measures no-wrap text once, before the row has a width, and
+/// keeps that measure, so the ellipsis never appears. Wrapping text clamped to one line is
+/// measured again at the real width.
+pub fn one_line(content: impl Into<SharedString>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .line_clamp(1)
+        .text_ellipsis()
+        .child(content.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_tint_never_matches_a_solid_fill() {
+        // PLAY keeps a green icon while stopped and turns solid green while playing.
+        let stopped = Button::new("play").icon_color(color::PLAY);
+        assert_eq!(stopped.icon_tint(&stopped.colors()), color::PLAY);
+        let playing = Button::new("play")
+            .icon_color(color::PLAY)
+            .variant(ButtonVariant::Play);
+        let colors = playing.colors();
+        assert_eq!(playing.icon_tint(&colors), color::ON_PLAY);
+        assert_ne!(playing.icon_tint(&colors), colors.bg);
+        let disabled = Button::new("play").icon_color(color::PLAY).disabled(true);
+        assert_eq!(disabled.icon_tint(&disabled.colors()), color::TEXT_DISABLED);
+    }
 }

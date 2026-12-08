@@ -34,4 +34,4 @@ pub use session::{
     ConsoleChannelKind, ConsoleSource, Dropout, DropoutKind, Marker, MarkerKind, Region,
     RegionKind, Session, Take, TakeFile, TakeLayout, TakeStatus, TimelineMode, Track,
 };
-pub use time::{FrameRate, Frames, SampleFormat, SampleRate, Timecode};
+pub use time::{FrameRate, Frames, SampleFormat, SampleRate, Timecode, khz};

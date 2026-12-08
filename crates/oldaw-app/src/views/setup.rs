@@ -6,8 +6,8 @@
 use std::time::Instant;
 
 use gpui::{
-    Context, Div, Entity, FontWeight, IntoElement, Render, ScrollHandle, SharedString, Stateful,
-    Subscription, Window, div, point, prelude::*, px,
+    Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString, Stateful, Subscription,
+    Window, div, point, prelude::*, px,
 };
 use oldaw_core::engine_api::{
     CheckStatus, ConsoleSearch, ConsoleSearchReason, ConsoleState, DeviceId, DeviceInfo,
@@ -23,7 +23,7 @@ use crate::components::{
 use crate::format;
 use crate::model::actions::{CONSOLE_PROTOCOLS, ConsoleOption, PRE_RECORD_MAX_SECS};
 use crate::model::{AppModel, Dialog};
-use crate::theme::{color, radius, size, space, text};
+use crate::theme::{color, font, radius, size, space, text, weight};
 use crate::views::{act, page_root};
 
 /// Buffer sizes offered by the stepper.
@@ -437,8 +437,8 @@ impl SetupView {
                     .child(
                         div()
                             .text_size(px(text::LABEL))
-                            .line_height(px(text::LABEL * 1.3))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(px(text::LABEL * text::LEADING_TIGHT))
+                            .font_weight(weight::NAME)
                             .child(SharedString::from(info.id.name.clone())),
                     )
                     // What the device is doing NOW, apart from what it could do.
@@ -455,24 +455,29 @@ impl SetupView {
                                         div()
                                             .flex_none()
                                             .text_size(px(text::CAPTION))
-                                            .font_weight(FontWeight::BOLD)
+                                            .font_family(font::CAPS)
+                                            .font_weight(weight::STRONG)
                                             .text_color(color::PLAY)
                                             .child("OPEN"),
                                     )
                             }),
                     )
-                    .child(
-                        div()
-                            .text_size(px(text::CAPTION))
-                            .line_height(px(text::CAPTION * 1.4))
-                            .text_color(color::TEXT_MUTED)
-                            .child(format!(
-                                "{} in / {} out · can run at {}",
-                                info.max_inputs,
-                                info.max_outputs,
-                                rates_label(&info.sample_rates)
-                            )),
-                    )
+                    // Channel counts and rates only on the chosen row, so that four or five
+                    // devices still leave the rate choice and its note on screen.
+                    .when(selected, |rows| {
+                        rows.child(
+                            div()
+                                .text_size(px(text::CAPTION))
+                                .line_height(px(text::CAPTION * text::LEADING))
+                                .text_color(color::TEXT_MUTED)
+                                .child(format!(
+                                    "{} in / {} out · can run at {}",
+                                    info.max_inputs,
+                                    info.max_outputs,
+                                    rates_label(&info.sample_rates)
+                                )),
+                        )
+                    })
                     .children(flag.map(|flag| {
                         div()
                             .flex()
@@ -481,7 +486,7 @@ impl SetupView {
                             .gap(px(space::S1))
                             .text_size(px(text::CAPTION))
                             .line_height(px(size::ICON_SM))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(weight::STRONG)
                             .child(icon(Icon::Alert, size::ICON_SM, color::WARNING))
                             .child(div().flex_1().min_w_0().child(flag))
                     })),
@@ -538,6 +543,9 @@ impl SetupView {
             );
             let running = info.current_sample_rate;
             body = body
+                // Said before Open device is tapped, and it stays as long as it is true. It
+                // sits right under the list, so it is on screen with four or five devices.
+                .children(note)
                 .child(field_label("Sample rate"))
                 // Explicit rows of two (no flex wrap): the card's height must not depend on
                 // how a wrapping row is measured.
@@ -565,8 +573,6 @@ impl SetupView {
                         }),
                     )
                 }))
-                // Said before Open device is tapped, and it stays as long as it is true.
-                .children(note)
                 .child(field_label("Buffer"))
                 .child(
                     div()
@@ -682,14 +688,14 @@ impl SetupView {
             .child(
                 div()
                     .text_size(px(text::BODY))
-                    .line_height(px(text::BODY * 1.4))
+                    .line_height(px(text::BODY * text::LEADING))
                     .text_color(color::TEXT_MUTED)
                     .child(format::TIMELINE_MODE_HELP),
             )
             .children(model.takes_out_of_place_hint().map(|hint| {
                 div()
                     .text_size(px(text::BODY))
-                    .line_height(px(text::BODY * 1.4))
+                    .line_height(px(text::BODY * text::LEADING))
                     .text_color(color::TEXT_MUTED)
                     .child(hint)
             }))
@@ -725,14 +731,14 @@ impl SetupView {
                     .gap(px(space::S2))
                     .text_size(px(text::BODY))
                     .child(icon(state_icon, size::ICON, tone.on_surface()))
-                    .child(div().flex_none().font_weight(FontWeight::BOLD).child(word)),
+                    .child(div().flex_none().font_weight(weight::NAME).child(word)),
             )
             // The link's own sentence: model, firmware, address, or why it cannot connect.
             .when(!model.console_description.is_empty(), |card| {
                 card.child(
                     div()
                         .text_size(px(text::CAPTION))
-                        .line_height(px(text::CAPTION * 1.4))
+                        .line_height(px(text::CAPTION * text::LEADING))
                         .text_color(color::TEXT_MUTED)
                         .child(SharedString::from(model.console_description.clone())),
                 )
@@ -861,7 +867,7 @@ impl SetupView {
                             .flex_1()
                             .min_w_0()
                             .text_size(px(text::BODY))
-                            .line_height(px(text::BODY * 1.4))
+                            .line_height(px(text::BODY * text::LEADING))
                             .child(SharedString::from(headline)),
                     )
                     .child(if search.searching {
@@ -970,7 +976,8 @@ fn running_rate_chip(current: Option<u32>) -> Div {
         .rounded(px(radius::PILL))
         .border_1()
         .text_size(px(text::CAPTION))
-        .font_weight(FontWeight::BOLD)
+        .line_height(px(text::caps_line(text::CAPTION, space::S5 - 2.0)))
+        .font_weight(weight::STRONG)
         .whitespace_nowrap();
     match current {
         Some(hz) => chip
@@ -1041,7 +1048,7 @@ fn found_row(index: usize, found: &DiscoveredConsole) -> Stateful<Div> {
                 .child(
                     div()
                         .text_size(px(text::LABEL))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(weight::NAME)
                         .child(SharedString::from(title)),
                 )
                 .when(!details.is_empty(), |col| {
@@ -1057,7 +1064,7 @@ fn found_row(index: usize, found: &DiscoveredConsole) -> Stateful<Div> {
             div()
                 .flex_none()
                 .text_size(px(text::BODY))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(weight::NAME)
                 .text_color(color::ACCENT)
                 .child("Connect"),
         )
@@ -1089,12 +1096,15 @@ fn preflight_row(check: &PreflightCheck) -> Div {
         .border_color(color::BORDER)
         .child(icon(status_icon, size::ICON, tone.on_surface()))
         .child(
-            numeric(word)
+            div()
                 .flex_none()
-                .w(px(space::S7))
+                .w(px(space::S7 + space::S2))
+                .whitespace_nowrap()
                 .text_size(px(text::BODY))
-                .font_weight(FontWeight::BOLD)
-                .text_color(tone.on_surface()),
+                .font_family(font::CAPS)
+                .font_weight(weight::STRONG)
+                .text_color(tone.on_surface())
+                .child(word),
         )
         .child(
             div()
@@ -1105,7 +1115,7 @@ fn preflight_row(check: &PreflightCheck) -> Div {
                 .child(
                     div()
                         .text_size(px(text::BODY))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(weight::NAME)
                         .child(SharedString::from(check.name.clone())),
                 )
                 .child(
@@ -1115,6 +1125,16 @@ fn preflight_row(check: &PreflightCheck) -> Div {
                         .child(SharedString::from(check.detail.clone())),
                 ),
         )
+}
+
+/// Height the toast stack covers above the transport bar, with a little air: nothing
+/// while there are no toasts. A toast is one control high, more when its text wraps.
+fn toast_room(toasts: usize) -> f32 {
+    if toasts == 0 {
+        0.0
+    } else {
+        toasts as f32 * (size::CONTROL_H * 1.5 + space::S2) + space::S3
+    }
 }
 
 impl Render for SetupView {
@@ -1149,6 +1169,9 @@ impl Render for SetupView {
                     .on_click(cx.listener(|this, _, _, cx| this.page(true, cx))),
             );
 
+        // Toasts float over the bottom of the page. Room under every column lets the page
+        // scroll its last buttons (Close device, after a refused open) clear of them.
+        let toast_room = toast_room(model.toasts.len());
         let column = || {
             div()
                 .flex()
@@ -1173,15 +1196,16 @@ impl Render for SetupView {
             .flex_row()
             .items_start()
             .gap(px(space::S3));
+        let room = || div().flex_none().h(px(toast_room));
         let columns = if compact {
             columns
-                .child(column().child(device).child(recording))
-                .child(column().child(console).child(preflight))
+                .child(column().child(device).child(recording).child(room()))
+                .child(column().child(console).child(preflight).child(room()))
         } else {
             columns
-                .child(column().child(device))
-                .child(column().child(recording).child(preflight))
-                .child(column().child(console))
+                .child(column().child(device).child(room()))
+                .child(column().child(recording).child(preflight).child(room()))
+                .child(column().child(console).child(room()))
         };
 
         page_root().child(header).child(columns)

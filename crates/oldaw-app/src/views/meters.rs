@@ -12,9 +12,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Context, Corners, Div, Entity, Font, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, Render, Rgba, SharedString, Subscription, TextRun,
-    Window, canvas, div, fill, font, point, prelude::*, px, quad, size as gsize,
+    App, Bounds, Context, Corners, Div, Entity, Font, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, Render, Rgba, SharedString, Subscription, TextRun, Window, canvas,
+    div, fill, font, point, prelude::*, px, quad, size as gsize,
 };
 use oldaw_core::engine_api::DeviceState;
 use oldaw_core::meter::MeterBallistics;
@@ -28,7 +28,7 @@ use crate::meter_layout::{
     BridgeLayout, NAME_LINE_H, Rect, STRIP_GAP, STRIP_WIDTHS, number_stride,
 };
 use crate::model::AppModel;
-use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
+use crate::theme::{self, color, font as font_token, meter, radius, size, space, text, weight};
 use crate::views::{act, no_device_state, no_session_state};
 
 /// What the canvas needs to know about one track.
@@ -213,8 +213,9 @@ impl MetersView {
             .h(px(size::CONTROL_H))
             .child(
                 div()
+                    .font_family(font_token::DISPLAY)
                     .text_size(px(text::TITLE))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(weight::STRONG)
                     .child("Meters"),
             )
             .child(
@@ -343,14 +344,15 @@ impl MetersView {
                             .items_center()
                             .gap(px(space::S2))
                             .text_size(px(text::LABEL))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(weight::NAME)
                             .child(
                                 numeric(format!("{:02}", index + 1)).text_color(color::TEXT_MUTED),
                             )
                             .child(
                                 div()
                                     .min_w_0()
-                                    .truncate()
+                                    .line_clamp(1)
+                                    .text_ellipsis()
                                     .child(SharedString::from(track.name.clone())),
                             ),
                     )
@@ -639,12 +641,20 @@ pub(crate) fn paint_text(
         .text_system()
         .shape_line(text_value.clone(), px(size_px), &[run], None);
     let width = f32::from(line.width);
+    // Centered text keeps its exact middle (GPUI places glyphs on quarter pixels across);
+    // the others start on a whole pixel.
     let x = match align {
-        Align::Left => anchor_x,
+        Align::Left => anchor_x.round(),
         Align::Center => anchor_x - width / 2.0,
-        Align::Right => anchor_x - width,
+        Align::Right => (anchor_x - width).round(),
     };
-    line.paint(point(px(x.round()), px(top)), px(line_h), window, cx)
+    // GPUI puts the baseline at top + (line_h - ascent - descent) / 2 + ascent and rounds it
+    // down to its grid; move it to the nearest grid line instead, so that a label in a badge
+    // is not lifted.
+    let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent));
+    let baseline = top + (line_h - ascent - descent) / 2.0 + ascent;
+    let top = top + text::snap_baseline(baseline, window.scale_factor()) - baseline;
+    line.paint(point(px(x), px(top)), px(line_h), window, cx)
         .ok();
     width
 }
@@ -732,6 +742,34 @@ fn fit_label_keep_tail(
     fit_label(window, label, font_value, size_px, max_w)
 }
 
+/// Where a word of `len` characters may be hyphenated, best first: nearest the middle, the
+/// longer half first, and never leaving fewer than two letters on either side.
+fn hyphen_points(len: usize) -> Vec<usize> {
+    let mut points: Vec<usize> = (2..=len.saturating_sub(2)).collect();
+    points.sort_by_key(|&k| ((2 * k).abs_diff(len), std::cmp::Reverse(k)));
+    points
+}
+
+/// Split `word` as "head-" / "tail" + `suffix` with both lines within `max_w`, at the best
+/// [`hyphen_points`] that fits. `None` when no split fits.
+fn hyphenate(
+    window: &mut Window,
+    word: &str,
+    suffix: &str,
+    font_value: &Font,
+    size_px: f32,
+    max_w: f32,
+) -> Option<(SharedString, SharedString)> {
+    let chars: Vec<char> = word.chars().collect();
+    hyphen_points(chars.len()).into_iter().find_map(|k| {
+        let head = SharedString::from(format!("{}-", chars[..k].iter().collect::<String>()));
+        let tail = SharedString::from(format!("{}{suffix}", chars[k..].iter().collect::<String>()));
+        (measure(window, &head, font_value, size_px) <= max_w
+            && measure(window, &tail, font_value, size_px) <= max_w)
+            .then_some((head, tail))
+    })
+}
+
 /// Break `label` into at most two lines that fit `max_w`: as many whole words as fit on the
 /// first line, the rest (shortened if necessary) on the second. Stage names are mostly two
 /// words ("Snare Top", "Snare Bot"), so this keeps the distinguishing word visible.
@@ -759,35 +797,27 @@ fn wrap_label(
     }
     let lines = if first_len == words.len() {
         (label.clone(), SharedString::default())
-    } else if first_len == 0 && words.len() == 1 {
-        // One long word: break it across the two lines.
-        let chars: Vec<char> = label.chars().collect();
-        let mut split = 1;
-        for count in 2..chars.len() {
-            let candidate = SharedString::from(chars[..count].iter().collect::<String>());
-            if measure(window, &candidate, font_value, size_px) <= max_w {
-                split = count;
-            } else {
-                break;
-            }
-        }
-        let rest: String = chars[split..].iter().collect();
-        (
-            SharedString::from(chars[..split].iter().collect::<String>()),
-            fit_label(window, &rest, font_value, size_px, max_w),
-        )
+    } else if first_len == 0 {
+        // The first word alone is too wide: hyphenate it near its middle ("Trum-" / "pet",
+        // "Audi-" / "ence L") so that both lines read as parts of a word, rather than
+        // cutting at the last letter that fits ("Trumpe" / "t").
+        let rest = words[1..].join(" ");
+        let suffix = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(" {rest}")
+        };
+        hyphenate(window, words[0], &suffix, font_value, size_px, max_w).unwrap_or_else(|| {
+            (
+                fit_label(window, words[0], font_value, size_px, max_w),
+                fit_label_keep_tail(window, rest.trim(), font_value, size_px, max_w),
+            )
+        })
     } else {
-        // The first line takes the words that fit, or a shortened first word.
-        let first_len = first_len.max(1);
+        // The first line takes the words that fit.
         let rest = words[first_len..].join(" ");
         (
-            fit_label(
-                window,
-                &words[..first_len].join(" "),
-                font_value,
-                size_px,
-                max_w,
-            ),
+            SharedString::from(words[..first_len].join(" ")),
             fit_label_keep_tail(window, &rest, font_value, size_px, max_w),
         )
     };
@@ -820,8 +850,9 @@ impl BridgePaint<'_> {
         };
         let ui = font(font_token::UI);
         let ui_bold = font(font_token::UI).bold();
-        let mono_bold = font(font_token::MONO).bold();
-        let mono = font(font_token::MONO);
+        let caps_bold = font(font_token::CAPS).bold();
+        let numbers_bold = font_token::numbers().bold();
+        let numbers = font_token::numbers();
         let layout = &self.layout;
         let count = self.range.len();
         if count == 0 {
@@ -1006,7 +1037,7 @@ impl BridgePaint<'_> {
                     window,
                     cx,
                     &label,
-                    &mono,
+                    &numbers,
                     text::CAPTION,
                     color::TEXT_MUTED,
                     ox + layout.scale_w - space::S2,
@@ -1022,18 +1053,23 @@ impl BridgePaint<'_> {
         let widest_number = self
             .strips
             .last()
-            .map(|s| measure(window, &s.number, &mono_bold, text::CAPTION))
+            .map(|s| measure(window, &s.number, &numbers_bold, text::CAPTION))
             .unwrap_or(0.0);
         let stride = number_stride(widest_number, layout.pitch);
         for slot in 0..count {
             let index = self.range.start + slot;
             let strip = &self.strips[index];
             let parts = layout.strip_parts(slot);
-            let center = ox + parts.header.x + parts.header.w / 2.0;
+            // Labels are centered on the pixel-snapped boxes they sit in, as painted above.
+            let center = (snap(ox + parts.header.x) + snap(ox + parts.header.right())) / 2.0;
+            let snapped_v = |y: f32, h: f32| {
+                let top = snap(oy + y);
+                (top, snap(oy + y + h) - top)
+            };
             if index.is_multiple_of(stride) {
                 // A number wider than its chip gets a backing in the chip's colour, so that
                 // its outer digits are not lost in the gap between chips.
-                let number_w = measure(window, &strip.number, &mono_bold, text::CAPTION);
+                let number_w = measure(window, &strip.number, &numbers_bold, text::CAPTION);
                 if number_w > parts.header.w {
                     let w = number_w + 4.0;
                     window.paint_quad(quad(
@@ -1052,30 +1088,35 @@ impl BridgePaint<'_> {
                     window,
                     cx,
                     &strip.number,
-                    &mono_bold,
+                    &numbers_bold,
                     text::CAPTION,
                     strip.on_color,
                     center,
-                    oy + parts.header.y,
-                    parts.header.h,
+                    snapped_v(parts.header.y, parts.header.h).0,
+                    snapped_v(parts.header.y, parts.header.h).1,
                     Align::Center,
                 );
             }
             if strip.clip && parts.well.w >= meter::CLIP_TEXT_MIN_W {
+                let (top, h) = snapped_v(parts.well.y, meter::CLIP_BLOCK_H.min(parts.well.h));
                 paint_text(
                     window,
                     cx,
                     &SharedString::from("CLIP"),
-                    &ui_bold,
+                    &caps_bold,
                     text::CAPTION,
                     color::ON_METER_CLIP,
                     center,
-                    oy + parts.well.y,
-                    meter::CLIP_BLOCK_H.min(parts.well.h),
+                    top,
+                    h,
                     Align::Center,
                 );
             }
             if strip.armed {
+                // The badge is narrower than the strip and centered in it (see above).
+                let w = (parts.badge.w - 4.0).clamp(12.0, 24.0);
+                let x = parts.badge.x + (parts.badge.w - w) / 2.0;
+                let (top, h) = snapped_v(parts.badge.y + 1.0, parts.badge.h - 2.0);
                 paint_text(
                     window,
                     cx,
@@ -1083,9 +1124,9 @@ impl BridgePaint<'_> {
                     &ui_bold,
                     text::CAPTION,
                     color::ON_RECORD,
-                    center,
-                    oy + parts.badge.y,
-                    parts.badge.h,
+                    (snap(ox + x) + snap(ox + x + w)) / 2.0,
+                    top,
+                    h,
                     Align::Center,
                 );
             }
@@ -1120,5 +1161,21 @@ impl BridgePaint<'_> {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hyphen_points;
+
+    #[test]
+    fn words_are_hyphenated_near_the_middle_with_two_letters_each_side() {
+        // "Trumpet": "Trum-" / "pet" first, then "Tru-" / "mpet".
+        assert_eq!(hyphen_points(7)[..2], [4, 3]);
+        // "Trombone": "Trom-" / "bone".
+        assert_eq!(hyphen_points(8)[0], 4);
+        // Never one letter alone on either line.
+        assert!(hyphen_points(7).iter().all(|&k| (2..=5).contains(&k)));
+        assert!(hyphen_points(3).is_empty());
     }
 }

@@ -488,8 +488,10 @@ impl Service {
                     Severity::Warning,
                     AlertKind::SampleRateMismatch,
                     format!(
-                        "The session is {session_rate} Hz but {name} was asked to run at {rate} \
-                         Hz. Open the device at {session_rate} Hz, or create a session at {rate} Hz."
+                        "The session is {session} but {name} was asked to run at {asked}. Open \
+                         the device at {session}, or create a session at {asked}.",
+                        session = oldaw_core::khz(session_rate),
+                        asked = oldaw_core::khz(rate),
                     ),
                 );
                 return;
@@ -521,9 +523,11 @@ impl Service {
                 Severity::Warning,
                 AlertKind::SampleRateMismatch,
                 format!(
-                    "{name} is running at {current} Hz but {rate} Hz was requested. OpenLiveDAW \
-                     does not change a device's sample rate: use a {current} Hz session, or set \
-                     the console / network clock to {rate} Hz."
+                    "{name} is running at {current} but {asked} was requested. OpenLiveDAW \
+                     does not change a device's sample rate: use a {current} session, or set \
+                     the console / network clock to {asked}.",
+                    current = oldaw_core::khz(current),
+                    asked = oldaw_core::khz(rate),
                 ),
             );
             return;
@@ -533,8 +537,9 @@ impl Service {
                 Severity::Warning,
                 AlertKind::SampleRateMismatch,
                 format!(
-                    "{name} does not support {rate} Hz. Choose one of the rates the device \
-                     offers, or use another device."
+                    "{name} does not support {}. Choose one of the rates the device \
+                     offers, or use another device.",
+                    oldaw_core::khz(rate)
                 ),
             );
             return;
@@ -640,9 +645,11 @@ impl Service {
                     Severity::Warning,
                     AlertKind::SampleRateMismatch,
                     format!(
-                        "{name} opened at {actual} Hz instead of the requested {rate} Hz, so it \
+                        "{name} opened at {actual} instead of the requested {asked}, so it \
                          was closed again. Match the session to the device's rate or change the \
-                         console / network clock."
+                         console / network clock.",
+                        actual = oldaw_core::khz(actual),
+                        asked = oldaw_core::khz(rate),
                     ),
                 );
                 return;
@@ -1038,10 +1045,11 @@ impl Service {
                 Severity::Warning,
                 AlertKind::SampleRateMismatch,
                 format!(
-                    "The session is {session_rate} Hz but the open audio device runs at {} Hz. \
-                     Recording is refused until they match: reopen the device at {session_rate} \
-                     Hz or use a {} Hz session.",
-                    dev.sample_rate, dev.sample_rate
+                    "The session is {session} but the open audio device runs at {device}. \
+                     Recording is refused until they match: reopen the device at {session} or \
+                     use a {device} session.",
+                    session = oldaw_core::khz(session_rate),
+                    device = oldaw_core::khz(dev.sample_rate),
                 ),
             );
         }
@@ -1197,10 +1205,10 @@ impl Service {
                 Severity::Warning,
                 AlertKind::SampleRateMismatch,
                 format!(
-                    "Cannot record: the session is {} Hz but {name} runs at {} Hz. Reopen the \
+                    "Cannot record: the session is {} but {name} runs at {}. Reopen the \
                      device at the session's rate or use a session at the device's rate.",
-                    session.sample_rate.hz(),
-                    dev.sample_rate
+                    session.sample_rate,
+                    oldaw_core::khz(dev.sample_rate)
                 ),
             );
             return;
