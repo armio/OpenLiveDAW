@@ -641,12 +641,20 @@ pub(crate) fn paint_text(
         .text_system()
         .shape_line(text_value.clone(), px(size_px), &[run], None);
     let width = f32::from(line.width);
+    // Centered text keeps its exact middle (GPUI places glyphs on quarter pixels across);
+    // the others start on a whole pixel.
     let x = match align {
-        Align::Left => anchor_x,
+        Align::Left => anchor_x.round(),
         Align::Center => anchor_x - width / 2.0,
-        Align::Right => anchor_x - width,
+        Align::Right => (anchor_x - width).round(),
     };
-    line.paint(point(px(x.round()), px(top)), px(line_h), window, cx)
+    // GPUI puts the baseline at top + (line_h - ascent - descent) / 2 + ascent and rounds it
+    // down to its grid; move it to the nearest grid line instead, so that a label in a badge
+    // is not lifted.
+    let (ascent, descent) = (f32::from(line.ascent), f32::from(line.descent));
+    let baseline = top + (line_h - ascent - descent) / 2.0 + ascent;
+    let top = top + text::snap_baseline(baseline, window.scale_factor()) - baseline;
+    line.paint(point(px(x), px(top)), px(line_h), window, cx)
         .ok();
     width
 }
@@ -1052,7 +1060,12 @@ impl BridgePaint<'_> {
             let index = self.range.start + slot;
             let strip = &self.strips[index];
             let parts = layout.strip_parts(slot);
-            let center = ox + parts.header.x + parts.header.w / 2.0;
+            // Labels are centered on the pixel-snapped boxes they sit in, as painted above.
+            let center = (snap(ox + parts.header.x) + snap(ox + parts.header.right())) / 2.0;
+            let snapped_v = |y: f32, h: f32| {
+                let top = snap(oy + y);
+                (top, snap(oy + y + h) - top)
+            };
             if index.is_multiple_of(stride) {
                 // A number wider than its chip gets a backing in the chip's colour, so that
                 // its outer digits are not lost in the gap between chips.
@@ -1079,12 +1092,13 @@ impl BridgePaint<'_> {
                     text::CAPTION,
                     strip.on_color,
                     center,
-                    oy + parts.header.y,
-                    parts.header.h,
+                    snapped_v(parts.header.y, parts.header.h).0,
+                    snapped_v(parts.header.y, parts.header.h).1,
                     Align::Center,
                 );
             }
             if strip.clip && parts.well.w >= meter::CLIP_TEXT_MIN_W {
+                let (top, h) = snapped_v(parts.well.y, meter::CLIP_BLOCK_H.min(parts.well.h));
                 paint_text(
                     window,
                     cx,
@@ -1093,12 +1107,16 @@ impl BridgePaint<'_> {
                     text::CAPTION,
                     color::ON_METER_CLIP,
                     center,
-                    oy + parts.well.y,
-                    meter::CLIP_BLOCK_H.min(parts.well.h),
+                    top,
+                    h,
                     Align::Center,
                 );
             }
             if strip.armed {
+                // The badge is narrower than the strip and centered in it (see above).
+                let w = (parts.badge.w - 4.0).clamp(12.0, 24.0);
+                let x = parts.badge.x + (parts.badge.w - w) / 2.0;
+                let (top, h) = snapped_v(parts.badge.y + 1.0, parts.badge.h - 2.0);
                 paint_text(
                     window,
                     cx,
@@ -1106,9 +1124,9 @@ impl BridgePaint<'_> {
                     &ui_bold,
                     text::CAPTION,
                     color::ON_RECORD,
-                    center,
-                    oy + parts.badge.y,
-                    parts.badge.h,
+                    (snap(ox + x) + snap(ox + x + w)) / 2.0,
+                    top,
+                    h,
                     Align::Center,
                 );
             }

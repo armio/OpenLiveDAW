@@ -252,6 +252,34 @@ pub mod text {
     pub const LEADING: f32 = 1.45;
     /// Line height of headings and of labels that may wrap to a second line.
     pub const LEADING_TIGHT: f32 = 1.25;
+
+    /// How far the middle of Inter's capitals and figures is above the baseline, in em:
+    /// (ascender - descender) / 2 = (1984 - 494) / 2 / 2048. Inter is drawn so that this is
+    /// also the middle of its line box (ascender - cap height = descender).
+    const CAPS_MIDDLE_EM: f32 = 0.363_77;
+
+    /// Where GPUI can put a baseline, in device pixels: it rounds a baseline down to a whole
+    /// pixel on Linux and Windows, and to a quarter of one on macOS.
+    const BASELINE_STEPS_PER_PX: f32 = if cfg!(target_os = "macos") { 4.0 } else { 1.0 };
+
+    /// `baseline` (in logical pixels) moved to the nearest place GPUI can draw it, plus a
+    /// hair so that GPUI's rounding down keeps it there. Rounded down instead, a short label
+    /// in capitals or figures sits up to a pixel above the middle of its badge on Linux.
+    pub fn snap_baseline(baseline: f32, scale: f32) -> f32 {
+        let steps = scale * BASELINE_STEPS_PER_PX;
+        ((baseline * steps).round() + 0.05) / steps
+    }
+
+    /// Line height for a short label (capitals, figures) in a box of its own, such as a
+    /// badge, a chip or a header cell: close to `box_h`, it puts the middle of the capitals
+    /// as near the middle of the box as GPUI's baseline grid allows. Give the text's box the
+    /// height `box_h` (its content height, inside any border) and this line height. Assumes
+    /// a Retina screen on macOS and 1x elsewhere; elsewhere it is only less exact.
+    pub fn caps_line(size: f32, box_h: f32) -> f32 {
+        let middle = size * CAPS_MIDDLE_EM;
+        let scale = if cfg!(target_os = "macos") { 2.0 } else { 1.0 };
+        2.0 * (snap_baseline(box_h / 2.0 + middle, scale) - middle)
+    }
 }
 
 /// Font families and features.
@@ -336,6 +364,28 @@ pub mod timing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapped_baselines_land_on_the_grid_near_the_middle() {
+        for (size, box_h) in [
+            (text::CAPTION, 14.0),
+            (text::CAPTION, 40.0),
+            (text::BODY, 32.0),
+        ] {
+            let line = text::caps_line(size, box_h);
+            assert!((line - box_h).abs() <= 1.0, "{size} in {box_h}: {line}");
+            // GPUI: baseline = top + (line - ascent - descent) / 2 + ascent.
+            let baseline = line / 2.0 + size * 0.363_77;
+            let steps = if cfg!(target_os = "macos") { 8.0 } else { 1.0 };
+            assert_eq!(
+                (baseline * steps).floor(),
+                (baseline * steps).round(),
+                "{size} in {box_h}"
+            );
+        }
+        assert_eq!(text::snap_baseline(11.73, 1.0).floor(), 12.0);
+        assert_eq!(text::snap_baseline(12.2, 1.0).floor(), 12.0);
+    }
 
     #[test]
     fn labels_in_capitals_use_the_tracked_font() {

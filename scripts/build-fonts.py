@@ -11,8 +11,9 @@ GPUI loads static faces only:
 
 Small capitals clump together at caption sizes; they need a little space between
 letters (tracking). GPUI has no letter-spacing, so Inter Caps is Inter with
-0.06 em added after every glyph, like CSS letter-spacing; the app uses it only
-for short all-caps labels (ARM, MUTE, SOLO, CLIP, PLAYHEAD, the transport).
+0.06 em added to every glyph, like CSS letter-spacing but split evenly before and
+after each letter, so that a word stays centered in its box. The app uses it only for
+short all-caps labels (ARM, MUTE, SOLO, CLIP, PLAYHEAD, the transport).
 
 Two of Inter's alternates are made the default glyphs, so that no letter can be
 mistaken for another, on every platform and without OpenType features at run time:
@@ -128,12 +129,29 @@ def subset_font(font: TTFont) -> None:
 
 
 def track(font: TTFont, em: float) -> None:
-    """Add `em` after every glyph that has a width (marks stay at zero)."""
+    """Add `em` of space to every glyph that has a width, half before it and half after.
+
+    CSS letter-spacing puts all of it after each letter, which leaves a tracked word off
+    center in its box by half the spacing. Here every outline moves right by half, so a
+    word keeps equal space at both ends. Composite glyphs (accented letters) are built from
+    the moved outlines and move with them; marks keep their zero width and move with the
+    letters they attach to.
+    """
     extra = round(em * font["head"].unitsPerEm)
+    before = extra // 2
+    glyf = font["glyf"]
     metrics = font["hmtx"].metrics
-    for glyph, (advance, lsb) in metrics.items():
-        if advance > 0:
-            metrics[glyph] = (advance + extra, lsb)
+    for name in font.getGlyphOrder():
+        glyph = glyf[name]
+        if glyph.numberOfContours > 0:
+            glyph.coordinates.translate((before, 0))
+    for name in font.getGlyphOrder():
+        glyph = glyf[name]
+        advance, lsb = metrics[name]
+        if glyph.numberOfContours != 0:
+            glyph.recalcBounds(glyf)
+            lsb = glyph.xMin
+        metrics[name] = (advance + extra if advance > 0 else advance, lsb)
     font["hhea"].advanceWidthMax += extra
 
 

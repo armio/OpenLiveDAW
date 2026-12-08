@@ -55,6 +55,9 @@ const FOLLOW_BUTTON_COMPACT_W: f32 = 160.0;
 const HEAD_METER_H: f32 = 6.0;
 /// The chevron under the number of a track's colour chip (it marks the chip as a button).
 const CHIP_CHEVRON: f32 = 14.0;
+/// Height of the CLIP tag above a track name. Odd, so that 13 px capitals can sit within a
+/// quarter pixel of its middle on a 1x screen.
+const CLIP_TAG_H: f32 = 15.0;
 /// Space between a clip and the edges of its lane.
 const CLIP_INSET: f32 = 3.0;
 /// A clip narrower than this shows no label.
@@ -1099,10 +1102,11 @@ impl ArrangeView {
                             .rounded(px(2.0))
                             .bg(color::METER_CLIP)
                             .text_color(color::ON_METER_CLIP)
+                            .h(px(CLIP_TAG_H))
                             .text_size(px(text::CAPTION))
                             .font_family(font_token::CAPS)
                             .font_weight(weight::STRONG)
-                            .line_height(px(text::CAPTION + 1.0))
+                            .line_height(px(text::caps_line(text::CAPTION, CLIP_TAG_H)))
                             .child("CLIP"),
                     ),
                 )
@@ -1569,6 +1573,7 @@ fn head_state(width: f32, on: bool, (fill, on_fill): ToggleFill) -> Div {
         .bg(bg)
         .text_color(fg)
         .text_size(px(text::CAPTION))
+        .line_height(px(text::caps_line(text::CAPTION, size::HIT_MIN - 4.0)))
         .font_family(font_token::CAPS)
         .font_weight(weight::STRONG)
 }
