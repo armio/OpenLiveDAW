@@ -23,7 +23,7 @@ use crate::components::{
 use crate::format;
 use crate::model::actions::{CONSOLE_PROTOCOLS, ConsoleOption, PRE_RECORD_MAX_SECS};
 use crate::model::{AppModel, Dialog};
-use crate::theme::{color, radius, size, space, text, weight};
+use crate::theme::{color, font, radius, size, space, text, weight};
 use crate::views::{act, page_root};
 
 /// Buffer sizes offered by the stepper.
@@ -455,6 +455,7 @@ impl SetupView {
                                         div()
                                             .flex_none()
                                             .text_size(px(text::CAPTION))
+                                            .font_family(font::CAPS)
                                             .font_weight(weight::STRONG)
                                             .text_color(color::PLAY)
                                             .child("OPEN"),
@@ -1094,12 +1095,15 @@ fn preflight_row(check: &PreflightCheck) -> Div {
         .border_color(color::BORDER)
         .child(icon(status_icon, size::ICON, tone.on_surface()))
         .child(
-            numeric(word)
+            div()
                 .flex_none()
-                .w(px(space::S7))
+                .w(px(space::S7 + space::S2))
+                .whitespace_nowrap()
                 .text_size(px(text::BODY))
-                .font_weight(weight::NAME)
-                .text_color(tone.on_surface()),
+                .font_family(font::CAPS)
+                .font_weight(weight::STRONG)
+                .text_color(tone.on_surface())
+                .child(word),
         )
         .child(
             div()

@@ -156,6 +156,7 @@ impl Render for ClockView {
                         div()
                             .text_size(px(text::BODY))
                             .line_height(px(text::BODY + space::S1))
+                            .font_family(font::CAPS)
                             .font_weight(weight::STRONG)
                             .text_color(if recording {
                                 color::RECORD_LIVE

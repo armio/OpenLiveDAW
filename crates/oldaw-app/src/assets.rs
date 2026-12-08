@@ -303,7 +303,7 @@ impl AssetSource for Assets {
     }
 }
 
-/// The bundled UI fonts (Inter and Inter Display, SIL Open Font License 1.1; see
+/// The bundled UI fonts (Inter, Inter Display and Inter Caps, SIL Open Font License 1.1; see
 /// `assets/fonts/OFL.txt` and `scripts/build-fonts.py`).
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
@@ -314,6 +314,8 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-Regular.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-SemiBold.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterCaps-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterCaps-Bold.ttf")),
     ]
 }
 
@@ -341,7 +343,7 @@ mod tests {
     #[test]
     fn the_bundled_fonts_are_truetype_files() {
         let fonts = fonts();
-        assert_eq!(fonts.len(), 7);
+        assert_eq!(fonts.len(), 9);
         for font in fonts {
             assert_eq!(&font[..4], &[0, 1, 0, 0], "not a TrueType font");
             assert!(font.len() > 50_000);

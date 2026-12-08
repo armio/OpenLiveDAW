@@ -842,6 +842,7 @@ impl BridgePaint<'_> {
         };
         let ui = font(font_token::UI);
         let ui_bold = font(font_token::UI).bold();
+        let caps_bold = font(font_token::CAPS).bold();
         let numbers_bold = font_token::numbers().bold();
         let numbers = font_token::numbers();
         let layout = &self.layout;
@@ -1088,7 +1089,7 @@ impl BridgePaint<'_> {
                     window,
                     cx,
                     &SharedString::from("CLIP"),
-                    &ui_bold,
+                    &caps_bold,
                     text::CAPTION,
                     color::ON_METER_CLIP,
                     center,

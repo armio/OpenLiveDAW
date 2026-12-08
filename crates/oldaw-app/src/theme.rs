@@ -137,7 +137,7 @@ pub mod meter {
     /// Height of the clip latch block at the top of a meter.
     pub const CLIP_BLOCK_H: f32 = 18.0;
     /// Minimum meter width at which the word "CLIP" is drawn inside the block.
-    pub const CLIP_TEXT_MIN_W: f32 = 38.0;
+    pub const CLIP_TEXT_MIN_W: f32 = 40.0;
     /// Minimum width of one strip in the meter bridge.
     pub const STRIP_MIN_W: f32 = 28.0;
     /// Widest a strip is allowed to grow.
@@ -271,12 +271,31 @@ pub mod font {
     /// Inter's cut for large sizes (tighter spacing, finer detail), for text of 22 px and more:
     /// the clock, the timecode, view and dialog titles. Regular, semibold and bold only.
     pub const DISPLAY: &str = "Inter Display";
+    /// Inter with 0.06 em between letters, for short all-caps labels (ARM, MUTE, SOLO, CLIP,
+    /// PLAYHEAD, the transport): capitals at small sizes clump together without it. GPUI has
+    /// no letter-spacing, so the spacing is built into the font. Medium and bold only.
+    pub const CAPS: &str = "Inter Caps";
 
     /// Tabular (equal-width) figures: numbers that change (clock, timecode, levels, disk
     /// time) keep their width, so nothing beside them moves. Inter's figures are
     /// proportional by default.
     pub fn tabular() -> FontFeatures {
         FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+    }
+
+    /// The family for a control's label: Inter Caps for a word in capitals (at least two
+    /// letters, none lowercase: "MUTE", "REC"), Inter for anything else.
+    pub fn for_label(label: &str) -> &'static str {
+        let mut capitals = 0;
+        for c in label.chars() {
+            if c.is_lowercase() {
+                return UI;
+            }
+            if c.is_uppercase() {
+                capitals += 1;
+            }
+        }
+        if capitals >= 2 { CAPS } else { UI }
     }
 
     /// The UI font with tabular figures, for numbers painted on a canvas.
@@ -317,6 +336,16 @@ pub mod timing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_in_capitals_use_the_tracked_font() {
+        for label in ["MUTE", "REC", "+ MARKER", "TAKE 3 ELAPSED"] {
+            assert_eq!(font::for_label(label), font::CAPS, "{label}");
+        }
+        for label in ["Arm all", "48 kHz", "R", "Loop start", ""] {
+            assert_eq!(font::for_label(label), font::UI, "{label}");
+        }
+    }
 
     fn luminance(c: Rgba) -> f32 {
         let f = |v: f32| {

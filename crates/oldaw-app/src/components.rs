@@ -287,6 +287,7 @@ impl RenderOnce for Button {
             self.icon_color.unwrap_or(colors.fg)
         };
         let pressed = colors.pressed;
+        let family = self.label.as_ref().map_or(font::UI, |l| font::for_label(l));
 
         let mut root: Stateful<Div> = div()
             .id(self.id)
@@ -305,6 +306,7 @@ impl RenderOnce for Button {
             .bg(colors.bg)
             .text_color(colors.fg)
             .text_size(px(label_px))
+            .font_family(family)
             .font_weight(weight::CONTROL)
             .whitespace_nowrap();
         root = match width {
@@ -491,6 +493,7 @@ impl RenderOnce for Toggle {
             .bg(bg)
             .text_color(fg)
             .text_size(px(label_px))
+            .font_family(font::for_label(&label))
             .font_weight(weight::CONTROL)
             .whitespace_nowrap();
         root = match width {
@@ -593,6 +596,7 @@ impl RenderOnce for Chip {
             .bg(bg)
             .text_color(fg)
             .text_size(px(text::BODY))
+            .font_family(font::for_label(&self.label))
             .font_weight(weight::STRONG)
             .whitespace_nowrap()
             .children(self.icon.map(|i| icon(i, size::ICON_SM, fg)))
@@ -974,6 +978,7 @@ impl RenderOnce for BannerBar {
             .child(
                 div()
                     .flex_none()
+                    .font_family(font::CAPS)
                     .font_weight(weight::STRONG)
                     .text_size(px(text::LABEL))
                     .child(word),

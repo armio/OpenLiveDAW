@@ -1043,13 +1043,9 @@ impl ArrangeView {
             clip: clipped,
         };
         let compact = geometry.header_w < arrange::HEADER_W;
-        let toggle_w = match (compact, select_mode) {
-            (true, false) => 48.0,
-            (false, false) => 52.0,
-            // Select mode adds the checkbox; the state cells are not buttons there, so
-            // they give up a little width to the name.
-            (_, true) => 46.0,
-        };
+        // Wide enough for MUTE in Inter Caps with a little air at each side. Select mode adds
+        // the checkbox; the state cells are not buttons there, so they take the compact width.
+        let toggle_w = if compact || select_mode { 48.0 } else { 52.0 };
 
         // The colour chip: the track number on the track colour (text in black or white,
         // whichever reads better). In the normal mode it is a button that opens the Track
@@ -1104,6 +1100,7 @@ impl ArrangeView {
                             .bg(color::METER_CLIP)
                             .text_color(color::ON_METER_CLIP)
                             .text_size(px(text::CAPTION))
+                            .font_family(font_token::CAPS)
                             .font_weight(weight::STRONG)
                             .line_height(px(text::CAPTION + 1.0))
                             .child("CLIP"),
@@ -1572,6 +1569,7 @@ fn head_state(width: f32, on: bool, (fill, on_fill): ToggleFill) -> Div {
         .bg(bg)
         .text_color(fg)
         .text_size(px(text::CAPTION))
+        .font_family(font_token::CAPS)
         .font_weight(weight::STRONG)
 }
 
@@ -1667,6 +1665,7 @@ fn paint_arrange(
     };
     let ui = font(font_token::UI);
     let ui_bold = font(font_token::UI).bold();
+    let caps_bold = font(font_token::CAPS).bold();
     let numbers = font_token::numbers();
     let caption_line = text::CAPTION + 5.0;
     let (ruler_h, strip_h) = (arrange::RULER_H, arrange::LOOP_STRIP_H);
@@ -1904,13 +1903,13 @@ fn paint_arrange(
                     let room = xb.min(lane_w) - handle_w - space::S2 - text_x;
                     let label = [word, short]
                         .into_iter()
-                        .find(|l| measure(window, l, &ui_bold, text::CAPTION) <= room);
+                        .find(|l| measure(window, l, &caps_bold, text::CAPTION) <= room);
                     if let Some(label) = label {
                         paint_text(
                             window,
                             cx,
                             &label,
-                            &ui_bold,
+                            &caps_bold,
                             text::CAPTION,
                             color::TEXT,
                             ox + text_x,
@@ -1932,7 +1931,7 @@ fn paint_arrange(
                         window,
                         cx,
                         &SharedString::from("LOOP START"),
-                        &ui_bold,
+                        &caps_bold,
                         text::CAPTION,
                         color::ACCENT,
                         ox + xa + space::S2,
@@ -1976,7 +1975,7 @@ fn paint_arrange(
                     window,
                     cx,
                     &SharedString::from("LOOP"),
-                    &ui_bold,
+                    &caps_bold,
                     text::CAPTION,
                     color::TEXT_MUTED,
                     ox + space::S3,
@@ -2090,7 +2089,7 @@ fn paint_arrange(
                     window,
                     cx,
                     &SharedString::from("REC"),
-                    &ui_bold,
+                    &caps_bold,
                     text::CAPTION,
                     color::RECORD_LIVE,
                     ox + x - space::S2,

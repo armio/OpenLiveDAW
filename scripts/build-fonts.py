@@ -7,6 +7,12 @@ GPUI loads static faces only:
 
   Inter          opsz 14, weights 400 500 600 700   text, controls, labels
   Inter Display  opsz 32, weights 400 600 700       clock, timecode, titles
+  Inter Caps     opsz 14, weights 500 700, tracked  short all-caps labels
+
+Small capitals clump together at caption sizes; they need a little space between
+letters (tracking). GPUI has no letter-spacing, so Inter Caps is Inter with
+0.06 em added after every glyph, like CSS letter-spacing; the app uses it only
+for short all-caps labels (ARM, MUTE, SOLO, CLIP, PLAYHEAD, the transport).
 
 Two of Inter's alternates are made the default glyphs, so that no letter can be
 mistaken for another, on every platform and without OpenType features at run time:
@@ -46,6 +52,9 @@ DISPLAY_OPSZ = 32
 STYLES = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
 TEXT_WEIGHTS = (400, 500, 600, 700)
 DISPLAY_WEIGHTS = (400, 600, 700)
+CAPS_WEIGHTS = (500, 700)
+# Tracking of Inter Caps, in em.
+CAPS_TRACKING = 0.06
 
 # Characters the app can show: Basic Latin, Latin-1, Latin Extended-A, general
 # punctuation (dashes, ellipsis, en space, bullets), super/subscripts, currency, letter-like
@@ -118,13 +127,30 @@ def subset_font(font: TTFont) -> None:
     subsetter.subset(font)
 
 
-def cut(variable: bytes, opsz: int, weight: int, family: str) -> TTFont:
+def track(font: TTFont, em: float) -> None:
+    """Add `em` after every glyph that has a width (marks stay at zero)."""
+    extra = round(em * font["head"].unitsPerEm)
+    metrics = font["hmtx"].metrics
+    for glyph, (advance, lsb) in metrics.items():
+        if advance > 0:
+            metrics[glyph] = (advance + extra, lsb)
+    font["hhea"].advanceWidthMax += extra
+
+
+def cut(
+    variable: bytes, opsz: int, weight: int, family: str, tracking: float = 0.0
+) -> TTFont:
     font = TTFont(io.BytesIO(variable))
     font = instancer.instantiateVariableFont(font, {"opsz": opsz, "wght": weight})
     font["OS/2"].usWeightClass = weight
     freeze_alternates(font)
     subset_font(font)
+    if tracking:
+        track(font, tracking)
     set_names(font, family, STYLES[weight])
+    # Keep the upstream dates, so that a rebuild of the same source gives the same bytes.
+    font["head"].modified = font["head"].created
+    font.recalcTimestamp = False
     return font
 
 
@@ -143,6 +169,10 @@ def main() -> None:
     for weight in DISPLAY_WEIGHTS:
         path = OUT / f"InterDisplay-{STYLES[weight]}.ttf"
         cut(variable, DISPLAY_OPSZ, weight, "Inter Display").save(path)
+        print(f"{path.name}: {path.stat().st_size // 1024} KB")
+    for weight in CAPS_WEIGHTS:
+        path = OUT / f"InterCaps-{STYLES[weight]}.ttf"
+        cut(variable, TEXT_OPSZ, weight, "Inter Caps", CAPS_TRACKING).save(path)
         print(f"{path.name}: {path.stat().st_size // 1024} KB")
     (OUT / "OFL.txt").write_bytes(fetch(LICENSE))
     print(f"sha256 of the variable font: {digest}")
