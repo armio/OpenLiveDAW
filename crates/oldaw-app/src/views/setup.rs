@@ -976,6 +976,7 @@ fn running_rate_chip(current: Option<u32>) -> Div {
         .rounded(px(radius::PILL))
         .border_1()
         .text_size(px(text::CAPTION))
+        .line_height(px(text::caps_line(text::CAPTION, space::S5 - 2.0)))
         .font_weight(weight::STRONG)
         .whitespace_nowrap();
     match current {

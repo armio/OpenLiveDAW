@@ -1067,6 +1067,7 @@ impl ArrangeView {
         let chip = chip_base().child(
             numeric(format!("{}", index + 1))
                 .text_size(px(text::BODY))
+                .line_height(px(text::caps_line(text::BODY, size::COLOR_CHIP)))
                 .font_weight(weight::STRONG),
         );
         // As a button the chip carries a small chevron: it opens something.
@@ -1075,7 +1076,7 @@ impl ArrangeView {
             .child(
                 numeric(format!("{}", index + 1))
                     .text_size(px(text::BODY))
-                    .line_height(px(text::BODY + 1.0))
+                    .line_height(px(text::caps_line(text::BODY, text::BODY + 1.0)))
                     .font_weight(weight::STRONG),
             )
             .child(icon(

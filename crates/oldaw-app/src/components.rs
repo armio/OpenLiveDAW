@@ -246,6 +246,17 @@ impl Button {
     }
 }
 
+/// Line height of a control's label (see `text::caps_line`): a label beside an icon, or
+/// alone, fills the content box inside the 2 px border; one stacked under an icon gets a
+/// line of its own.
+fn label_line(label_px: f32, height: f32, stacked: bool) -> f32 {
+    if stacked {
+        text::caps_line(label_px, (label_px * text::LEADING).round())
+    } else {
+        text::caps_line(label_px, height - 4.0)
+    }
+}
+
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let colors = self.colors();
@@ -306,6 +317,7 @@ impl RenderOnce for Button {
             .bg(colors.bg)
             .text_color(colors.fg)
             .text_size(px(label_px))
+            .line_height(px(label_line(label_px, height, stacked)))
             .font_family(family)
             .font_weight(weight::CONTROL)
             .whitespace_nowrap();
@@ -493,6 +505,7 @@ impl RenderOnce for Toggle {
             .bg(bg)
             .text_color(fg)
             .text_size(px(label_px))
+            .line_height(px(label_line(label_px, height, stacked)))
             .font_family(font::for_label(&label))
             .font_weight(weight::CONTROL)
             .whitespace_nowrap();
@@ -596,6 +609,7 @@ impl RenderOnce for Chip {
             .bg(bg)
             .text_color(fg)
             .text_size(px(text::BODY))
+            .line_height(px(text::caps_line(text::BODY, space::S6)))
             .font_family(font::for_label(&self.label))
             .font_weight(weight::STRONG)
             .whitespace_nowrap()
