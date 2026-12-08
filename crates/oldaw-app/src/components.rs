@@ -134,7 +134,9 @@ impl Button {
         self
     }
 
-    /// Colour of the icon when it differs from the label (ignored when disabled).
+    /// Color of the icon when it differs from the label, on a neutral or ghost button. A
+    /// solid button (PLAY while playing, RECORD) and a disabled one draw the icon in the
+    /// label's color, so that the icon cannot vanish into the button's own fill.
     pub fn icon_color(mut self, color: Rgba) -> Self {
         self.icon_color = Some(color);
         self
@@ -244,6 +246,14 @@ impl Button {
         }
         colors
     }
+
+    fn icon_tint(&self, colors: &ButtonColors) -> Rgba {
+        let on_surface = matches!(self.variant, ButtonVariant::Neutral | ButtonVariant::Ghost);
+        match self.icon_color {
+            Some(tint) if on_surface && !self.disabled => tint,
+            _ => colors.fg,
+        }
+    }
 }
 
 /// Line height of a control's label (see `text::caps_line`): a label beside an icon, or
@@ -292,11 +302,7 @@ impl RenderOnce for Button {
                 text::CAPTION,
             ),
         };
-        let icon_color = if self.disabled {
-            colors.fg
-        } else {
-            self.icon_color.unwrap_or(colors.fg)
-        };
+        let icon_color = self.icon_tint(&colors);
         let pressed = colors.pressed;
         let family = self.label.as_ref().map_or(font::UI, |l| font::for_label(l));
 
@@ -1364,4 +1370,24 @@ pub fn one_line(content: impl Into<SharedString>) -> Div {
         .line_clamp(1)
         .text_ellipsis()
         .child(content.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_tint_never_matches_a_solid_fill() {
+        // PLAY keeps a green icon while stopped and turns solid green while playing.
+        let stopped = Button::new("play").icon_color(color::PLAY);
+        assert_eq!(stopped.icon_tint(&stopped.colors()), color::PLAY);
+        let playing = Button::new("play")
+            .icon_color(color::PLAY)
+            .variant(ButtonVariant::Play);
+        let colors = playing.colors();
+        assert_eq!(playing.icon_tint(&colors), color::ON_PLAY);
+        assert_ne!(playing.icon_tint(&colors), colors.bg);
+        let disabled = Button::new("play").icon_color(color::PLAY).disabled(true);
+        assert_eq!(disabled.icon_tint(&disabled.colors()), color::TEXT_DISABLED);
+    }
 }
