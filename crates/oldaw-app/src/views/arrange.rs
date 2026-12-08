@@ -27,7 +27,8 @@ use gpui::{
 use oldaw_core::meter::MeterBallistics;
 use oldaw_core::peaks::Peak;
 use oldaw_core::{
-    Frames, Marker, MarkerId, MarkerKind, SampleRate, TakeId, TakeStatus, Track, TrackId,
+    Frames, Marker, MarkerId, MarkerKind, SampleRate, TakeId, TakeStatus, TimelineMode, Track,
+    TrackId,
 };
 
 use crate::arrange_layout::{
@@ -39,7 +40,7 @@ use crate::format;
 use crate::gesture::{DragTracker, Release};
 use crate::model::{AppModel, Dialog};
 use crate::theme::{self, color, font as font_token, meter, radius, size, space, text};
-use crate::timeline_layout::{self as layout, TimeScale};
+use crate::timeline_layout::{self as layout, Span, TimeScale};
 use crate::views::meters::{Align, fit_label, measure, paint_text};
 use crate::views::tracks::{Selection, page_target, range_label};
 use crate::views::{act, act_inner, no_session_state, page_root};
@@ -131,6 +132,8 @@ fn kind_word(kind: &MarkerKind) -> &'static str {
 #[derive(Clone)]
 struct ArrangeData {
     sr: SampleRate,
+    /// First frame the view shows (see [`start_frame`]).
+    start: Frames,
     total: Frames,
     header_w: f32,
     row_h: f32,
@@ -147,6 +150,15 @@ struct ArrangeData {
     running: bool,
 }
 
+impl ArrangeData {
+    fn span(&self) -> Span {
+        Span {
+            start: self.start,
+            end: self.total,
+        }
+    }
+}
+
 /// End of the material: the session, or the take being recorded.
 fn total_frames(model: &AppModel) -> Frames {
     let Some(session) = model.session.as_ref() else {
@@ -157,6 +169,32 @@ fn total_frames(model: &AppModel) -> Frames {
         .iter()
         .map(|take| take.timeline_start + take_length(take, model))
         .fold(session.end_frame(), Frames::max)
+}
+
+/// Where the view starts: frame zero, or in a time-of-day session the earliest take or
+/// marker, so that Fit does not show the empty hours since midnight.
+fn start_frame(model: &AppModel) -> Frames {
+    let Some(session) = model.session.as_ref() else {
+        return 0;
+    };
+    if session.timeline_mode != TimelineMode::TimeOfDay {
+        return 0;
+    }
+    session
+        .takes
+        .iter()
+        .map(|take| take.timeline_start)
+        .chain(session.markers.iter().map(|marker| marker.position))
+        .min()
+        .unwrap_or(0)
+}
+
+/// The stretch of the timeline the view shows.
+fn span_of(model: &AppModel) -> Span {
+    Span {
+        start: start_frame(model),
+        end: total_frames(model),
+    }
 }
 
 fn take_length(take: &oldaw_core::Take, model: &AppModel) -> Frames {
@@ -393,16 +431,16 @@ impl ArrangeView {
         self.model.read(cx).tracks().len()
     }
 
-    fn extent(&self, cx: &App) -> (Frames, SampleRate) {
+    fn extent(&self, cx: &App) -> (Span, SampleRate) {
         let model = self.model.read(cx);
-        (total_frames(model), model.sample_rate())
+        (span_of(model), model.sample_rate())
     }
 
     fn set_scale(&mut self, scale: TimeScale, geometry: &Geometry, cx: &App) {
-        let (total, sr) = self.extent(cx);
+        let (span, sr) = self.extent(cx);
         self.fit.set(false);
         self.scale
-            .set(Some(scale.clamped(total, geometry.lane_w(), sr)));
+            .set(Some(scale.clamped(span, geometry.lane_w(), sr)));
     }
 
     fn zoom(&mut self, factor: f64, anchor: Option<f32>, window: &Window, cx: &mut Context<Self>) {
@@ -564,8 +602,8 @@ impl ArrangeView {
                 let Some(frame) = self.frame_at(x, &geometry, false, cx) else {
                     return;
                 };
-                let (total, _) = self.extent(cx);
-                self.loop_preview = Some(drag.preview(frame, total));
+                let (span, _) = self.extent(cx);
+                self.loop_preview = Some(drag.preview(frame, span.end));
             }
             Gesture::Lanes {
                 axis,
@@ -875,7 +913,7 @@ impl ArrangeView {
         cx: &Context<Self>,
     ) -> Div {
         let (can_out, can_in) = match self.scale.get() {
-            Some(scale) => scale.zoom_limits(data.total, geometry.lane_w(), data.sr),
+            Some(scale) => scale.zoom_limits(data.span(), geometry.lane_w(), data.sr),
             None => (false, true),
         };
         let group = |label: &'static str| {
@@ -1276,7 +1314,8 @@ impl ArrangeView {
                     .flex_col()
                     .child(
                         div()
-                            .truncate()
+                            .line_clamp(1)
+                            .text_ellipsis()
                             .text_size(px(text::BODY))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(SharedString::from(marker.name.clone())),
@@ -1480,6 +1519,7 @@ impl ArrangeView {
             .or(engine_loop);
         ArrangeData {
             sr,
+            start: start_frame(model),
             total: total_frames(model),
             header_w: geometry.header_w,
             row_h: geometry.row_h,
@@ -2183,11 +2223,11 @@ impl Render for ArrangeView {
                     move |bounds: Bounds<Pixels>, _window: &mut Window, _cx: &mut App| {
                         bounds_cell.set(Some(bounds));
                         let width = (f32::from(bounds.size.width) - paint_data.header_w).max(1.0);
-                        let (total, playhead) = (paint_data.total, paint_data.playhead);
+                        let (span, playhead) = (paint_data.span(), paint_data.playhead);
                         let fitted = fit.get() || scale_cell.get().is_none();
                         let mut scale = match scale_cell.get() {
                             Some(scale) if !fitted => scale,
-                            _ => TimeScale::fit(total, width, sr),
+                            _ => TimeScale::fit(span, width, sr),
                         };
                         if !hands_on && !fitted && last_playhead.get() != Some(playhead) {
                             if paint_data.running {
@@ -2206,9 +2246,12 @@ impl Render for ArrangeView {
                         // While recording the material ends at the record head: let the
                         // view run ahead of it, or a page flip could not show empty tape.
                         let reach = if paint_data.recording && !fitted {
-                            total + (scale.frames_per_px * width as f64) as Frames
+                            Span {
+                                end: span.end + (scale.frames_per_px * width as f64) as Frames,
+                                ..span
+                            }
                         } else {
-                            total
+                            span
                         };
                         let scale = scale.clamped(reach, width, sr);
                         scale_cell.set(Some(scale));

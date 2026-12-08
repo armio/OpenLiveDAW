@@ -13,7 +13,7 @@ use oldaw_core::engine_api::{ConsoleState, DeviceState, TransportState};
 
 use crate::assets::Icon;
 use crate::components::{
-    Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, numeric,
+    Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, numeric, one_line,
 };
 use crate::format::{self, Urgency};
 use crate::model::{AppModel, ViewId};
@@ -106,13 +106,9 @@ impl Render for TopLeft {
             .overflow_hidden()
             .child(chip)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
+                one_line(name)
                     .text_size(px(text::LABEL))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
     }
 }

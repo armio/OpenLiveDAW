@@ -170,9 +170,10 @@ impl Service {
                 Severity::Warning,
                 AlertKind::SampleRateMismatch,
                 format!(
-                    "Cannot play: the session is {session_rate} Hz but {name} runs at {} Hz. \
+                    "Cannot play: the session is {} but {name} runs at {}. \
                      Reopen the device at the session's rate.",
-                    dev.sample_rate
+                    oldaw_core::khz(session_rate),
+                    oldaw_core::khz(dev.sample_rate)
                 ),
             );
             return;

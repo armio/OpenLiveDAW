@@ -176,16 +176,19 @@ impl Service {
             (Some(session), Some(dev)) if session.sample_rate.hz() == dev.sample_rate => check(
                 "Sample rate",
                 CheckStatus::Pass,
-                format!("Session and device both run at {} Hz.", dev.sample_rate),
+                format!(
+                    "Session and device both run at {}.",
+                    oldaw_core::khz(dev.sample_rate)
+                ),
             ),
             (Some(session), Some(dev)) => check(
                 "Sample rate",
                 CheckStatus::Fail,
                 format!(
-                    "The session is {} Hz but the device runs at {} Hz. Reopen the device at \
+                    "The session is {} but the device runs at {}. Reopen the device at \
                      the session's rate or use a session at the device's rate.",
-                    session.sample_rate.hz(),
-                    dev.sample_rate
+                    session.sample_rate,
+                    oldaw_core::khz(dev.sample_rate)
                 ),
             ),
             _ => check(

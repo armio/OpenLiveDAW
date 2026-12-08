@@ -350,7 +350,8 @@ impl MetersView {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .truncate()
+                                    .line_clamp(1)
+                                    .text_ellipsis()
                                     .child(SharedString::from(track.name.clone())),
                             ),
                     )

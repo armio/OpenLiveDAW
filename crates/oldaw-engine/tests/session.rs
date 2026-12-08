@@ -114,7 +114,7 @@ fn a_device_at_another_rate_than_the_session_is_refused() {
     });
     let alert = rig.wait_alert(AlertKind::SampleRateMismatch);
     assert!(
-        alert.message.contains("48000") && alert.message.contains("96000"),
+        alert.message.contains("48 kHz") && alert.message.contains("96 kHz"),
         "{alert:?}"
     );
     rig.sync();

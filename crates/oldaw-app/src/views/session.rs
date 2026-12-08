@@ -128,7 +128,8 @@ fn take_row(take: &Take, live_frames: u64, sr: SampleRate) -> Div {
                 .flex_col()
                 .child(
                     div()
-                        .truncate()
+                        .line_clamp(1)
+                        .text_ellipsis()
                         .text_size(px(text::LABEL))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(SharedString::from(format::take_title(

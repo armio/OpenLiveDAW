@@ -1309,18 +1309,27 @@ pub fn field_button(
         .active(|style| style.bg(color::SURFACE_PRESSED))
         .on_click(on_click)
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
+            one_line(if empty { placeholder.into() } else { value })
                 .text_size(px(text::LABEL))
                 .text_color(if empty {
                     color::TEXT_DISABLED
                 } else {
                     color::TEXT
-                })
-                .child(if empty { placeholder.into() } else { value }),
+                }),
         )
         .child(icon(Icon::Edit, size::ICON_SM, color::TEXT_MUTED))
+}
+
+/// One line of text that fills the rest of a row and ends with an ellipsis when it does not
+/// fit. Not `truncate()`: gpui measures no-wrap text once, before the row has a width, and
+/// keeps that measure, so the ellipsis never appears. Wrapping text clamped to one line is
+/// measured again at the real width.
+pub fn one_line(content: impl Into<SharedString>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .line_clamp(1)
+        .text_ellipsis()
+        .child(content.into())
 }

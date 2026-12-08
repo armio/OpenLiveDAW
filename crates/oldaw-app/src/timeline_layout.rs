@@ -27,18 +27,34 @@ pub struct TimeScale {
     pub frames_per_px: f64,
 }
 
+/// The stretch of the session timeline the view can show: from `start` (frame zero, or the
+/// first take of a time-of-day session) to `end` (the end of the material).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub start: Frames,
+    pub end: Frames,
+}
+
+impl Span {
+    /// A span from frame zero.
+    #[cfg(test)]
+    pub fn to(end: Frames) -> Span {
+        Span { start: 0, end }
+    }
+}
+
 /// Length the view is laid out for: the material, or a minute for an empty session.
-pub fn extent(total: Frames, sr: SampleRate) -> f64 {
-    (total as f64).max(MIN_SESSION_SECS * sr.hz() as f64)
+pub fn extent(span: Span, sr: SampleRate) -> f64 {
+    (span.end.saturating_sub(span.start) as f64).max(MIN_SESSION_SECS * sr.hz() as f64)
 }
 
 impl TimeScale {
-    /// The whole session across `width` pixels.
-    pub fn fit(total: Frames, width: f32, sr: SampleRate) -> TimeScale {
+    /// The whole span across `width` pixels.
+    pub fn fit(span: Span, width: f32, sr: SampleRate) -> TimeScale {
         let usable = (width - START_PAD_PX).max(1.0) as f64;
-        let frames_per_px = extent(total, sr) * (1.0 + END_MARGIN) / usable;
+        let frames_per_px = extent(span, sr) * (1.0 + END_MARGIN) / usable;
         TimeScale {
-            origin: -(START_PAD_PX as f64) * frames_per_px,
+            origin: span.start as f64 - START_PAD_PX as f64 * frames_per_px,
             frames_per_px,
         }
     }
@@ -79,16 +95,17 @@ impl TimeScale {
         }
     }
 
-    /// Keep the zoom between "five seconds across" and "whole session", and the view inside
-    /// the session.
-    pub fn clamped(&self, total: Frames, width: f32, sr: SampleRate) -> TimeScale {
+    /// Keep the zoom between "five seconds across" and "whole span", and the view inside
+    /// the span.
+    pub fn clamped(&self, span: Span, width: f32, sr: SampleRate) -> TimeScale {
         let width = width.max(1.0) as f64;
-        let widest = TimeScale::fit(total, width as f32, sr).frames_per_px;
+        let widest = TimeScale::fit(span, width as f32, sr).frames_per_px;
         let closest = (MIN_VISIBLE_SECS * sr.hz() as f64 / width).min(widest);
         let frames_per_px = self.frames_per_px.clamp(closest, widest);
-        let span = frames_per_px * width;
-        let min_origin = -(START_PAD_PX as f64) * frames_per_px;
-        let max_origin = (extent(total, sr) * (1.0 + END_MARGIN) - span).max(min_origin);
+        let visible = frames_per_px * width;
+        let min_origin = span.start as f64 - START_PAD_PX as f64 * frames_per_px;
+        let max_origin =
+            (span.start as f64 + extent(span, sr) * (1.0 + END_MARGIN) - visible).max(min_origin);
         TimeScale {
             origin: self.origin.clamp(min_origin, max_origin),
             frames_per_px,
@@ -96,14 +113,14 @@ impl TimeScale {
     }
 
     /// Whether the zoom buttons can still move: `(can zoom out, can zoom in)`.
-    pub fn zoom_limits(&self, total: Frames, width: f32, sr: SampleRate) -> (bool, bool) {
+    pub fn zoom_limits(&self, span: Span, width: f32, sr: SampleRate) -> (bool, bool) {
         let out = self
             .zoomed(1.0 / ZOOM_STEP, 0.0)
-            .clamped(total, width, sr)
+            .clamped(span, width, sr)
             .frames_per_px;
         let inn = self
             .zoomed(ZOOM_STEP, 0.0)
-            .clamped(total, width, sr)
+            .clamped(span, width, sr)
             .frames_per_px;
         (
             out > self.frames_per_px * 1.001,
@@ -216,12 +233,12 @@ mod tests {
 
     #[test]
     fn fit_shows_the_whole_session_with_a_margin() {
-        let scale = TimeScale::fit(10 * MINUTE, 1000.0, SR);
+        let scale = TimeScale::fit(Span::to(10 * MINUTE), 1000.0, SR);
         assert!((scale.x_of(0) - START_PAD_PX).abs() < 0.01);
         let end_x = scale.x_of(10 * MINUTE);
         assert!(end_x > 950.0 && end_x < 1000.0, "{end_x}");
         // An empty session is laid out as one minute.
-        let empty = TimeScale::fit(0, 1000.0, SR);
+        let empty = TimeScale::fit(Span::to(0), 1000.0, SR);
         assert!(empty.x_of(MINUTE) > 950.0);
     }
 
@@ -266,25 +283,51 @@ mod tests {
     #[test]
     fn clamping_limits_zoom_and_position() {
         let total = 10 * MINUTE;
-        let fit = TimeScale::fit(total, 1000.0, SR);
+        let span = Span::to(total);
+        let fit = TimeScale::fit(span, 1000.0, SR);
         // Cannot zoom out past the whole session, cannot pan before zero.
-        let out = fit.zoomed(0.25, 500.0).clamped(total, 1000.0, SR);
+        let out = fit.zoomed(0.25, 500.0).clamped(span, 1000.0, SR);
         assert_eq!(out, fit);
         // Cannot zoom in past five seconds across the width.
         let mut close = fit;
         for _ in 0..40 {
-            close = close.zoomed(ZOOM_STEP, 0.0).clamped(total, 1000.0, SR);
+            close = close.zoomed(ZOOM_STEP, 0.0).clamped(span, 1000.0, SR);
         }
         assert!((close.frames_per_px - 5.0 * 48_000.0 / 1000.0).abs() < 1e-6);
         // Panned all the way back, frame zero sits at the start padding.
-        let home = close.panned(1.0e9).clamped(total, 1000.0, SR);
+        let home = close.panned(1.0e9).clamped(span, 1000.0, SR);
         assert!((home.x_of(0) - START_PAD_PX).abs() < 0.01);
-        assert_eq!(close.zoom_limits(total, 1000.0, SR), (true, false));
-        assert_eq!(fit.zoom_limits(total, 1000.0, SR), (false, true));
+        assert_eq!(close.zoom_limits(span, 1000.0, SR), (true, false));
+        assert_eq!(fit.zoom_limits(span, 1000.0, SR), (false, true));
         // Cannot pan past the end.
-        let far = close.panned(-1.0e9).clamped(total, 1000.0, SR);
+        let far = close.panned(-1.0e9).clamped(span, 1000.0, SR);
         let (_, last) = far.visible(1000.0);
         assert!(last >= total && last as f64 <= total as f64 * (1.0 + END_MARGIN) + 1.0);
+    }
+
+    #[test]
+    fn a_span_that_starts_late_is_fitted_and_clamped_to_its_start() {
+        // A time-of-day session: material from 20:00 to 20:30.
+        let hour = 60 * MINUTE;
+        let span = Span {
+            start: 20 * hour,
+            end: 20 * hour + 30 * MINUTE,
+        };
+        let fit = TimeScale::fit(span, 1000.0, SR);
+        assert!((fit.x_of(span.start) - START_PAD_PX).abs() < 0.01);
+        let end_x = fit.x_of(span.end);
+        assert!(end_x > 950.0 && end_x < 1000.0, "{end_x}");
+        // Zooming out or panning back cannot show the empty hours before the first take.
+        assert_eq!(fit.zoomed(0.25, 500.0).clamped(span, 1000.0, SR), fit);
+        let close = fit.zoomed(16.0, 500.0).clamped(span, 1000.0, SR);
+        let home = close.panned(1.0e12).clamped(span, 1000.0, SR);
+        assert!((home.x_of(span.start) - START_PAD_PX).abs() < 0.01);
+        let far = close.panned(-1.0e12).clamped(span, 1000.0, SR);
+        let (_, last) = far.visible(1000.0);
+        assert!(
+            last >= span.end
+                && last as f64 <= span.end as f64 + 30.0 * MINUTE as f64 * END_MARGIN + 1.0
+        );
     }
 
     #[test]

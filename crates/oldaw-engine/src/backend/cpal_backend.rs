@@ -207,14 +207,16 @@ impl AudioBackend for CpalBackend {
         // host may otherwise reconfigure the hardware or fail in obscure ways.
         if config.inputs > 0 && !input_side(&device).supports(config.inputs, rate) {
             return Err(BackendError::Unsupported(format!(
-                "{name} cannot deliver {} input channels at {rate} Hz",
-                config.inputs
+                "{name} cannot deliver {} input channels at {}",
+                config.inputs,
+                oldaw_core::khz(rate)
             )));
         }
         if config.outputs > 0 && !output_side(&device).supports(config.outputs, rate) {
             return Err(BackendError::Unsupported(format!(
-                "{name} cannot play {} output channels at {rate} Hz",
-                config.outputs
+                "{name} cannot play {} output channels at {}",
+                config.outputs,
+                oldaw_core::khz(rate)
             )));
         }
 

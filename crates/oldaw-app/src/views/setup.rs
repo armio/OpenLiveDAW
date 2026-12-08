@@ -461,18 +461,22 @@ impl SetupView {
                                     )
                             }),
                     )
-                    .child(
-                        div()
-                            .text_size(px(text::CAPTION))
-                            .line_height(px(text::CAPTION * 1.4))
-                            .text_color(color::TEXT_MUTED)
-                            .child(format!(
-                                "{} in / {} out · can run at {}",
-                                info.max_inputs,
-                                info.max_outputs,
-                                rates_label(&info.sample_rates)
-                            )),
-                    )
+                    // Channel counts and rates only on the chosen row, so that four or five
+                    // devices still leave the rate choice and its note on screen.
+                    .when(selected, |rows| {
+                        rows.child(
+                            div()
+                                .text_size(px(text::CAPTION))
+                                .line_height(px(text::CAPTION * 1.4))
+                                .text_color(color::TEXT_MUTED)
+                                .child(format!(
+                                    "{} in / {} out · can run at {}",
+                                    info.max_inputs,
+                                    info.max_outputs,
+                                    rates_label(&info.sample_rates)
+                                )),
+                        )
+                    })
                     .children(flag.map(|flag| {
                         div()
                             .flex()
@@ -538,6 +542,9 @@ impl SetupView {
             );
             let running = info.current_sample_rate;
             body = body
+                // Said before Open device is tapped, and it stays as long as it is true. It
+                // sits right under the list, so it is on screen with four or five devices.
+                .children(note)
                 .child(field_label("Sample rate"))
                 // Explicit rows of two (no flex wrap): the card's height must not depend on
                 // how a wrapping row is measured.
@@ -565,8 +572,6 @@ impl SetupView {
                         }),
                     )
                 }))
-                // Said before Open device is tapped, and it stays as long as it is true.
-                .children(note)
                 .child(field_label("Buffer"))
                 .child(
                     div()
@@ -1117,6 +1122,16 @@ fn preflight_row(check: &PreflightCheck) -> Div {
         )
 }
 
+/// Height the toast stack covers above the transport bar, with a little air: nothing
+/// while there are no toasts. A toast is one control high, more when its text wraps.
+fn toast_room(toasts: usize) -> f32 {
+    if toasts == 0 {
+        0.0
+    } else {
+        toasts as f32 * (size::CONTROL_H * 1.5 + space::S2) + space::S3
+    }
+}
+
 impl Render for SetupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let model_entity = self.model.clone();
@@ -1149,6 +1164,9 @@ impl Render for SetupView {
                     .on_click(cx.listener(|this, _, _, cx| this.page(true, cx))),
             );
 
+        // Toasts float over the bottom of the page. Room under every column lets the page
+        // scroll its last buttons (Close device, after a refused open) clear of them.
+        let toast_room = toast_room(model.toasts.len());
         let column = || {
             div()
                 .flex()
@@ -1173,15 +1191,16 @@ impl Render for SetupView {
             .flex_row()
             .items_start()
             .gap(px(space::S3));
+        let room = || div().flex_none().h(px(toast_room));
         let columns = if compact {
             columns
-                .child(column().child(device).child(recording))
-                .child(column().child(console).child(preflight))
+                .child(column().child(device).child(recording).child(room()))
+                .child(column().child(console).child(preflight).child(room()))
         } else {
             columns
-                .child(column().child(device))
-                .child(column().child(recording).child(preflight))
-                .child(column().child(console))
+                .child(column().child(device).child(room()))
+                .child(column().child(recording).child(preflight).child(room()))
+                .child(column().child(console).child(room()))
         };
 
         page_root().child(header).child(columns)
