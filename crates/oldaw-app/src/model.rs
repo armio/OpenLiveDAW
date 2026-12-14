@@ -294,6 +294,46 @@ impl PreflightContext {
     }
 }
 
+/// Where a track clipped: on the way in (recording) or on the way out (playback).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TrackClip {
+    pub input: bool,
+    pub output: bool,
+}
+
+impl TrackClip {
+    pub fn any(self) -> bool {
+        self.input || self.output
+    }
+
+    /// The warning word with its origin: "IN CLIP", "OUT CLIP" or "IN+OUT CLIP".
+    pub fn label(self) -> Option<&'static str> {
+        match (self.input, self.output) {
+            (true, true) => Some("IN+OUT CLIP"),
+            (true, false) => Some("IN CLIP"),
+            (false, true) => Some("OUT CLIP"),
+            (false, false) => None,
+        }
+    }
+
+    /// The short form for a narrow meter: "IN", "OUT" or "I+O".
+    pub fn short_label(self) -> Option<&'static str> {
+        match (self.input, self.output) {
+            (true, true) => Some("I+O"),
+            (true, false) => Some("IN"),
+            (false, true) => Some("OUT"),
+            (false, false) => None,
+        }
+    }
+}
+
+/// Which latch a Clear clip button clears.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipOrigin {
+    Input,
+    Output,
+}
+
 /// The armed tracks a take left out, remembered from its start until its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TakeRun {
@@ -332,6 +372,8 @@ pub struct AppModel {
     pub clips: Vec<bool>,
     /// One ballistics state per device output channel (what playback sends out).
     pub output_meters: Vec<MeterBallistics>,
+    /// Clip latch per output channel.
+    pub output_clips: Vec<bool>,
     pub banners: Vec<Banner>,
     pub toasts: VecDeque<Toast>,
     pub dialog: Option<Dialog>,
@@ -402,6 +444,7 @@ impl AppModel {
             preflight_context: None,
             meters: Vec::new(),
             output_meters: Vec::new(),
+            output_clips: Vec::new(),
             clips: Vec::new(),
             banners: Vec::new(),
             toasts: VecDeque::new(),
@@ -492,16 +535,39 @@ impl AppModel {
         }
     }
 
-    /// Clip latch of the input channel a track records from.
+    /// Clip latches of a track, by origin: the input channel it records from and the
+    /// output channel it plays to. A meter shows the output while playing and the input
+    /// otherwise, so a latch always says which of the two clipped ("IN CLIP", "OUT CLIP").
+    pub fn track_clip(&self, track: &Track) -> TrackClip {
+        TrackClip {
+            input: track
+                .input
+                .and_then(|ch| self.clips.get(ch as usize).copied())
+                .unwrap_or(false),
+            // Only from output data: a track without an output, or a device without
+            // output meters, never shows OUT CLIP.
+            output: track
+                .output
+                .and_then(|ch| self.output_clips.get(ch as usize).copied())
+                .unwrap_or(false),
+        }
+    }
+
+    /// Whether any latch of the track is set.
     pub fn track_clipped(&self, track: &Track) -> bool {
-        track
-            .input
-            .and_then(|ch| self.clips.get(ch as usize).copied())
-            .unwrap_or(false)
+        self.track_clip(track).any()
     }
 
     pub fn any_clip(&self) -> bool {
-        self.clips.iter().any(|c| *c)
+        self.clips.iter().chain(&self.output_clips).any(|c| *c)
+    }
+
+    /// How many tracks hold a clip warning (the counter of "Clear clips").
+    pub fn clipped_tracks(&self) -> usize {
+        self.tracks()
+            .iter()
+            .filter(|t| self.track_clipped(t))
+            .count()
     }
 
     // ------------------------------------------------------------------ tick
@@ -552,9 +618,21 @@ impl AppModel {
         let bank = self.engine.output_meters();
         if self.output_meters.len() != bank.len() {
             self.output_meters = vec![MeterBallistics::new(); bank.len()];
+            self.output_clips = vec![false; bank.len()];
+            chrome_changed = true;
         }
-        for (ch, ballistics) in self.output_meters.iter_mut().enumerate() {
-            ballistics.update(bank.take(ch), dt);
+        for (ch, (ballistics, clip)) in self
+            .output_meters
+            .iter_mut()
+            .zip(self.output_clips.iter_mut())
+            .enumerate()
+        {
+            let reading = bank.take(ch);
+            ballistics.update(reading, dt);
+            if *clip != reading.clipped {
+                *clip = reading.clipped;
+                chrome_changed = true;
+            }
         }
         self.trace_status(now);
 
@@ -1393,20 +1471,37 @@ impl AppModel {
         self.push_toast(ToastTone::Success, text, Some(undo), now);
     }
 
-    /// Clear the clip latch of one track's input.
-    pub fn clear_track_clip(&mut self, id: TrackId) {
-        if let Some(channel) = self.track(id).and_then(|t| t.input) {
-            self.engine.input_meters().clear_clip(channel as usize);
-            if let Some(clip) = self.clips.get_mut(channel as usize) {
-                *clip = false;
+    /// Clear one latch of one track: the input or the output, never both at once, so that
+    /// acknowledging an input overload does not hide a playback overload (or the reverse).
+    pub fn clear_track_clip(&mut self, id: TrackId, origin: ClipOrigin) {
+        let Some(track) = self.track(id) else {
+            return;
+        };
+        match origin {
+            ClipOrigin::Input => {
+                if let Some(channel) = track.input {
+                    self.engine.input_meters().clear_clip(channel as usize);
+                    if let Some(clip) = self.clips.get_mut(channel as usize) {
+                        *clip = false;
+                    }
+                }
+            }
+            ClipOrigin::Output => {
+                if let Some(channel) = track.output {
+                    self.engine.output_meters().clear_clip(channel as usize);
+                    if let Some(clip) = self.output_clips.get_mut(channel as usize) {
+                        *clip = false;
+                    }
+                }
             }
         }
     }
 
-    /// Clear every clip latch.
+    /// Clear every clip latch, input and output.
     pub fn clear_all_clips(&mut self) {
         self.engine.send(EngineCommand::ClearClips);
         self.clips.iter_mut().for_each(|c| *c = false);
+        self.output_clips.iter_mut().for_each(|c| *c = false);
     }
 
     /// The window was asked to close. Returns whether it may close now.
@@ -1950,14 +2045,83 @@ mod tests {
         assert!(model.meters[47].level_db <= MeterBallistics::FLOOR_DB + 0.01);
         let snare = model.tracks()[2].clone();
         assert!(model.track_clipped(&snare));
+        assert_eq!(model.track_clip(&snare).label(), Some("IN CLIP"));
         assert!(model.any_clip());
-        model.clear_track_clip(snare.id);
+        model.clear_track_clip(snare.id, ClipOrigin::Input);
         assert!(!model.any_clip());
         model.tick(t + Duration::from_millis(10));
         assert!(
             !model.track_clipped(&snare),
             "the bank's latch was cleared too"
         );
+    }
+
+    #[test]
+    fn a_clip_says_where_it_came_from_and_each_origin_clears_on_its_own() {
+        let (engine, mut model, now) = setup(plain());
+        let kick = model.tracks()[0].clone();
+        let (input, output) = (kick.input.unwrap() as usize, kick.output.unwrap() as usize);
+        // An overloaded input, while playback sends nothing out.
+        engine.input_meters().report(input, 1.2, 1.0, true);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), Some("IN CLIP"));
+        // And the reverse: a clipping output with a quiet input.
+        model.clear_all_clips();
+        model.tick(now);
+        assert!(!model.any_clip());
+        engine.output_meters().report(output, 1.5, 1.0, true);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), Some("OUT CLIP"));
+        assert!(
+            !model.track_clip(&kick).input,
+            "OUT CLIP only from output data"
+        );
+
+        // Both, then cleared one origin at a time.
+        engine.input_meters().report(input, 1.2, 1.0, true);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), Some("IN+OUT CLIP"));
+        model.clear_track_clip(kick.id, ClipOrigin::Input);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), Some("OUT CLIP"));
+        model.clear_track_clip(kick.id, ClipOrigin::Output);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), None);
+    }
+
+    #[test]
+    fn selecting_meters_never_clears_their_clip_warnings() {
+        let (engine, mut model, now) = setup(plain());
+        let (a, b) = (model.tracks()[5].clone(), model.tracks()[9].clone());
+        engine
+            .input_meters()
+            .report(a.input.unwrap() as usize, 1.2, 1.0, true);
+        engine
+            .input_meters()
+            .report(b.input.unwrap() as usize, 1.2, 1.0, true);
+        model.tick(now);
+        let before = model.clipped_tracks();
+        assert!(before >= 2);
+        // Tapping each meter (the view only selects) and stepping with the arrows.
+        model.select_track(Some(a.id));
+        model.select_track(Some(b.id));
+        for _ in 0..12 {
+            model.select_neighbour(-1);
+            model.tick(now);
+        }
+        for _ in 0..12 {
+            model.select_neighbour(1);
+            model.tick(now);
+        }
+        assert!(model.track_clipped(&a) && model.track_clipped(&b));
+        assert_eq!(model.clipped_tracks(), before, "the counter of Clear clips");
+        // Until they are cleared on purpose.
+        model.clear_track_clip(a.id, ClipOrigin::Input);
+        model.tick(now);
+        assert!(!model.track_clipped(&a) && model.track_clipped(&b));
+        model.clear_all_clips();
+        model.tick(now);
+        assert_eq!(model.clipped_tracks(), 0);
     }
 
     #[test]

@@ -1078,7 +1078,8 @@ impl ArrangeView {
         } else {
             model.selected_track == Some(id)
         };
-        let clipped = model.track_clipped(track);
+        let clip = model.track_clip(track);
+        let clipped = clip.any();
         let ballistics = model.track_meter(track).copied().unwrap_or_default();
         let levels = MeterLevels {
             level: MeterBallistics::normalized(ballistics.level_db),
@@ -1149,7 +1150,9 @@ impl ArrangeView {
                             .font_family(font_token::CAPS)
                             .font_weight(weight::STRONG)
                             .line_height(px(text::caps_line(text::CAPTION, CLIP_TAG_H)))
-                            .child("CLIP"),
+                            // With its origin: the head meter shows the output while
+                            // playing, the input otherwise.
+                            .child(clip.label().unwrap_or("CLIP")),
                     ),
                 )
             })
