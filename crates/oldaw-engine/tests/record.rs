@@ -167,6 +167,8 @@ fn only_armed_tracks_with_a_valid_input_record() {
     rig.record_frames(10_000);
     let skipped = rig.wait_alert(AlertKind::Other);
     assert!(skipped.message.contains("1 armed track"), "{skipped:?}");
+    // The message names the track, so the operator knows which one to fix.
+    assert!(skipped.message.contains("(track 3)"), "{skipped:?}");
     rig.stop();
 
     let session = rig.mirror().clone();

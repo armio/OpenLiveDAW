@@ -110,10 +110,16 @@ fn all_three_formats_land_in_the_exports_folder() {
     assert!(text.starts_with("Number,Name,Time,Timecode,Samples,Kind,Take,Note\r\n"));
     assert!(text.contains(",Song 1,"), "{text}");
 
-    // Exporting again overwrites; an explicit destination is honoured, folders
-    // included.
+    // Exporting again never replaces the earlier file: the new one gets a number. An
+    // explicit destination is honoured, folders included.
+    let first = std::fs::read(&aaf).unwrap();
     export(&rig, ExportFormat::Aaf, None);
-    finished(&mut rig, &aaf);
+    finished(&mut rig, &exports.join("Club_ Night-2.aaf"));
+    assert_eq!(
+        std::fs::read(&aaf).unwrap(),
+        first,
+        "the first AAF is untouched"
+    );
     let elsewhere = rig.dir().join("Handover").join("Mix").join("show.rpp");
     export(&rig, ExportFormat::ReaperProject, Some(elsewhere.clone()));
     finished(&mut rig, &elsewhere);
@@ -136,11 +142,46 @@ fn a_missing_audio_file_is_skipped_and_mentioned() {
     std::fs::remove_file(rig.audio_path(&files[0])).unwrap();
     let aaf = rig.dir().join("Exports").join("Club_ Night.aaf");
     export(&rig, ExportFormat::Aaf, None);
-    let alert = finished(&mut rig, &aaf);
+    let alert = rig.wait_alert(AlertKind::ExportPartial);
+    assert_eq!(alert.severity, Severity::Warning, "{alert:?}");
+    assert!(aaf.is_file());
     assert!(
-        alert.message.contains("1 clip was skipped") && alert.message.contains(&files[0]),
+        alert.message.starts_with("Partial AAF")
+            && alert.message.contains("1 clip was skipped")
+            && alert.message.contains(&files[0]),
         "{alert:?}"
     );
+    rig.assert_alerts_are_helpful();
+    rig.shutdown();
+}
+
+#[test]
+fn a_partial_aaf_never_replaces_a_complete_one_and_audio_files_stay() {
+    let mut rig = recorded_rig();
+    let files = take_files(&mut rig);
+    let exports = rig.dir().join("Exports");
+    let complete = exports.join("Club_ Night.aaf");
+    export(&rig, ExportFormat::Aaf, None);
+    finished(&mut rig, &complete);
+    let complete_bytes = std::fs::read(&complete).unwrap();
+
+    // One WAV goes missing; the next export is partial and lands beside the first.
+    std::fs::remove_file(rig.audio_path(&files[1])).unwrap();
+    export(&rig, ExportFormat::Aaf, None);
+    let alert = rig.wait_alert(AlertKind::ExportPartial);
+    let partial = exports.join("Club_ Night-2.aaf");
+    assert!(
+        alert.message.contains(&partial.display().to_string()),
+        "{alert:?}"
+    );
+    assert!(partial.is_file());
+    assert_eq!(
+        std::fs::read(&complete).unwrap(),
+        complete_bytes,
+        "the complete AAF survives"
+    );
+    // The remaining audio file is untouched.
+    assert!(rig.audio_path(&files[0]).is_file());
     rig.assert_alerts_are_helpful();
     rig.shutdown();
 }

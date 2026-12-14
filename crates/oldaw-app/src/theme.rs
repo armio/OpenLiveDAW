@@ -118,7 +118,8 @@ pub mod color {
     pub const METER_LOW: Rgba = hex(0x22C55E);
     pub const METER_MID: Rgba = hex(0xF59E0B);
     pub const METER_HIGH: Rgba = hex(0xEF4444);
-    pub const METER_CLIP: Rgba = hex(0xEF4444);
+    /// The CLIP block carries white text: #DC2626 gives 4.83:1 (#EF4444 gave 3.76:1).
+    pub const METER_CLIP: Rgba = hex(0xDC2626);
     pub const ON_METER_CLIP: Rgba = hex(0xFFFFFF);
 }
 
@@ -138,6 +139,9 @@ pub mod meter {
     pub const CLIP_BLOCK_H: f32 = 18.0;
     /// Minimum meter width at which the word "CLIP" is drawn inside the block.
     pub const CLIP_TEXT_MIN_W: f32 = 40.0;
+    /// Below this strip width the block cannot carry "IN CLIP" / "OUT CLIP": the Meters
+    /// header then offers "Next CLIP", which selects (and names) the next warning.
+    pub const CLIP_WORD_MIN_STRIP_W: f32 = 64.0;
     /// Minimum width of one strip in the meter bridge.
     pub const STRIP_MIN_W: f32 = 28.0;
     /// Widest a strip is allowed to grow.
@@ -153,6 +157,9 @@ pub mod size {
     pub const CONTROL_H: f32 = 56.0;
     pub const TRANSPORT_BTN: f32 = 72.0;
     pub const RECORD_BTN_W: f32 = 120.0;
+    /// The readiness summary beside RECORD ("32/48 ready", "No input: 33–48"). Its width is
+    /// reserved in every state, so RECORD never moves when the text changes.
+    pub const RECORD_SUMMARY_W: f32 = 176.0;
     /// Width of the labelled secondary transport buttons (+ MARKER, LOCK, PREV, NEXT).
     pub const TRANSPORT_WIDE_W: f32 = 96.0;
     pub const NAV_ITEM_W: f32 = 80.0;
@@ -177,6 +184,8 @@ pub mod size {
     pub const COLOR_CHIP: f32 = 40.0;
     /// Width of an action button inside a toast.
     pub const TOAST_ACTION_W: f32 = 104.0;
+    /// Width of the status column of a take row ("Recovered 47/48").
+    pub const TAKE_STATUS_W: f32 = 176.0;
     /// Width of the label column of a fact row.
     pub const FACT_LABEL_W: f32 = 120.0;
     /// Width of the value between the two buttons of a stepper.
@@ -446,6 +455,7 @@ mod tests {
             (ON_PLAY, PLAY, "on play"),
             (ON_WARNING, WARNING, "on warning"),
             (ON_CRITICAL, CRITICAL, "on critical"),
+            (ON_METER_CLIP, METER_CLIP, "on meter clip"),
             (ACCENT, SURFACE, "accent/surface"),
         ] {
             assert!(contrast(fg, bg) >= 4.5, "{name}: {:.2}", contrast(fg, bg));

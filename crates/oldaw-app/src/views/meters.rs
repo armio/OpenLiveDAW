@@ -27,7 +27,7 @@ use crate::format;
 use crate::meter_layout::{
     BridgeLayout, NAME_LINE_H, Rect, STRIP_GAP, STRIP_WIDTHS, number_stride,
 };
-use crate::model::AppModel;
+use crate::model::{AppModel, ClipOrigin, TrackClip};
 use crate::theme::{self, color, font as font_token, meter, radius, size, space, text, weight};
 use crate::views::{act, no_device_state, no_session_state};
 
@@ -39,7 +39,8 @@ struct Strip {
     color: Rgba,
     on_color: Rgba,
     armed: bool,
-    clip: bool,
+    /// Clip latches with their origin.
+    clip: TrackClip,
     /// Peak, RMS and peak-hold as fractions of the scale (0 = floor, 1 = 0 dBFS).
     level: f32,
     rms: f32,
@@ -144,7 +145,7 @@ impl MetersView {
                     color: theme::from_rgb(track.color),
                     on_color: theme::readable_on(track.color),
                     armed: track.armed,
-                    clip: model.track_clipped(track),
+                    clip: model.track_clip(track),
                     level: MeterBallistics::normalized(ballistics.level_db),
                     rms: MeterBallistics::normalized(ballistics.rms_db),
                     hold: MeterBallistics::normalized(ballistics.hold_db),
@@ -197,7 +198,7 @@ impl MetersView {
                         .on_click(cx.listener(|this, _, _, cx| this.turn_page(1, cx))),
                 )
         });
-        let any_clip = model.any_clip();
+        let clipped = model.clipped_tracks();
         let step = model.prefs.meter_step;
         // The width the strips actually have (a regular size stretches to fill the row).
         let strip_w = match self.geometry.get() {
@@ -257,11 +258,39 @@ impl MetersView {
                     ),
             )
             .children(paging)
+            // Slim strips cannot spell the warning: one tap goes to the next one instead
+            // (48 px square at least; it selects, so the detail strip names track and origin).
+            .children(
+                (clipped > 0
+                    && self
+                        .geometry
+                        .get()
+                        .is_some_and(|g| g.layout.needs_next_clip()))
+                .then(|| {
+                    Button::new("meters-next-clip")
+                        .label("Next CLIP")
+                        .icon(Icon::Alert)
+                        .icon_color(color::WARNING)
+                        .min_width(size::HIT_MIN)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.update(cx, |m, cx| {
+                                m.select_next_clip();
+                                cx.notify();
+                            });
+                        }))
+                }),
+            )
             .child(
                 Button::new("meters-clear-clips")
-                    .label("Clear clips")
+                    // The counter says how many warnings this clears (and that there are any
+                    // on another page).
+                    .label(if clipped > 0 {
+                        format!("Clear clips ({clipped})")
+                    } else {
+                        "Clear clips".to_string()
+                    })
                     .icon(Icon::Close)
-                    .disabled(!any_clip)
+                    .disabled(clipped == 0 && !model.any_clip())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.model.update(cx, |m, cx| {
                             m.clear_all_clips();
@@ -313,7 +342,7 @@ impl MetersView {
         };
         let id = track.id;
         let ballistics = model.track_meter(track).copied().unwrap_or_default();
-        let clipped = model.track_clipped(track);
+        let clip = model.track_clip(track);
         // While playing the meter shows what the track sends out, not what comes in.
         let input = match (model.status.is_playing(), track.input, track.output) {
             (true, _, Some(channel)) => format!("Output {} · playback", channel + 1),
@@ -380,7 +409,10 @@ impl MetersView {
                             .child("peak hold"),
                     ),
             )
-            .children(clipped.then(|| Chip::new("CLIP").icon(Icon::Alert).tone(Tone::Critical)))
+            .children(
+                clip.label()
+                    .map(|label| Chip::new(label).icon(Icon::Alert).tone(Tone::Critical)),
+            )
             .child(
                 Toggle::new("meters-arm", track.armed)
                     .tone(ToggleTone::Arm)
@@ -393,13 +425,30 @@ impl MetersView {
                         });
                     })),
             )
-            .child(
-                Button::new("meters-clear-clip")
-                    .label("Clear clip")
-                    .disabled(!clipped)
+            // One Clear button per origin: clearing the input warning leaves an output
+            // warning standing, and the reverse.
+            .children(clip.output.then(|| {
+                Button::new("meters-clear-out-clip")
+                    .label("Clear OUT clip")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.model.update(cx, |m, cx| {
-                            m.clear_track_clip(id);
+                            m.clear_track_clip(id, ClipOrigin::Output);
+                            cx.notify();
+                        });
+                    }))
+            }))
+            .child(
+                Button::new("meters-clear-clip")
+                    // Named by origin as soon as an output warning stands beside it.
+                    .label(if clip.output {
+                        "Clear IN clip"
+                    } else {
+                        "Clear clip"
+                    })
+                    .disabled(!clip.input)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.model.update(cx, |m, cx| {
+                            m.clear_track_clip(id, ClipOrigin::Input);
                             cx.notify();
                         });
                     })),
@@ -477,7 +526,7 @@ fn legend() -> Div {
         ))
         .child(entry(
             swatch().child(inner(0.0, 0.0, 16.0, 8.0, color::METER_CLIP)),
-            "red block at the top = CLIP (tap the meter to clear)",
+            "red block = IN CLIP (input) or OUT CLIP (playback); stays until cleared",
         ))
 }
 
@@ -543,9 +592,9 @@ impl Render for MetersView {
                 if hit.is_some() && hit == this.pressed {
                     this.model.update(cx, |m, cx| {
                         if let Some(id) = hit.and_then(|i| m.tracks().get(i)).map(|t| t.id) {
+                            // A tap only selects. A clip warning stays until it is cleared
+                            // on purpose (Clear clip in the detail strip, or Clear clips).
                             m.select_track(Some(id));
-                            // Tapping a meter clears its clip latch.
-                            m.clear_track_clip(id);
                         }
                         cx.notify();
                     });
@@ -965,7 +1014,7 @@ impl BridgePaint<'_> {
                     window.paint_quad(fill(rect(r), zone_color(strip.hold)));
                 }
                 // Clip latch block.
-                if strip.clip {
+                if strip.clip.any() {
                     let r = Rect {
                         x: well.x,
                         y: well.y,
@@ -1097,20 +1146,30 @@ impl BridgePaint<'_> {
                     Align::Center,
                 );
             }
-            if strip.clip && parts.well.w >= meter::CLIP_TEXT_MIN_W {
-                let (top, h) = snapped_v(parts.well.y, meter::CLIP_BLOCK_H.min(parts.well.h));
-                paint_text(
-                    window,
-                    cx,
-                    &SharedString::from("CLIP"),
-                    &caps_bold,
-                    text::CAPTION,
-                    color::ON_METER_CLIP,
-                    center,
-                    top,
-                    h,
-                    Align::Center,
-                );
+            // The word with its origin, in the longest form that fits the block: "IN CLIP",
+            // "IN", or nothing at all on the slimmest strips (the detail strip, the counter
+            // of Clear clips and "Next CLIP" name it there).
+            if let (Some(long), Some(short)) = (strip.clip.label(), strip.clip.short_label()) {
+                let room = parts.well.w - 2.0;
+                let label = [long, short]
+                    .into_iter()
+                    .map(SharedString::from)
+                    .find(|l| measure(window, l, &caps_bold, text::CAPTION) <= room);
+                if let Some(label) = label {
+                    let (top, h) = snapped_v(parts.well.y, meter::CLIP_BLOCK_H.min(parts.well.h));
+                    paint_text(
+                        window,
+                        cx,
+                        &label,
+                        &caps_bold,
+                        text::CAPTION,
+                        color::ON_METER_CLIP,
+                        center,
+                        top,
+                        h,
+                        Align::Center,
+                    );
+                }
             }
             if strip.armed {
                 // The badge is narrower than the strip and centered in it (see above).

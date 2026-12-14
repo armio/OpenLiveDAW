@@ -291,6 +291,9 @@ pub enum AlertKind {
     SessionRecovered,
     CommandRejected,
     ExportFinished,
+    /// The export was written but leaves clips out (missing audio files, overlaps): the
+    /// file is usable, yet not the whole session.
+    ExportPartial,
     ExportFailed,
     Other,
 }

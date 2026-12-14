@@ -42,6 +42,10 @@ actions!(
         ShowTracks,
         ShowSession,
         ShowSetup,
+        /// Tab / Shift-Tab: move the keyboard focus between the parts of a view that take it
+        /// (the take list and the file list of the Session view).
+        FocusNext,
+        FocusPrev,
     ]
 );
 
@@ -71,6 +75,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-2", ShowTracks, ctx),
         KeyBinding::new("ctrl-3", ShowSession, ctx),
         KeyBinding::new("ctrl-4", ShowSetup, ctx),
+        KeyBinding::new("tab", FocusNext, ctx),
+        KeyBinding::new("shift-tab", FocusPrev, ctx),
         // The text field handles Escape itself while it has the focus; this covers the rest.
         KeyBinding::new("escape", Dismiss, Some(KEY_CONTEXT_EDITING)),
     ]);
@@ -697,6 +703,17 @@ impl Render for Shell {
                     .on_dismiss(
                         cx.listener(move |this, _, _, cx| this.act(cx, |m, _| m.dismiss_toast(id))),
                     );
+                let card = if toast.show_take.is_some() {
+                    card.action(
+                        "Files",
+                        Icon::Session,
+                        cx.listener(move |this, _, _, cx| {
+                            this.act(cx, |m, _| m.show_take_from_toast(id))
+                        }),
+                    )
+                } else {
+                    card
+                };
                 let card = if toast.rename_marker.is_some() {
                     card.action(
                         "Rename",
@@ -767,6 +784,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowSetup, _, cx| {
                 this.act(cx, |m, _| m.set_view(ViewId::Setup))
             }))
+            .on_action(|_: &FocusNext, window, _| window.focus_next())
+            .on_action(|_: &FocusPrev, window, _| window.focus_prev())
             .relative()
             .size_full()
             .flex()

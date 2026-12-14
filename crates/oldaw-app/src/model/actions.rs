@@ -13,11 +13,11 @@ use oldaw_core::engine_api::{
 };
 use oldaw_core::session::{ConsoleConfig, ConsoleIdentity};
 use oldaw_core::{
-    FrameRate, Frames, Marker, MarkerId, Rgb, SampleFormat, SampleRate, SessionEvent, TimelineMode,
-    TrackId,
+    FrameRate, Frames, Marker, MarkerId, Rgb, SampleFormat, SampleRate, SessionEvent, TakeId,
+    TimelineMode, TrackId,
 };
 
-use super::{AppModel, Dialog, PendingFrameRate, TimelineToast, ToastTone};
+use super::{AppModel, Dialog, PendingFrameRate, TimelineToast, ToastTone, ViewId};
 
 /// Pre-record length the engine starts with.
 pub const PRE_RECORD_DEFAULT_SECS: u32 = 10;
@@ -607,24 +607,31 @@ impl AppModel {
                 self.edit(SessionEvent::TrackArmChanged { id: *id, armed });
             }
         }
-        // Undo is only offered when one command reverses the change.
-        let undo = if all {
-            Some(EngineCommand::Edit {
+        // Undo restores exactly the tracks that changed (35 of 48 disarmed come back as those
+        // 35, not as all 48), with the same multi-command Undo as a colour change.
+        let undo: Vec<EngineCommand> = if all {
+            vec![EngineCommand::Edit {
                 event: SessionEvent::AllTracksArmChanged { armed: !armed },
-            })
-        } else if changing.len() == 1 {
-            Some(EngineCommand::Edit {
-                event: SessionEvent::TrackArmChanged {
-                    id: changing[0],
-                    armed: !armed,
-                },
-            })
+            }]
         } else {
-            None
+            changing
+                .iter()
+                .map(|id| EngineCommand::Edit {
+                    event: SessionEvent::TrackArmChanged {
+                        id: *id,
+                        armed: !armed,
+                    },
+                })
+                .collect()
         };
         let count = changing.len();
         let text = format!("{count} track{} {word}", if count == 1 { "" } else { "s" });
-        self.push_toast(ToastTone::Success, text, undo, now);
+        self.push_toast(ToastTone::Success, text, None, now);
+        if let Some(toast) = self.toasts.back_mut() {
+            let mut undo = undo.into_iter();
+            toast.undo = undo.next();
+            toast.undo_more = undo.collect();
+        }
     }
 
     /// Playback mute of one track.
@@ -702,6 +709,14 @@ impl AppModel {
     pub fn set_follow_mode(&mut self, mode: crate::arrange_layout::FollowMode) {
         if mode != self.prefs.follow {
             self.prefs.follow = mode;
+            self.save_prefs();
+        }
+    }
+
+    /// Open or close the Tracks view's "View & loop" panel; remembered on this computer.
+    pub fn set_view_panel_open(&mut self, open: bool) {
+        if open != self.prefs.view_panel_open {
+            self.prefs.view_panel_open = open;
             self.save_prefs();
         }
     }
@@ -874,6 +889,22 @@ impl AppModel {
             event: SessionEvent::MarkerAdded { marker },
         };
         self.push_toast(ToastTone::Success, text, Some(undo), now);
+    }
+
+    /// The Files button of the toast after a take: its file list in the Session view.
+    pub fn show_take_from_toast(&mut self, toast_id: u64) {
+        let Some(index) = self.toasts.iter().position(|t| t.id == toast_id) else {
+            return;
+        };
+        if let Some(id) = self.toasts.remove(index).and_then(|t| t.show_take) {
+            self.selected_take = Some(id);
+            self.set_view(ViewId::Session);
+        }
+    }
+
+    /// A take row of the Session view: show its files.
+    pub fn select_take(&mut self, id: TakeId) {
+        self.selected_take = Some(id);
     }
 
     /// The Rename button of the marker toast.

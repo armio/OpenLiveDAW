@@ -92,6 +92,8 @@ pub struct Toast {
     pub undo_more: Vec<EngineCommand>,
     /// Marker this toast reports; the toast then offers Rename.
     pub rename_marker: Option<MarkerId>,
+    /// Take this toast reports; the toast then offers Files (its list in the Session view).
+    pub show_take: Option<oldaw_core::TakeId>,
     pub expires: Instant,
 }
 
@@ -217,6 +219,159 @@ struct StatusFace {
     parked_position: Option<Frames>,
 }
 
+/// What RECORD would record right now: shown beside the button before it is tapped, so a
+/// device with fewer inputs than armed tracks is visible before the take, not after.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct RecordReadiness {
+    /// Armed tracks.
+    pub armed: usize,
+    /// Armed tracks whose input is one of the open device's input channels.
+    pub ready: usize,
+    /// One-based numbers of armed tracks without such an input (not recorded).
+    pub missing: Vec<usize>,
+}
+
+/// What a pre-flight result was measured against. When any of it changes the result no
+/// longer describes the setup, and the Setup view says so ("Check again") with the reason.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct PreflightContext {
+    /// Session id and name.
+    pub session: Option<(String, String)>,
+    /// Where takes are written: the session folder.
+    pub destination: Option<PathBuf>,
+    /// Device name, its sample rate and its input channels.
+    pub device: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub inputs: Option<u16>,
+    /// Armed tracks, in session order.
+    pub armed: Vec<TrackId>,
+}
+
+impl PreflightContext {
+    /// Why a result taken in `self` does not describe `now`, one short phrase per change
+    /// (empty when nothing that matters changed).
+    pub fn changes_to(&self, now: &PreflightContext) -> Vec<String> {
+        let mut reasons = Vec::new();
+        if self.session.as_ref().map(|s| &s.0) != now.session.as_ref().map(|s| &s.0) {
+            reasons.push(match &now.session {
+                Some((_, name)) => format!("another session is open (\"{name}\")"),
+                None => "the session was closed".to_string(),
+            });
+        } else if self.destination != now.destination {
+            reasons.push("the recording folder changed".to_string());
+        }
+        if self.device != now.device {
+            reasons.push(match &now.device {
+                Some(name) => format!("the audio device changed ({name})"),
+                None => "the audio device was closed".to_string(),
+            });
+        } else {
+            if self.sample_rate != now.sample_rate {
+                reasons.push(match (self.sample_rate, now.sample_rate) {
+                    (Some(a), Some(b)) => format!(
+                        "the sample rate changed ({} to {})",
+                        format::sample_rate_short(a),
+                        format::sample_rate_short(b)
+                    ),
+                    _ => "the sample rate changed".to_string(),
+                });
+            }
+            if self.inputs != now.inputs {
+                reasons.push(match (self.inputs, now.inputs) {
+                    (Some(a), Some(b)) => format!("the device inputs changed ({a} to {b})"),
+                    _ => "the device inputs changed".to_string(),
+                });
+            }
+        }
+        if self.armed != now.armed {
+            reasons.push(format!(
+                "the armed tracks changed ({} to {} armed)",
+                self.armed.len(),
+                now.armed.len()
+            ));
+        }
+        reasons
+    }
+}
+
+/// How the last export ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportOutcome {
+    Complete,
+    /// Written, but clips are missing from it.
+    Partial,
+    Failed,
+}
+
+/// The result of the last export, kept in the Session view until the next one (a toast
+/// leaves after a few seconds; this does not).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportRecord {
+    pub outcome: ExportOutcome,
+    pub message: String,
+    /// Wall-clock time the result arrived ("21:14").
+    pub at: String,
+}
+
+/// Where a track clipped: on the way in (recording) or on the way out (playback).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TrackClip {
+    pub input: bool,
+    pub output: bool,
+}
+
+impl TrackClip {
+    pub fn any(self) -> bool {
+        self.input || self.output
+    }
+
+    /// The warning word with its origin: "IN CLIP", "OUT CLIP" or "IN+OUT CLIP".
+    pub fn label(self) -> Option<&'static str> {
+        match (self.input, self.output) {
+            (true, true) => Some("IN+OUT CLIP"),
+            (true, false) => Some("IN CLIP"),
+            (false, true) => Some("OUT CLIP"),
+            (false, false) => None,
+        }
+    }
+
+    /// The short form for a narrow meter: "IN", "OUT" or "I+O".
+    pub fn short_label(self) -> Option<&'static str> {
+        match (self.input, self.output) {
+            (true, true) => Some("I+O"),
+            (true, false) => Some("IN"),
+            (false, true) => Some("OUT"),
+            (false, false) => None,
+        }
+    }
+}
+
+/// Which latch a Clear clip button clears.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipOrigin {
+    Input,
+    Output,
+}
+
+/// The armed tracks a take left out, remembered from its start until its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TakeRun {
+    id: oldaw_core::TakeId,
+    /// One-based numbers of armed tracks that were not recorded.
+    missing: Vec<usize>,
+}
+
+/// Files of a recovered (or failed) take that hold no audio after the repair: the file was
+/// missing or could not be read. Empty for a take that ended normally.
+pub fn lost_files(take: &oldaw_core::Take) -> Vec<&oldaw_core::session::TakeFile> {
+    match take.status {
+        oldaw_core::TakeStatus::Recovered | oldaw_core::TakeStatus::Failed => {
+            take.files.iter().filter(|f| f.frames == 0).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// All UI state that does not belong to a single view.
 pub struct AppModel {
     engine: Arc<dyn EngineControl>,
@@ -228,12 +383,16 @@ pub struct AppModel {
     pub device_config: Option<DeviceConfig>,
     pub console_description: String,
     pub preflight: Vec<PreflightCheck>,
+    /// What `preflight` was measured against.
+    pub preflight_context: Option<PreflightContext>,
     /// One ballistics state per input channel.
     pub meters: Vec<MeterBallistics>,
     /// Clip latch per input channel.
     pub clips: Vec<bool>,
     /// One ballistics state per device output channel (what playback sends out).
     pub output_meters: Vec<MeterBallistics>,
+    /// Clip latch per output channel.
+    pub output_clips: Vec<bool>,
     pub banners: Vec<Banner>,
     pub toasts: VecDeque<Toast>,
     pub dialog: Option<Dialog>,
@@ -282,6 +441,14 @@ pub struct AppModel {
     pub console_search: Option<ConsoleSearch>,
     /// Setup has looked for a console on its own once (first open, none configured).
     quiet_console_search_done: bool,
+    /// The take being recorded and the armed tracks it leaves out.
+    take_run: Option<TakeRun>,
+    /// The take the Session view shows the files of.
+    pub selected_take: Option<oldaw_core::TakeId>,
+    /// The result of the last export of the open session.
+    pub last_export: Option<ExportRecord>,
+    /// Armed tracks (one-based numbers) each take of this run left out for want of an input.
+    pub not_recorded: std::collections::HashMap<oldaw_core::TakeId, Vec<usize>>,
 }
 
 impl AppModel {
@@ -295,8 +462,10 @@ impl AppModel {
             device_config: None,
             console_description: String::new(),
             preflight: Vec::new(),
+            preflight_context: None,
             meters: Vec::new(),
             output_meters: Vec::new(),
+            output_clips: Vec::new(),
             clips: Vec::new(),
             banners: Vec::new(),
             toasts: VecDeque::new(),
@@ -326,6 +495,10 @@ impl AppModel {
             devices_refresh_pending: false,
             console_search: None,
             quiet_console_search_done: false,
+            take_run: None,
+            selected_take: None,
+            not_recorded: std::collections::HashMap::new(),
+            last_export: None,
         }
     }
 
@@ -384,16 +557,54 @@ impl AppModel {
         }
     }
 
-    /// Clip latch of the input channel a track records from.
+    /// Clip latches of a track, by origin: the input channel it records from and the
+    /// output channel it plays to. A meter shows the output while playing and the input
+    /// otherwise, so a latch always says which of the two clipped ("IN CLIP", "OUT CLIP").
+    pub fn track_clip(&self, track: &Track) -> TrackClip {
+        TrackClip {
+            input: track
+                .input
+                .and_then(|ch| self.clips.get(ch as usize).copied())
+                .unwrap_or(false),
+            // Only from output data: a track without an output, or a device without
+            // output meters, never shows OUT CLIP.
+            output: track
+                .output
+                .and_then(|ch| self.output_clips.get(ch as usize).copied())
+                .unwrap_or(false),
+        }
+    }
+
+    /// Whether any latch of the track is set.
     pub fn track_clipped(&self, track: &Track) -> bool {
-        track
-            .input
-            .and_then(|ch| self.clips.get(ch as usize).copied())
-            .unwrap_or(false)
+        self.track_clip(track).any()
     }
 
     pub fn any_clip(&self) -> bool {
-        self.clips.iter().any(|c| *c)
+        self.clips.iter().chain(&self.output_clips).any(|c| *c)
+    }
+
+    /// Select the next track after the selected one (wrapping) that holds a clip warning;
+    /// the Meters view follows the selection to its page and names it in the detail strip.
+    /// Returns whether there was one.
+    pub fn select_next_clip(&mut self) -> bool {
+        let count = self.tracks().len();
+        let start = self.selected_index().map_or(0, |i| i + 1);
+        let next = (0..count)
+            .map(|k| (start + k) % count)
+            .find(|&i| self.track_clipped(&self.tracks()[i]));
+        if let Some(index) = next {
+            self.selected_track = Some(self.tracks()[index].id);
+        }
+        next.is_some()
+    }
+
+    /// How many tracks hold a clip warning (the counter of "Clear clips").
+    pub fn clipped_tracks(&self) -> usize {
+        self.tracks()
+            .iter()
+            .filter(|t| self.track_clipped(t))
+            .count()
     }
 
     // ------------------------------------------------------------------ tick
@@ -444,9 +655,21 @@ impl AppModel {
         let bank = self.engine.output_meters();
         if self.output_meters.len() != bank.len() {
             self.output_meters = vec![MeterBallistics::new(); bank.len()];
+            self.output_clips = vec![false; bank.len()];
+            chrome_changed = true;
         }
-        for (ch, ballistics) in self.output_meters.iter_mut().enumerate() {
-            ballistics.update(bank.take(ch), dt);
+        for (ch, (ballistics, clip)) in self
+            .output_meters
+            .iter_mut()
+            .zip(self.output_clips.iter_mut())
+            .enumerate()
+        {
+            let reading = bank.take(ch);
+            ballistics.update(reading, dt);
+            if *clip != reading.clipped {
+                *clip = reading.clipped;
+                chrome_changed = true;
+            }
         }
         self.trace_status(now);
 
@@ -599,6 +822,10 @@ impl AppModel {
                 self.timeline_toast_pending = None;
                 self.session = Some(*session);
                 self.session_dir = Some(dir);
+                self.selected_take = None;
+                self.not_recorded.clear();
+                self.take_run = None;
+                self.last_export = None;
                 self.selected_track = None;
                 self.loop_start_pending = None;
                 if self
@@ -614,17 +841,60 @@ impl AppModel {
                     });
                 }
                 if report.replayed > 0 || !report.interrupted_takes.is_empty() {
-                    self.push_toast(
-                        ToastTone::Info,
-                        "Session restored after OpenLiveDAW did not close properly. Check the last take."
-                            .into(),
-                        None,
-                        now,
-                    );
+                    // Point at the take to check: the last one interrupted, with how many
+                    // files it kept, and open it in Session ("Files") with its missing
+                    // files listed first.
+                    let take = report.interrupted_takes.iter().rev().find_map(|id| {
+                        self.session
+                            .as_ref()
+                            .and_then(|s| s.takes.iter().find(|t| t.id == *id))
+                    });
+                    let (tone, text, show) = match take {
+                        Some(take) => {
+                            let lost = lost_files(take).len();
+                            let total = take.files.len();
+                            let text = if lost > 0 {
+                                format!(
+                                    "Session restored after OpenLiveDAW did not close properly. \
+                                     Take {}: recovered {}/{} files; Files lists the missing ones.",
+                                    take.number,
+                                    total - lost,
+                                    total
+                                )
+                            } else {
+                                format!(
+                                    "Session restored after OpenLiveDAW did not close properly. \
+                                     Take {}: all {total} files recovered; listen to its end.",
+                                    take.number
+                                )
+                            };
+                            let tone = if lost > 0 {
+                                ToastTone::Warning
+                            } else {
+                                ToastTone::Info
+                            };
+                            (tone, text, Some(take.id))
+                        }
+                        None => (
+                            ToastTone::Info,
+                            "Session restored after OpenLiveDAW did not close properly. Check the last take."
+                                .into(),
+                            None,
+                        ),
+                    };
+                    self.selected_take = show;
+                    self.push_toast(tone, text, None, now);
+                    if let Some(toast) = self.toasts.back_mut() {
+                        toast.show_take = show;
+                    }
                 }
             }
             EngineEvent::SessionClosed => {
                 self.session = None;
+                self.selected_take = None;
+                self.not_recorded.clear();
+                self.take_run = None;
+                self.last_export = None;
                 self.session_dir = None;
                 self.selected_track = None;
                 self.loop_start_pending = None;
@@ -647,7 +917,10 @@ impl AppModel {
                 }
             }
             EngineEvent::Alert { alert } => self.show_alert(alert, now),
-            EngineEvent::Preflight { checks } => self.preflight = checks,
+            EngineEvent::Preflight { checks } => {
+                self.preflight = checks;
+                self.preflight_context = Some(self.current_preflight_context());
+            }
             EngineEvent::ConsoleChanged { state, description } => {
                 self.status.console = state;
                 self.console_description = description;
@@ -669,6 +942,47 @@ impl AppModel {
         match &event {
             // Progress checkpoints change nothing the chrome shows.
             SessionEvent::TakeProgress { .. } => false,
+            SessionEvent::TakeStarted { take } => {
+                let id = take.id;
+                let recorded: Vec<TrackId> = take.files.iter().map(|f| f.track).collect();
+                let missing: Vec<usize> = self
+                    .tracks()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.armed && !recorded.contains(&t.id))
+                    .map(|(index, _)| index + 1)
+                    .collect();
+                self.not_recorded.insert(id, missing.clone());
+                self.take_run = Some(TakeRun { id, missing });
+                true
+            }
+            SessionEvent::TakeFinished { id, .. } => {
+                let id = *id;
+                let missing = self
+                    .take_run
+                    .take()
+                    .filter(|run| run.id == id)
+                    .map(|run| run.missing)
+                    .unwrap_or_default();
+                let summary = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.take(id))
+                    .map(|take| format::take_files_summary(take, &missing));
+                if let Some(text) = summary {
+                    self.selected_take = Some(id);
+                    let tone = if missing.is_empty() {
+                        ToastTone::Success
+                    } else {
+                        ToastTone::Warning
+                    };
+                    self.push_toast(tone, text, None, now);
+                    if let Some(toast) = self.toasts.back_mut() {
+                        toast.show_take = Some(id);
+                    }
+                }
+                true
+            }
             SessionEvent::MarkerAdded { marker } => {
                 if marker.kind == MarkerKind::User && self.pending_marker_toasts > 0 {
                     self.pending_marker_toasts -= 1;
@@ -748,6 +1062,19 @@ impl AppModel {
     }
 
     fn show_alert(&mut self, alert: Alert, now: Instant) {
+        let outcome = match alert.kind {
+            AlertKind::ExportFinished => Some(ExportOutcome::Complete),
+            AlertKind::ExportPartial => Some(ExportOutcome::Partial),
+            AlertKind::ExportFailed => Some(ExportOutcome::Failed),
+            _ => None,
+        };
+        if let Some(outcome) = outcome {
+            self.last_export = Some(ExportRecord {
+                outcome,
+                message: alert.message.clone(),
+                at: Local::now().format("%H:%M").to_string(),
+            });
+        }
         if alert.kind == AlertKind::CommandRejected {
             self.rejected_commands += 1;
             // Whatever was refused, nothing may follow it up later on its own.
@@ -810,6 +1137,7 @@ impl AppModel {
             undo,
             undo_more: Vec::new(),
             rename_marker: None,
+            show_take: None,
             expires: now + lifetime,
         });
         while self.toasts.len() > timing::TOAST_MAX_VISIBLE {
@@ -865,6 +1193,87 @@ impl AppModel {
         None
     }
 
+    /// How many armed tracks RECORD would record with the open device, and which it would
+    /// leave out. `None` without a session. Without an open device every armed track with
+    /// an input counts as ready: RECORD is refused then anyway, with its own reason.
+    pub fn record_readiness(&self) -> Option<RecordReadiness> {
+        let session = self.session.as_ref()?;
+        let inputs = match self.status.device {
+            DeviceState::Closed => None,
+            _ => self.device_config.as_ref().map(|c| c.inputs),
+        };
+        let mut readiness = RecordReadiness::default();
+        for (index, track) in session.tracks.iter().enumerate() {
+            if !track.armed {
+                continue;
+            }
+            readiness.armed += 1;
+            let has_input = match (track.input, inputs) {
+                (None, _) => false,
+                (Some(_), None) => true,
+                (Some(input), Some(count)) => input < count,
+            };
+            if has_input {
+                readiness.ready += 1;
+            } else {
+                readiness.missing.push(index + 1);
+            }
+        }
+        Some(readiness)
+    }
+
+    /// Files the running take is writing (one per recorded track).
+    pub fn recording_files(&self) -> Option<usize> {
+        if !self.is_recording() {
+            return None;
+        }
+        self.session
+            .as_ref()
+            .and_then(|s| s.recording_take())
+            .map(|t| t.files.len())
+    }
+
+    /// The setup a pre-flight run would be measured against right now.
+    pub fn current_preflight_context(&self) -> PreflightContext {
+        let device_open = self.status.device != DeviceState::Closed;
+        let config = self.device_config.as_ref().filter(|_| device_open);
+        PreflightContext {
+            session: self
+                .session
+                .as_ref()
+                .map(|s| (s.id.to_string(), s.name.clone())),
+            destination: self.session_dir.clone(),
+            device: config.map(|c| c.device.name.clone()),
+            sample_rate: config.map(|c| c.sample_rate.hz()),
+            inputs: config.map(|c| c.inputs),
+            armed: self
+                .tracks()
+                .iter()
+                .filter(|t| t.armed)
+                .map(|t| t.id)
+                .collect(),
+        }
+    }
+
+    /// Why the pre-flight result shown no longer holds; empty while it does (or when
+    /// there is none).
+    pub fn preflight_outdated(&self) -> Vec<String> {
+        match &self.preflight_context {
+            Some(then) if !self.preflight.is_empty() => {
+                then.changes_to(&self.current_preflight_context())
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// One-based numbers of the armed tracks the running take leaves out.
+    pub fn recording_missing(&self) -> &[usize] {
+        match &self.take_run {
+            Some(run) if self.is_recording() => &run.missing,
+            _ => &[],
+        }
+    }
+
     /// PLAY was tapped.
     pub fn press_play(&mut self, now: Instant) {
         if self.is_recording() {
@@ -875,14 +1284,19 @@ impl AppModel {
                 now,
             );
         } else if !self.is_playing() {
-            // After a take, and after opening a session, the playhead rests at the end of
-            // the session, where PLAY would stop at once. Start where there is something to
-            // hear instead: the loop if one is set, otherwise the last take.
-            if let Some(position) = self.play_start_from_the_end() {
-                self.engine.send(EngineCommand::Locate { position });
-            }
-            self.engine.send(EngineCommand::Play);
+            self.start_playback();
         }
+    }
+
+    /// Start playback the one way PLAY and the space bar share. After a take, and after
+    /// opening a session, the playhead rests at the end of the session, where playback
+    /// would stop at once: start where there is something to hear instead, the loop if one
+    /// is set, otherwise the last take.
+    fn start_playback(&mut self) {
+        if let Some(position) = self.play_start_from_the_end() {
+            self.engine.send(EngineCommand::Locate { position });
+        }
+        self.engine.send(EngineCommand::Play);
     }
 
     /// Where PLAY starts when the playhead rests at (or after) the end of the session.
@@ -932,7 +1346,7 @@ impl AppModel {
         } else if self.is_playing() {
             self.engine.send(EngineCommand::Stop);
         } else {
-            self.engine.send(EngineCommand::Play);
+            self.start_playback();
         }
     }
 
@@ -1153,20 +1567,37 @@ impl AppModel {
         self.push_toast(ToastTone::Success, text, Some(undo), now);
     }
 
-    /// Clear the clip latch of one track's input.
-    pub fn clear_track_clip(&mut self, id: TrackId) {
-        if let Some(channel) = self.track(id).and_then(|t| t.input) {
-            self.engine.input_meters().clear_clip(channel as usize);
-            if let Some(clip) = self.clips.get_mut(channel as usize) {
-                *clip = false;
+    /// Clear one latch of one track: the input or the output, never both at once, so that
+    /// acknowledging an input overload does not hide a playback overload (or the reverse).
+    pub fn clear_track_clip(&mut self, id: TrackId, origin: ClipOrigin) {
+        let Some(track) = self.track(id) else {
+            return;
+        };
+        match origin {
+            ClipOrigin::Input => {
+                if let Some(channel) = track.input {
+                    self.engine.input_meters().clear_clip(channel as usize);
+                    if let Some(clip) = self.clips.get_mut(channel as usize) {
+                        *clip = false;
+                    }
+                }
+            }
+            ClipOrigin::Output => {
+                if let Some(channel) = track.output {
+                    self.engine.output_meters().clear_clip(channel as usize);
+                    if let Some(clip) = self.output_clips.get_mut(channel as usize) {
+                        *clip = false;
+                    }
+                }
             }
         }
     }
 
-    /// Clear every clip latch.
+    /// Clear every clip latch, input and output.
     pub fn clear_all_clips(&mut self) {
         self.engine.send(EngineCommand::ClearClips);
         self.clips.iter_mut().for_each(|c| *c = false);
+        self.output_clips.iter_mut().for_each(|c| *c = false);
     }
 
     /// The window was asked to close. Returns whether it may close now.
@@ -1226,6 +1657,7 @@ mod tests {
     use super::*;
     use crate::demo_engine::{DemoConfig, DemoCore};
     use oldaw_core::Rgb;
+    use oldaw_core::engine_api::ExportFormat;
     use oldaw_core::meter::MeterBank;
     use std::sync::Mutex;
 
@@ -1351,6 +1783,172 @@ mod tests {
         assert!(take.frames > 0);
     }
 
+    /// Open the demo's device again with `inputs` input channels.
+    fn reopen_device(engine: &TestEngine, model: &mut AppModel, inputs: u16, now: Instant) {
+        let device = model.device_config.clone().expect("device open").device;
+        engine.send(EngineCommand::OpenDevice {
+            config: DeviceConfig {
+                device,
+                sample_rate: SampleRate::SR_48000,
+                inputs,
+                outputs: 2,
+                buffer_frames: None,
+            },
+        });
+        model.tick(now);
+        engine.sent();
+    }
+
+    #[test]
+    fn record_shows_the_tracks_without_an_input_before_during_and_after_the_take() {
+        let (engine, mut model, now) = setup(plain());
+        model.arm_all(true, now);
+        model.tick(now);
+        let ready = model.record_readiness().unwrap();
+        assert_eq!((ready.ready, ready.armed), (48, 48));
+        assert!(ready.missing.is_empty());
+
+        // The device now has 32 inputs: before RECORD is tapped, 33–48 are named.
+        reopen_device(&engine, &mut model, 32, now);
+        let ready = model.record_readiness().unwrap();
+        assert_eq!((ready.ready, ready.armed), (32, 48));
+        assert_eq!(ready.missing, (33..=48).collect::<Vec<_>>());
+        assert_eq!(format::number_ranges(&ready.missing, 2), "33–48");
+
+        // RECORD still starts at once (no question), and the bar counts real files.
+        model.press_record(now);
+        assert_eq!(engine.sent(), vec![EngineCommand::Record]);
+        engine.advance(1.0);
+        model.tick(now + Duration::from_secs(1));
+        assert!(model.is_recording());
+        assert_eq!(model.recording_files(), Some(32));
+        assert_eq!(model.recording_missing().len(), 16);
+        assert!(
+            model
+                .banners
+                .iter()
+                .any(|b| b.alert.message.contains("tracks 33–48")),
+            "the engine names the tracks it leaves out"
+        );
+
+        // After the take: a toast with the real count and a file list in Session.
+        model.press_stop(now);
+        model.confirm_stop_recording();
+        model.tick(now + Duration::from_secs(2));
+        let toast = model.toasts.back().expect("take toast");
+        assert!(toast.text.contains("32 files written"), "{}", toast.text);
+        assert!(toast.text.contains("33–48"), "{}", toast.text);
+        let take = model.session.as_ref().unwrap().takes[0].id;
+        assert_eq!(toast.show_take, Some(take));
+        let toast_id = toast.id;
+        model.show_take_from_toast(toast_id);
+        assert_eq!(model.view, ViewId::Session);
+        assert_eq!(model.selected_take, Some(take));
+        assert_eq!(model.session.as_ref().unwrap().takes[0].files.len(), 32);
+        assert_eq!(model.not_recorded[&take], (33..=48).collect::<Vec<_>>());
+        assert_eq!(model.recording_files(), None);
+    }
+
+    #[test]
+    fn a_preflight_result_goes_out_of_date_when_its_setup_changes() {
+        let (engine, mut model, now) = setup(plain());
+        model.arm_all(true, now);
+        model.tick(now);
+        assert!(
+            model.preflight_outdated().is_empty(),
+            "no result, nothing to call old"
+        );
+        model.run_preflight();
+        model.tick(now);
+        assert!(!model.preflight.is_empty());
+        assert!(model.preflight_outdated().is_empty(), "fresh result");
+
+        // Fewer inputs on the device.
+        reopen_device(&engine, &mut model, 32, now);
+        let reasons = model.preflight_outdated();
+        assert_eq!(
+            reasons,
+            vec!["the device inputs changed (48 to 32)".to_string()]
+        );
+        model.run_preflight();
+        model.tick(now);
+        assert!(model.preflight_outdated().is_empty(), "checked again");
+
+        // Another destination (a new session in another folder), then disarm everything.
+        engine.send(EngineCommand::NewSession {
+            session: oldaw_core::engine_api::NewSession {
+                dir: PathBuf::from("/tmp/elsewhere"),
+                name: "Matinee".into(),
+                sample_rate: SampleRate::SR_48000,
+                sample_format: oldaw_core::SampleFormat::Pcm24,
+                tracks: 48,
+            },
+        });
+        model.tick(now);
+        model.arm_all(false, now);
+        model.tick(now);
+        let reasons = model.preflight_outdated();
+        assert!(
+            reasons
+                .iter()
+                .any(|r| r.contains("another session is open (\"Matinee\")")),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons.iter().any(|r| r.contains("to 0 armed")),
+            "{reasons:?}"
+        );
+        // The result itself is kept (it is history), only marked.
+        assert!(!model.preflight.is_empty());
+    }
+
+    #[test]
+    fn disarm_all_of_a_partly_armed_session_can_be_undone_exactly() {
+        let (engine, mut model, now) = setup(plain());
+        model.arm_all(true, now);
+        model.tick(now);
+        // 35 of 48 armed: tracks 36–48 are off.
+        let off: Vec<TrackId> = model.tracks()[35..].iter().map(|t| t.id).collect();
+        model.arm_tracks(&off, false, now);
+        model.tick(now);
+        let armed_before: Vec<TrackId> = model
+            .tracks()
+            .iter()
+            .filter(|t| t.armed)
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(armed_before.len(), 35);
+        engine.sent();
+
+        model.arm_all(false, now);
+        model.tick(now);
+        assert!(model.tracks().iter().all(|t| !t.armed));
+        let toast = model.toasts.back().expect("toast");
+        assert_eq!(toast.text, "35 tracks disarmed");
+        assert!(toast.undo.is_some(), "Undo is offered");
+        let toast = toast.id;
+        engine.sent();
+        model.undo_toast(toast);
+        model.tick(now);
+        let armed_after: Vec<TrackId> = model
+            .tracks()
+            .iter()
+            .filter(|t| t.armed)
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(armed_after, armed_before, "the same 35 tracks, not all 48");
+
+        // A partial selection: 3 of them disarmed, then undone.
+        let picked: Vec<TrackId> = armed_before[10..13].to_vec();
+        model.arm_tracks(&picked, false, now);
+        model.tick(now);
+        assert_eq!(model.tracks().iter().filter(|t| t.armed).count(), 32);
+        let toast = model.toasts.back().expect("toast").id;
+        model.undo_toast(toast);
+        model.tick(now);
+        assert_eq!(model.tracks().iter().filter(|t| t.armed).count(), 35);
+    }
+
     #[test]
     fn record_lock_disables_every_way_to_stop() {
         let (engine, mut model, now) = setup(plain());
@@ -1405,6 +2003,69 @@ mod tests {
         model.tick(now + Duration::from_secs(3));
         model.press_play_stop_key(now);
         assert_eq!(engine.sent(), vec![EngineCommand::Stop]);
+    }
+
+    #[test]
+    fn play_and_space_start_from_the_same_place_and_space_never_stops_a_take() {
+        let (engine, mut model, now) = setup(DemoConfig::default());
+        let session = model.session.as_ref().unwrap();
+        let end = session.end_frame();
+        let last_take = session
+            .takes
+            .iter()
+            .map(|t| t.timeline_start)
+            .max()
+            .unwrap();
+        // Resting at the end of the session (as after a take): both start at the last take.
+        for space in [false, true] {
+            model.locate(end, now);
+            model.tick(now);
+            engine.sent();
+            if space {
+                model.press_play_stop_key(now);
+            } else {
+                model.press_play(now);
+            }
+            assert_eq!(
+                engine.sent(),
+                vec![
+                    EngineCommand::Locate {
+                        position: last_take
+                    },
+                    EngineCommand::Play
+                ],
+                "space: {space}"
+            );
+            model.tick(now);
+            model.press_stop(now);
+            model.tick(now);
+        }
+        // With a loop set, both start at the loop.
+        engine.send(EngineCommand::SetLoop {
+            range: Some((48_000, 48_000 * 2)),
+        });
+        model.locate(end, now);
+        model.tick(now);
+        engine.sent();
+        model.press_play_stop_key(now);
+        assert_eq!(engine.sent()[0], EngineCommand::Locate { position: 48_000 });
+        model.tick(now);
+        model.press_stop(now);
+        model.tick(now);
+        // While recording, the space bar explains and leaves the take running.
+        model.press_record(now);
+        model.tick(now);
+        assert!(model.is_recording());
+        engine.sent();
+        model.press_play_stop_key(now);
+        assert!(engine.sent().is_empty(), "space never stops a recording");
+        assert!(model.is_recording());
+        assert!(
+            model
+                .toasts
+                .back()
+                .is_some_and(|t| t.text.contains("does not stop a take"))
+        );
     }
 
     #[test]
@@ -1544,13 +2205,144 @@ mod tests {
         assert!(model.meters[47].level_db <= MeterBallistics::FLOOR_DB + 0.01);
         let snare = model.tracks()[2].clone();
         assert!(model.track_clipped(&snare));
+        assert_eq!(model.track_clip(&snare).label(), Some("IN CLIP"));
         assert!(model.any_clip());
-        model.clear_track_clip(snare.id);
+        model.clear_track_clip(snare.id, ClipOrigin::Input);
         assert!(!model.any_clip());
         model.tick(t + Duration::from_millis(10));
         assert!(
             !model.track_clipped(&snare),
             "the bank's latch was cleared too"
+        );
+    }
+
+    #[test]
+    fn next_clip_walks_every_warning_of_128_tracks_and_wraps() {
+        let (engine, mut model, now) = setup(DemoConfig {
+            tracks: 128,
+            ..plain()
+        });
+        model.clear_all_clips();
+        model.tick(now);
+        assert!(!model.select_next_clip(), "nothing to go to");
+        // Warnings on tracks 7, 64 and 120 (one of them on playback).
+        for index in [6usize, 119] {
+            let input = model.tracks()[index].input.unwrap() as usize;
+            engine.input_meters().report(input, 1.2, 1.0, true);
+        }
+        let output = model.tracks()[63].output.unwrap() as usize;
+        engine.output_meters().report(output, 1.2, 1.0, true);
+        model.tick(now);
+        let mut visited = Vec::new();
+        for _ in 0..4 {
+            assert!(model.select_next_clip());
+            visited.push(model.selected_index().unwrap());
+        }
+        assert_eq!(visited, [6, 63, 119, 6]);
+        // Going to a warning only selects it: every warning stays until cleared.
+        assert_eq!(model.clipped_tracks(), 3);
+    }
+
+    #[test]
+    fn a_clip_says_where_it_came_from_and_each_origin_clears_on_its_own() {
+        let (engine, mut model, now) = setup(plain());
+        let kick = model.tracks()[0].clone();
+        let (input, output) = (kick.input.unwrap() as usize, kick.output.unwrap() as usize);
+        // An overloaded input, while playback sends nothing out.
+        engine.input_meters().report(input, 1.2, 1.0, true);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), Some("IN CLIP"));
+        // And the reverse: a clipping output with a quiet input.
+        model.clear_all_clips();
+        model.tick(now);
+        assert!(!model.any_clip());
+        engine.output_meters().report(output, 1.5, 1.0, true);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), Some("OUT CLIP"));
+        assert!(
+            !model.track_clip(&kick).input,
+            "OUT CLIP only from output data"
+        );
+
+        // Both, then cleared one origin at a time.
+        engine.input_meters().report(input, 1.2, 1.0, true);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), Some("IN+OUT CLIP"));
+        model.clear_track_clip(kick.id, ClipOrigin::Input);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), Some("OUT CLIP"));
+        model.clear_track_clip(kick.id, ClipOrigin::Output);
+        model.tick(now);
+        assert_eq!(model.track_clip(&kick).label(), None);
+    }
+
+    #[test]
+    fn selecting_meters_never_clears_their_clip_warnings() {
+        let (engine, mut model, now) = setup(plain());
+        let (a, b) = (model.tracks()[5].clone(), model.tracks()[9].clone());
+        engine
+            .input_meters()
+            .report(a.input.unwrap() as usize, 1.2, 1.0, true);
+        engine
+            .input_meters()
+            .report(b.input.unwrap() as usize, 1.2, 1.0, true);
+        model.tick(now);
+        let before = model.clipped_tracks();
+        assert!(before >= 2);
+        // Tapping each meter (the view only selects) and stepping with the arrows.
+        model.select_track(Some(a.id));
+        model.select_track(Some(b.id));
+        for _ in 0..12 {
+            model.select_neighbour(-1);
+            model.tick(now);
+        }
+        for _ in 0..12 {
+            model.select_neighbour(1);
+            model.tick(now);
+        }
+        assert!(model.track_clipped(&a) && model.track_clipped(&b));
+        assert_eq!(model.clipped_tracks(), before, "the counter of Clear clips");
+        // Until they are cleared on purpose.
+        model.clear_track_clip(a.id, ClipOrigin::Input);
+        model.tick(now);
+        assert!(!model.track_clipped(&a) && model.track_clipped(&b));
+        model.clear_all_clips();
+        model.tick(now);
+        assert_eq!(model.clipped_tracks(), 0);
+    }
+
+    #[test]
+    fn a_partial_export_is_reported_until_the_next_export() {
+        use crate::demo_engine::DemoAction;
+        let partial = Alert {
+            severity: Severity::Warning,
+            kind: AlertKind::ExportPartial,
+            message: "Partial AAF: exported to /x/Exports/Show-2.aaf, but not the whole \
+                      session. 1 clip was skipped because the audio file is missing."
+                .into(),
+        };
+        let (engine, mut model, now) = setup(DemoConfig {
+            script: vec![(1.0, DemoAction::Alert(partial.clone()))],
+            ..DemoConfig::default()
+        });
+        engine.advance(1.1);
+        model.tick(now + Duration::from_millis(1100));
+        // A persistent banner, and the record in the Session view.
+        assert!(model.banners.iter().any(|b| b.alert == partial));
+        let record = model.last_export.clone().expect("export record");
+        assert_eq!(record.outcome, ExportOutcome::Partial);
+        assert!(record.message.contains("Show-2.aaf"));
+        // Still there after 30 s, when every toast is long gone.
+        engine.advance(30.0);
+        model.tick(now + Duration::from_secs(32));
+        assert!(model.toasts.is_empty());
+        assert_eq!(model.last_export, Some(record));
+        // The next export replaces it.
+        model.export(ExportFormat::Aaf, now);
+        model.tick(now + Duration::from_secs(33));
+        assert_eq!(
+            model.last_export.as_ref().map(|r| r.outcome),
+            Some(ExportOutcome::Complete)
         );
     }
 
@@ -2692,6 +3484,53 @@ mod tests {
         assert_eq!(model.session.as_ref().unwrap().name, "Plain");
         assert!(frame_rate_edits(&engine.sent()).is_empty());
         assert_eq!(model.pending_frame_rate, None);
+    }
+
+    #[test]
+    fn a_recovered_take_says_how_many_files_it_kept_and_opens_on_them() {
+        let (_, mut model, now) = setup(DemoConfig::default());
+        let mut session = model.session.clone().unwrap();
+        let take = session.takes.last_mut().unwrap();
+        take.status = oldaw_core::TakeStatus::Recovered;
+        let total = take.files.len();
+        take.files[total - 1].frames = 0;
+        let (id, number) = (take.id, take.number);
+        let lost_path = take.files[total - 1].path.clone();
+        let report = oldaw_core::journal::OpenReport {
+            interrupted_takes: vec![id],
+            ..Default::default()
+        };
+        let event = EngineEvent::SessionOpened {
+            session: Box::new(session),
+            dir: PathBuf::from("/tmp/shows/Recovered"),
+            report,
+        };
+        model.apply_event(event, now);
+        let take = model
+            .session
+            .as_ref()
+            .unwrap()
+            .takes
+            .last()
+            .unwrap()
+            .clone();
+        let lost: Vec<_> = lost_files(&take).iter().map(|f| f.path.clone()).collect();
+        assert_eq!(lost, vec![lost_path]);
+        let toast = model.toasts.back().expect("restore toast").clone();
+        assert_eq!(toast.tone, ToastTone::Warning);
+        assert!(
+            toast.text.contains(&format!(
+                "Take {number}: recovered {}/{total} files",
+                total - 1
+            )),
+            "{}",
+            toast.text
+        );
+        assert_eq!(toast.show_take, Some(id));
+        // "Files" opens Session on that take, whose list starts with the missing file.
+        model.show_take_from_toast(toast.id);
+        assert_eq!(model.view, ViewId::Session);
+        assert_eq!(model.selected_take, Some(id));
     }
 
     #[test]
