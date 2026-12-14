@@ -118,7 +118,8 @@ pub mod color {
     pub const METER_LOW: Rgba = hex(0x22C55E);
     pub const METER_MID: Rgba = hex(0xF59E0B);
     pub const METER_HIGH: Rgba = hex(0xEF4444);
-    pub const METER_CLIP: Rgba = hex(0xEF4444);
+    /// The CLIP block carries white text: #DC2626 gives 4.83:1 (#EF4444 gave 3.76:1).
+    pub const METER_CLIP: Rgba = hex(0xDC2626);
     pub const ON_METER_CLIP: Rgba = hex(0xFFFFFF);
 }
 
@@ -138,6 +139,9 @@ pub mod meter {
     pub const CLIP_BLOCK_H: f32 = 18.0;
     /// Minimum meter width at which the word "CLIP" is drawn inside the block.
     pub const CLIP_TEXT_MIN_W: f32 = 40.0;
+    /// Below this strip width the block cannot carry "IN CLIP" / "OUT CLIP": the Meters
+    /// header then offers "Next CLIP", which selects (and names) the next warning.
+    pub const CLIP_WORD_MIN_STRIP_W: f32 = 64.0;
     /// Minimum width of one strip in the meter bridge.
     pub const STRIP_MIN_W: f32 = 28.0;
     /// Widest a strip is allowed to grow.
@@ -451,6 +455,7 @@ mod tests {
             (ON_PLAY, PLAY, "on play"),
             (ON_WARNING, WARNING, "on warning"),
             (ON_CRITICAL, CRITICAL, "on critical"),
+            (ON_METER_CLIP, METER_CLIP, "on meter clip"),
             (ACCENT, SURFACE, "accent/surface"),
         ] {
             assert!(contrast(fg, bg) >= 4.5, "{name}: {:.2}", contrast(fg, bg));

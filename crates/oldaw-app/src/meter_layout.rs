@@ -173,6 +173,12 @@ impl BridgeLayout {
     }
 
     /// The page that shows track `index`.
+    /// Strips too slim to spell "IN CLIP" / "OUT CLIP": the Meters header then offers
+    /// "Next CLIP" so a warning can be reached and named without reading the block.
+    pub fn needs_next_clip(&self) -> bool {
+        self.strip_w < meter::CLIP_WORD_MIN_STRIP_W
+    }
+
     pub fn page_of(&self, index: usize) -> usize {
         (index / self.per_page.max(1)).min(self.pages.saturating_sub(1))
     }
@@ -394,6 +400,32 @@ mod tests {
         let l = BridgeLayout::compute_sized(128, bridge_w(1024.0), 340.0, 0);
         assert!(l.strip_w >= 12.0);
         assert!(l.pages * l.per_page >= 128);
+    }
+
+    #[test]
+    fn at_128_tracks_slim_strips_offer_next_clip_and_every_strip_is_reachable() {
+        for (min_w, window_w) in [
+            (12.0, 1440.0),
+            (28.0, 1440.0),
+            (52.0, 1440.0),
+            (52.0, 1024.0),
+        ] {
+            let step = STRIP_WIDTHS.iter().position(|w| *w == min_w).unwrap();
+            let l = BridgeLayout::compute_sized(128, bridge_w(window_w), 500.0, step);
+            // The slim and middle sizes cannot spell the warning: "Next CLIP" is offered.
+            if min_w < 52.0 {
+                assert!(l.needs_next_clip(), "{min_w}: {}", l.strip_w);
+            } else {
+                assert_eq!(
+                    l.needs_next_clip(),
+                    l.strip_w < meter::CLIP_WORD_MIN_STRIP_W
+                );
+            }
+            // Whatever page a warning is on, selecting it can show it.
+            for index in [0, 63, 64, 127] {
+                assert!(l.page_range(l.page_of(index), 128).contains(&index));
+            }
+        }
     }
 
     #[test]

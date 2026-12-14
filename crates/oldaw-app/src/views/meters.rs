@@ -258,6 +258,28 @@ impl MetersView {
                     ),
             )
             .children(paging)
+            // Slim strips cannot spell the warning: one tap goes to the next one instead
+            // (48 px square at least; it selects, so the detail strip names track and origin).
+            .children(
+                (clipped > 0
+                    && self
+                        .geometry
+                        .get()
+                        .is_some_and(|g| g.layout.needs_next_clip()))
+                .then(|| {
+                    Button::new("meters-next-clip")
+                        .label("Next CLIP")
+                        .icon(Icon::Alert)
+                        .icon_color(color::WARNING)
+                        .min_width(size::HIT_MIN)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model.update(cx, |m, cx| {
+                                m.select_next_clip();
+                                cx.notify();
+                            });
+                        }))
+                }),
+            )
             .child(
                 Button::new("meters-clear-clips")
                     // The counter says how many warnings this clears (and that there are any

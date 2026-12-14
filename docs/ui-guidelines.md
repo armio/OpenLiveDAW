@@ -49,7 +49,8 @@ empty state with the next step as a button [empty-states]; colors are semantic t
 | record (white text), record_live | #DC2626, #EF4444 | RECORD button; indicator while recording |
 | play (dark text) | #22C55E | playing, success, pass |
 | warning (dark text) / critical (white text) / info | #F59E0B / #DC2626 / #38BDF8 | |
-| meter zones | #22C55E below -12 dBFS, #F59E0B to -3, #EF4444 above | RMS brighter inside the peak bar, 2 px hold line, CLIP block |
+| meter zones | #22C55E below -12 dBFS, #F59E0B to -3, #EF4444 above | RMS brighter inside the peak bar, 2 px hold line |
+| meter_clip (white text) | #DC2626 (4.83:1) | IN CLIP / OUT CLIP block; slim strips add "Next CLIP" in the Meters header |
 
 The accent is sky blue, not the skill palette's purple: purple is a console channel color
 and red must stay unique to RECORD. Track colors come from the session; text on a track

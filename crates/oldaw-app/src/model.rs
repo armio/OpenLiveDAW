@@ -584,6 +584,21 @@ impl AppModel {
         self.clips.iter().chain(&self.output_clips).any(|c| *c)
     }
 
+    /// Select the next track after the selected one (wrapping) that holds a clip warning;
+    /// the Meters view follows the selection to its page and names it in the detail strip.
+    /// Returns whether there was one.
+    pub fn select_next_clip(&mut self) -> bool {
+        let count = self.tracks().len();
+        let start = self.selected_index().map_or(0, |i| i + 1);
+        let next = (0..count)
+            .map(|k| (start + k) % count)
+            .find(|&i| self.track_clipped(&self.tracks()[i]));
+        if let Some(index) = next {
+            self.selected_track = Some(self.tracks()[index].id);
+        }
+        next.is_some()
+    }
+
     /// How many tracks hold a clip warning (the counter of "Clear clips").
     pub fn clipped_tracks(&self) -> usize {
         self.tracks()
@@ -2092,6 +2107,33 @@ mod tests {
             !model.track_clipped(&snare),
             "the bank's latch was cleared too"
         );
+    }
+
+    #[test]
+    fn next_clip_walks_every_warning_of_128_tracks_and_wraps() {
+        let (engine, mut model, now) = setup(DemoConfig {
+            tracks: 128,
+            ..plain()
+        });
+        model.clear_all_clips();
+        model.tick(now);
+        assert!(!model.select_next_clip(), "nothing to go to");
+        // Warnings on tracks 7, 64 and 120 (one of them on playback).
+        for index in [6usize, 119] {
+            let input = model.tracks()[index].input.unwrap() as usize;
+            engine.input_meters().report(input, 1.2, 1.0, true);
+        }
+        let output = model.tracks()[63].output.unwrap() as usize;
+        engine.output_meters().report(output, 1.2, 1.0, true);
+        model.tick(now);
+        let mut visited = Vec::new();
+        for _ in 0..4 {
+            assert!(model.select_next_clip());
+            visited.push(model.selected_index().unwrap());
+        }
+        assert_eq!(visited, [6, 63, 119, 6]);
+        // Going to a warning only selects it: every warning stays until cleared.
+        assert_eq!(model.clipped_tracks(), 3);
     }
 
     #[test]
