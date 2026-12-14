@@ -1711,6 +1711,53 @@ mod tests {
     }
 
     #[test]
+    fn disarm_all_of_a_partly_armed_session_can_be_undone_exactly() {
+        let (engine, mut model, now) = setup(plain());
+        model.arm_all(true, now);
+        model.tick(now);
+        // 35 of 48 armed: tracks 36–48 are off.
+        let off: Vec<TrackId> = model.tracks()[35..].iter().map(|t| t.id).collect();
+        model.arm_tracks(&off, false, now);
+        model.tick(now);
+        let armed_before: Vec<TrackId> = model
+            .tracks()
+            .iter()
+            .filter(|t| t.armed)
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(armed_before.len(), 35);
+        engine.sent();
+
+        model.arm_all(false, now);
+        model.tick(now);
+        assert!(model.tracks().iter().all(|t| !t.armed));
+        let toast = model.toasts.back().expect("toast");
+        assert_eq!(toast.text, "35 tracks disarmed");
+        assert!(toast.undo.is_some(), "Undo is offered");
+        let toast = toast.id;
+        engine.sent();
+        model.undo_toast(toast);
+        model.tick(now);
+        let armed_after: Vec<TrackId> = model
+            .tracks()
+            .iter()
+            .filter(|t| t.armed)
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(armed_after, armed_before, "the same 35 tracks, not all 48");
+
+        // A partial selection: 3 of them disarmed, then undone.
+        let picked: Vec<TrackId> = armed_before[10..13].to_vec();
+        model.arm_tracks(&picked, false, now);
+        model.tick(now);
+        assert_eq!(model.tracks().iter().filter(|t| t.armed).count(), 32);
+        let toast = model.toasts.back().expect("toast").id;
+        model.undo_toast(toast);
+        model.tick(now);
+        assert_eq!(model.tracks().iter().filter(|t| t.armed).count(), 35);
+    }
+
+    #[test]
     fn record_lock_disables_every_way_to_stop() {
         let (engine, mut model, now) = setup(plain());
         model.press_record(now);

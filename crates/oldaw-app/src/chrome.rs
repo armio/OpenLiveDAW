@@ -579,7 +579,7 @@ fn record_summary(model: &AppModel) -> Div {
                     .font_weight(weight::NAME),
                 )
                 .child(line(
-                    "every armed track has an input".into(),
+                    "all have an input".into(),
                     text::CAPTION,
                     color::TEXT_MUTED,
                 )),

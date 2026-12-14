@@ -24,6 +24,8 @@ pub struct Prefs {
     pub follow: FollowMode,
     /// The timecode frame rate chosen last: the starting value of the New session dialog.
     pub frame_rate: FrameRate,
+    /// The Tracks view's "View & loop" panel (zoom, row height, follow, loop) is open.
+    pub view_panel_open: bool,
 }
 
 impl Default for Prefs {
@@ -33,6 +35,7 @@ impl Default for Prefs {
             row_step: DEFAULT_ROW_STEP,
             follow: FollowMode::default(),
             frame_rate: DEFAULT_FRAME_RATE,
+            view_panel_open: true,
         }
     }
 }
@@ -78,6 +81,11 @@ impl Prefs {
                 "frame_rate" => {
                     prefs.frame_rate = frame_rate_from_key(value).unwrap_or(prefs.frame_rate)
                 }
+                "view_panel" => match value {
+                    "open" => prefs.view_panel_open = true,
+                    "closed" => prefs.view_panel_open = false,
+                    _ => {}
+                },
                 _ => {}
             }
         }
@@ -86,11 +94,16 @@ impl Prefs {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# OpenLiveDAW preferences (this computer)\nmeter_step={}\nrow_step={}\nfollow={}\nframe_rate={}\n",
+            "# OpenLiveDAW preferences (this computer)\nmeter_step={}\nrow_step={}\nfollow={}\nframe_rate={}\nview_panel={}\n",
             self.meter_step,
             self.row_step,
             self.follow.key(),
-            frame_rate_key(self.frame_rate)
+            frame_rate_key(self.frame_rate),
+            if self.view_panel_open {
+                "open"
+            } else {
+                "closed"
+            }
         )
     }
 
@@ -159,6 +172,7 @@ mod tests {
             row_step: ROW_HEIGHTS.len() - 1,
             follow: FollowMode::Continuous,
             frame_rate: FrameRate::Fps29_97Df,
+            view_panel_open: false,
         };
         assert_eq!(Prefs::parse(&prefs.serialize()), prefs);
         for follow in FollowMode::ALL {
@@ -176,6 +190,10 @@ mod tests {
         );
         assert_eq!(Prefs::parse("follow=sideways\n").follow, FollowMode::Page);
         assert_eq!(Prefs::parse(" follow = off \n").follow, FollowMode::Off);
+        // The View & loop panel is open until it is closed, and stays closed.
+        assert!(Prefs::default().view_panel_open);
+        assert!(!Prefs::parse("view_panel=closed\n").view_panel_open);
+        assert!(Prefs::parse("view_panel=sideways\n").view_panel_open);
         assert_eq!(
             Prefs::parse(&Prefs::default().serialize()),
             Prefs::default()
@@ -232,6 +250,7 @@ mod tests {
             row_step: 0,
             follow: FollowMode::Off,
             frame_rate: FrameRate::Fps23_976,
+            view_panel_open: false,
         };
         prefs.save(&path).unwrap();
         assert_eq!(Prefs::load(&path), prefs);

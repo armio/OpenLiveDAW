@@ -51,7 +51,7 @@ use crate::waveform::{
 /// Height of the meter along the bottom edge of a header cell.
 /// Width of the Follow button: its longest label fits, so cycling never moves its neighbours.
 const FOLLOW_BUTTON_W: f32 = 212.0;
-const FOLLOW_BUTTON_COMPACT_W: f32 = 160.0;
+const FOLLOW_BUTTON_COMPACT_W: f32 = 136.0;
 const HEAD_METER_H: f32 = 6.0;
 /// The chevron under the number of a track's colour chip (it marks the chip as a button).
 const CHIP_CHEVRON: f32 = 14.0;
@@ -833,7 +833,6 @@ impl ArrangeView {
                 if takes == 1 { "" } else { "s" }
             )
         };
-        let follow = self.follow.get();
         let check = |on: bool| {
             if on {
                 Icon::CheckboxOn
@@ -841,7 +840,16 @@ impl ArrangeView {
                 Icon::CheckboxOff
             }
         };
-        view_header("Tracks", summary)
+        let panel_open = model.prefs.view_panel_open;
+        // Left: what decides what is recorded (arming, and Select to arm a few). Right: how
+        // the view looks. The labels keep their scope ("Disarm all", never "Disarm") at
+        // every width: the view and loop settings moved into their own panel to make room.
+        let arming = div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S3))
             .child(
                 Button::new("tracks-arm-all")
                     .label("Arm all")
@@ -849,15 +857,8 @@ impl ArrangeView {
             )
             .child(
                 Button::new("tracks-disarm-all")
-                    // Shortened in a narrow window to make room for the Follow mode.
-                    .label(if compact { "Disarm" } else { "Disarm all" })
+                    .label("Disarm all")
                     .on_click(act(&self.model, |m, now| m.arm_all(false, now))),
-            )
-            .child(
-                Button::new("tracks-clear-solos")
-                    .label(if compact { "Solo off" } else { "Clear solos" })
-                    .disabled(!tracks.iter().any(|t| t.soloed))
-                    .on_click(act(&self.model, |m, _| m.clear_solos())),
             )
             .child(
                 Button::new("tracks-select")
@@ -870,6 +871,150 @@ impl ArrangeView {
                         this.selection.clear();
                         cx.notify();
                     })),
+            );
+        let view = div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(space::S3))
+            .child(
+                Button::new("tracks-clear-solos")
+                    .label(if compact { "Solo off" } else { "Clear solos" })
+                    .disabled(!tracks.iter().any(|t| t.soloed))
+                    .on_click(act(&self.model, |m, _| m.clear_solos())),
+            )
+            .child(
+                Button::new("arrange-markers")
+                    .label("Markers")
+                    .icon(check(markers_open))
+                    .selected(markers_open)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.markers_open = Some(!markers_open);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                // Opens the panel of zoom, row height, follow and loop; remembered open or
+                // closed on this computer.
+                Button::new("arrange-view-panel")
+                    .label("View & loop")
+                    .icon(if panel_open {
+                        Icon::ChevronUp
+                    } else {
+                        Icon::ChevronDown
+                    })
+                    .selected(panel_open)
+                    .on_click(act(&self.model, move |m, _| {
+                        m.set_view_panel_open(!panel_open)
+                    })),
+            );
+        view_header("Tracks", summary)
+            .child(arming)
+            .child(div().flex_none().w(px(space::S3)))
+            .child(view)
+    }
+
+    /// The "View & loop" panel: time zoom, row height, follow and loop.
+    fn render_tool_bar(
+        &self,
+        data: &ArrangeData,
+        geometry: &Geometry,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (can_out, can_in) = match self.scale.get() {
+            Some(scale) => scale.zoom_limits(data.span(), geometry.lane_w(), data.sr),
+            None => (false, true),
+        };
+        let group = |label: &'static str| {
+            div()
+                .flex()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(space::S2))
+                .child(field_label(label))
+        };
+        let has_loop = data.loop_range.is_some() || data.loop_pending.is_some();
+        let gap = if compact { space::S3 } else { space::S5 };
+        let follow = self.follow.get();
+        // In a narrow window the panel keeps to one row: the step buttons take the minimum
+        // target width (48 px), Fit drops its icon and Follow its fixed width.
+        let step_w = if compact {
+            size::HIT_MIN
+        } else {
+            size::CONTROL_H
+        };
+        div()
+            .flex()
+            .flex_none()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(gap))
+            .min_h(px(size::CONTROL_H))
+            .child(
+                group("Zoom")
+                    .child(
+                        Button::new("arrange-zoom-out")
+                            .icon(Icon::Minus)
+                            .min_width(step_w)
+                            .disabled(!can_out)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.zoom(1.0 / layout::ZOOM_STEP, None, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("arrange-zoom-in")
+                            .icon(Icon::Plus)
+                            .min_width(step_w)
+                            .disabled(!can_in)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.zoom(layout::ZOOM_STEP, None, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("arrange-zoom-fit")
+                            .label("Fit")
+                            .when(!compact, |b| b.icon(Icon::Fit))
+                            .selected(self.fit.get())
+                            .on_click(cx.listener(|this, _, _, cx| this.zoom_fit(cx))),
+                    ),
+            )
+            .child(
+                group("Rows")
+                    .child(
+                        Button::new("arrange-rows-smaller")
+                            .icon(Icon::Minus)
+                            .min_width(step_w)
+                            .disabled(self.row_h() <= arrange::ROW_HEIGHTS[0])
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.step_rows(false, window, cx)
+                                }),
+                            ),
+                    )
+                    .child(
+                        numeric(format!("{} px", self.row_h() as u32))
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .w(px(size::CONTROL_H))
+                            .text_size(px(text::BODY)),
+                    )
+                    .child(
+                        Button::new("arrange-rows-taller")
+                            .icon(Icon::Plus)
+                            .min_width(step_w)
+                            .disabled(
+                                self.row_h()
+                                    >= arrange::ROW_HEIGHTS[arrange::ROW_HEIGHTS.len() - 1],
+                            )
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.step_rows(true, window, cx)),
+                            ),
+                    ),
             )
             .child(
                 // One tap per step: Off, Page, Continuous. The label names the mode, so the
@@ -894,110 +1039,6 @@ impl ArrangeView {
                         this.last_playhead.set(None);
                         cx.notify();
                     })),
-            )
-            .child(
-                Button::new("arrange-markers")
-                    .label("Markers")
-                    .icon(check(markers_open))
-                    .selected(markers_open)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.markers_open = Some(!markers_open);
-                        cx.notify();
-                    })),
-            )
-    }
-
-    /// Second header row: time zoom, row height, loop.
-    fn render_tool_bar(
-        &self,
-        data: &ArrangeData,
-        geometry: &Geometry,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> Div {
-        let (can_out, can_in) = match self.scale.get() {
-            Some(scale) => scale.zoom_limits(data.span(), geometry.lane_w(), data.sr),
-            None => (false, true),
-        };
-        let group = |label: &'static str| {
-            div()
-                .flex()
-                .flex_none()
-                .flex_row()
-                .items_center()
-                .gap(px(space::S2))
-                .child(field_label(label))
-        };
-        let has_loop = data.loop_range.is_some() || data.loop_pending.is_some();
-        let gap = if compact { space::S3 } else { space::S5 };
-        div()
-            .flex()
-            .flex_none()
-            .flex_row()
-            .items_center()
-            .gap(px(gap))
-            .min_h(px(size::CONTROL_H))
-            .child(
-                group("Zoom")
-                    .child(
-                        Button::new("arrange-zoom-out")
-                            .icon(Icon::Minus)
-                            .min_width(size::CONTROL_H)
-                            .disabled(!can_out)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.zoom(1.0 / layout::ZOOM_STEP, None, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("arrange-zoom-in")
-                            .icon(Icon::Plus)
-                            .min_width(size::CONTROL_H)
-                            .disabled(!can_in)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.zoom(layout::ZOOM_STEP, None, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("arrange-zoom-fit")
-                            .label("Fit")
-                            .icon(Icon::Fit)
-                            .selected(self.fit.get())
-                            .on_click(cx.listener(|this, _, _, cx| this.zoom_fit(cx))),
-                    ),
-            )
-            .child(
-                group("Rows")
-                    .child(
-                        Button::new("arrange-rows-smaller")
-                            .icon(Icon::Minus)
-                            .min_width(size::CONTROL_H)
-                            .disabled(self.row_h() <= arrange::ROW_HEIGHTS[0])
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.step_rows(false, window, cx)
-                                }),
-                            ),
-                    )
-                    .child(
-                        numeric(format!("{} px", self.row_h() as u32))
-                            .flex()
-                            .flex_none()
-                            .justify_center()
-                            .w(px(size::CONTROL_H))
-                            .text_size(px(text::BODY)),
-                    )
-                    .child(
-                        Button::new("arrange-rows-taller")
-                            .icon(Icon::Plus)
-                            .min_width(size::CONTROL_H)
-                            .disabled(
-                                self.row_h()
-                                    >= arrange::ROW_HEIGHTS[arrange::ROW_HEIGHTS.len() - 1],
-                            )
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.step_rows(true, window, cx)),
-                            ),
-                    ),
             )
             .child(
                 group("Loop")
@@ -2143,7 +2184,10 @@ impl Render for ArrangeView {
         let data = self.collect(model, &geometry, Instant::now());
         let sr = data.sr;
         let track_bar = self.render_track_bar(model, compact, markers_open, cx);
-        let tool_bar = self.render_tool_bar(&data, &geometry, compact, cx);
+        let tool_bar = model
+            .prefs
+            .view_panel_open
+            .then(|| self.render_tool_bar(&data, &geometry, compact, cx));
 
         // Header cells: only the visible rows exist as elements.
         let heads: Vec<Stateful<Div>> = geometry
@@ -2293,7 +2337,7 @@ impl Render for ArrangeView {
         let panel =
             markers_open.then(|| self.render_marker_panel(panel_markers, data.playhead, sr, cx));
 
-        page_root().child(track_bar).child(tool_bar).child(
+        page_root().child(track_bar).children(tool_bar).child(
             div()
                 .flex_1()
                 .min_h_0()
