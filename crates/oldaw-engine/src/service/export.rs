@@ -3,7 +3,11 @@
 //! The control thread only validates the request and picks the destination; the
 //! files are written by a short-lived worker thread from a clone of the session, so
 //! a slow or sleeping export drive never delays transport commands. The worker
-//! reports back with an `ExportFinished` or `ExportFailed` alert.
+//! reports back with an `ExportFinished`, `ExportPartial` or `ExportFailed` alert.
+//!
+//! An export to the default destination never replaces an earlier one: when the file
+//! exists, the new one gets a number ("Show-2.aaf"), so a partial export cannot take the
+//! place of a complete one. The session's audio files are only read, never touched.
 
 use super::Service;
 use oldaw_core::Session;
@@ -33,9 +37,38 @@ fn default_file_name(session_name: &str, format: ExportFormat) -> String {
     }
 }
 
+/// `path`, or the first of "name-2.ext", "name-3.ext" ... beside it that does not exist.
+pub(crate) fn free_destination(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2u32..)
+        .map(|n| path.with_file_name(format!("{stem}-{n}{ext}")))
+        .find(|candidate| !candidate.exists())
+        .expect("some number is free")
+}
+
+/// Up to `max` items and "+ n more".
+fn list(items: &[String], max: usize) -> String {
+    let mut text = items[..items.len().min(max)].join(", ");
+    if items.len() > max {
+        text.push_str(&format!(" + {} more", items.len() - max));
+    }
+    text
+}
+
 /// Run one export; returns the alert to show.
 fn run(session: &Session, session_dir: &Path, format: ExportFormat, dest: &Path) -> Alert {
     let what = label(format);
+    let mut partial = false;
     let result: Result<String, ExportError> = (|| {
         if let Some(dir) = dest.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| ExportError::Io {
@@ -48,11 +81,12 @@ fn run(session: &Session, session_dir: &Path, format: ExportFormat, dest: &Path)
                 let report = oldaw_export::aaf::export_aaf(session, session_dir, dest)?;
                 let mut notes = Vec::new();
                 let missing = report.missing_files.len();
+                partial = report.skipped() > 0;
                 if missing > 0 {
                     notes.push(format!(
-                        "{missing} clip{} skipped because the audio file is missing (first: {})",
+                        "{missing} clip{} skipped because the audio file is missing ({})",
                         if missing == 1 { " was" } else { "s were" },
-                        report.missing_files[0]
+                        list(&report.missing_files, 5)
                     ));
                 }
                 if report.overlapping > 0 {
@@ -79,6 +113,16 @@ fn run(session: &Session, session_dir: &Path, format: ExportFormat, dest: &Path)
         }
     })();
     match result {
+        Ok(notes) if partial => Alert {
+            severity: Severity::Warning,
+            kind: AlertKind::ExportPartial,
+            message: format!(
+                "Partial {what}: exported to {}, but not the whole session.{notes} Earlier \
+                 exports and the session's audio files were not touched. Bring the missing \
+                 files back into the session's Audio folder and export again.",
+                dest.display()
+            ),
+        },
         Ok(notes) => Alert {
             severity: Severity::Info,
             kind: AlertKind::ExportFinished,
@@ -127,10 +171,14 @@ impl Service {
         }
         let session = store.session().clone();
         let session_dir = store.dir().to_path_buf();
+        // An explicit destination is honoured as asked (a save dialog already asked about
+        // replacing); the default one is never overwritten.
         let dest: PathBuf = request.path.clone().unwrap_or_else(|| {
-            store
-                .exports_dir()
-                .join(default_file_name(&session.name, request.format))
+            free_destination(
+                &store
+                    .exports_dir()
+                    .join(default_file_name(&session.name, request.format)),
+            )
         });
         let format = request.format;
         let events = self.events.clone();

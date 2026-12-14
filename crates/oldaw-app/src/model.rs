@@ -294,6 +294,25 @@ impl PreflightContext {
     }
 }
 
+/// How the last export ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportOutcome {
+    Complete,
+    /// Written, but clips are missing from it.
+    Partial,
+    Failed,
+}
+
+/// The result of the last export, kept in the Session view until the next one (a toast
+/// leaves after a few seconds; this does not).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportRecord {
+    pub outcome: ExportOutcome,
+    pub message: String,
+    /// Wall-clock time the result arrived ("21:14").
+    pub at: String,
+}
+
 /// Where a track clipped: on the way in (recording) or on the way out (playback).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct TrackClip {
@@ -426,6 +445,8 @@ pub struct AppModel {
     take_run: Option<TakeRun>,
     /// The take the Session view shows the files of.
     pub selected_take: Option<oldaw_core::TakeId>,
+    /// The result of the last export of the open session.
+    pub last_export: Option<ExportRecord>,
     /// Armed tracks (one-based numbers) each take of this run left out for want of an input.
     pub not_recorded: std::collections::HashMap<oldaw_core::TakeId, Vec<usize>>,
 }
@@ -477,6 +498,7 @@ impl AppModel {
             take_run: None,
             selected_take: None,
             not_recorded: std::collections::HashMap::new(),
+            last_export: None,
         }
     }
 
@@ -788,6 +810,7 @@ impl AppModel {
                 self.selected_take = None;
                 self.not_recorded.clear();
                 self.take_run = None;
+                self.last_export = None;
                 self.selected_track = None;
                 self.loop_start_pending = None;
                 if self
@@ -817,6 +840,7 @@ impl AppModel {
                 self.selected_take = None;
                 self.not_recorded.clear();
                 self.take_run = None;
+                self.last_export = None;
                 self.session_dir = None;
                 self.selected_track = None;
                 self.loop_start_pending = None;
@@ -984,6 +1008,19 @@ impl AppModel {
     }
 
     fn show_alert(&mut self, alert: Alert, now: Instant) {
+        let outcome = match alert.kind {
+            AlertKind::ExportFinished => Some(ExportOutcome::Complete),
+            AlertKind::ExportPartial => Some(ExportOutcome::Partial),
+            AlertKind::ExportFailed => Some(ExportOutcome::Failed),
+            _ => None,
+        };
+        if let Some(outcome) = outcome {
+            self.last_export = Some(ExportRecord {
+                outcome,
+                message: alert.message.clone(),
+                at: Local::now().format("%H:%M").to_string(),
+            });
+        }
         if alert.kind == AlertKind::CommandRejected {
             self.rejected_commands += 1;
             // Whatever was refused, nothing may follow it up later on its own.
@@ -1561,6 +1598,7 @@ mod tests {
     use super::*;
     use crate::demo_engine::{DemoConfig, DemoCore};
     use oldaw_core::Rgb;
+    use oldaw_core::engine_api::ExportFormat;
     use oldaw_core::meter::MeterBank;
     use std::sync::Mutex;
 
@@ -2122,6 +2160,41 @@ mod tests {
         model.clear_all_clips();
         model.tick(now);
         assert_eq!(model.clipped_tracks(), 0);
+    }
+
+    #[test]
+    fn a_partial_export_is_reported_until_the_next_export() {
+        use crate::demo_engine::DemoAction;
+        let partial = Alert {
+            severity: Severity::Warning,
+            kind: AlertKind::ExportPartial,
+            message: "Partial AAF: exported to /x/Exports/Show-2.aaf, but not the whole \
+                      session. 1 clip was skipped because the audio file is missing."
+                .into(),
+        };
+        let (engine, mut model, now) = setup(DemoConfig {
+            script: vec![(1.0, DemoAction::Alert(partial.clone()))],
+            ..DemoConfig::default()
+        });
+        engine.advance(1.1);
+        model.tick(now + Duration::from_millis(1100));
+        // A persistent banner, and the record in the Session view.
+        assert!(model.banners.iter().any(|b| b.alert == partial));
+        let record = model.last_export.clone().expect("export record");
+        assert_eq!(record.outcome, ExportOutcome::Partial);
+        assert!(record.message.contains("Show-2.aaf"));
+        // Still there after 30 s, when every toast is long gone.
+        engine.advance(30.0);
+        model.tick(now + Duration::from_secs(32));
+        assert!(model.toasts.is_empty());
+        assert_eq!(model.last_export, Some(record));
+        // The next export replaces it.
+        model.export(ExportFormat::Aaf, now);
+        model.tick(now + Duration::from_secs(33));
+        assert_eq!(
+            model.last_export.as_ref().map(|r| r.outcome),
+            Some(ExportOutcome::Complete)
+        );
     }
 
     #[test]

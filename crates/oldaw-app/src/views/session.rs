@@ -14,7 +14,7 @@ use crate::components::{
     helper_note, icon, numeric, one_line, view_header,
 };
 use crate::format;
-use crate::model::{AppModel, Dialog, lost_files};
+use crate::model::{AppModel, Dialog, ExportOutcome, lost_files};
 use crate::theme::{color, radius, size, space, text, weight};
 use crate::views::{act, open_session, page_root};
 
@@ -635,7 +635,25 @@ impl Render for SessionView {
                     labels[2],
                     ExportFormat::MarkersCsv,
                 )),
-        );
+        )
+        // The last result stays here until the next export: a partial AAF is reported
+        // where the export is started, not only in a toast that leaves.
+        .children(model.last_export.as_ref().map(|record| {
+            let (tone, headline) = match record.outcome {
+                ExportOutcome::Complete => {
+                    (Tone::Play, format!("Last export ({}): complete", record.at))
+                }
+                ExportOutcome::Partial => (
+                    Tone::Warning,
+                    format!("Last export ({}): partial — clips are missing", record.at),
+                ),
+                ExportOutcome::Failed => (
+                    Tone::Critical,
+                    format!("Last export ({}): failed", record.at),
+                ),
+            };
+            helper_note(tone, headline, vec![record.message.clone()])
+        }));
 
         // Newest take first: during a show that is the one being asked about.
         let mut takes: Vec<Take> = session.takes.clone();
