@@ -92,6 +92,8 @@ pub struct Toast {
     pub undo_more: Vec<EngineCommand>,
     /// Marker this toast reports; the toast then offers Rename.
     pub rename_marker: Option<MarkerId>,
+    /// Take this toast reports; the toast then offers Files (its list in the Session view).
+    pub show_take: Option<oldaw_core::TakeId>,
     pub expires: Instant,
 }
 
@@ -217,6 +219,37 @@ struct StatusFace {
     parked_position: Option<Frames>,
 }
 
+/// What RECORD would record right now: shown beside the button before it is tapped, so a
+/// device with fewer inputs than armed tracks is visible before the take, not after.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct RecordReadiness {
+    /// Armed tracks.
+    pub armed: usize,
+    /// Armed tracks whose input is one of the open device's input channels.
+    pub ready: usize,
+    /// One-based numbers of armed tracks without such an input (not recorded).
+    pub missing: Vec<usize>,
+}
+
+/// The armed tracks a take left out, remembered from its start until its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TakeRun {
+    id: oldaw_core::TakeId,
+    /// One-based numbers of armed tracks that were not recorded.
+    missing: Vec<usize>,
+}
+
+/// Files of a recovered (or failed) take that hold no audio after the repair: the file was
+/// missing or could not be read. Empty for a take that ended normally.
+pub fn lost_files(take: &oldaw_core::Take) -> Vec<&oldaw_core::session::TakeFile> {
+    match take.status {
+        oldaw_core::TakeStatus::Recovered | oldaw_core::TakeStatus::Failed => {
+            take.files.iter().filter(|f| f.frames == 0).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// All UI state that does not belong to a single view.
 pub struct AppModel {
     engine: Arc<dyn EngineControl>,
@@ -282,6 +315,12 @@ pub struct AppModel {
     pub console_search: Option<ConsoleSearch>,
     /// Setup has looked for a console on its own once (first open, none configured).
     quiet_console_search_done: bool,
+    /// The take being recorded and the armed tracks it leaves out.
+    take_run: Option<TakeRun>,
+    /// The take the Session view shows the files of.
+    pub selected_take: Option<oldaw_core::TakeId>,
+    /// Armed tracks (one-based numbers) each take of this run left out for want of an input.
+    pub not_recorded: std::collections::HashMap<oldaw_core::TakeId, Vec<usize>>,
 }
 
 impl AppModel {
@@ -326,6 +365,9 @@ impl AppModel {
             devices_refresh_pending: false,
             console_search: None,
             quiet_console_search_done: false,
+            take_run: None,
+            selected_take: None,
+            not_recorded: std::collections::HashMap::new(),
         }
     }
 
@@ -599,6 +641,9 @@ impl AppModel {
                 self.timeline_toast_pending = None;
                 self.session = Some(*session);
                 self.session_dir = Some(dir);
+                self.selected_take = None;
+                self.not_recorded.clear();
+                self.take_run = None;
                 self.selected_track = None;
                 self.loop_start_pending = None;
                 if self
@@ -625,6 +670,9 @@ impl AppModel {
             }
             EngineEvent::SessionClosed => {
                 self.session = None;
+                self.selected_take = None;
+                self.not_recorded.clear();
+                self.take_run = None;
                 self.session_dir = None;
                 self.selected_track = None;
                 self.loop_start_pending = None;
@@ -669,6 +717,47 @@ impl AppModel {
         match &event {
             // Progress checkpoints change nothing the chrome shows.
             SessionEvent::TakeProgress { .. } => false,
+            SessionEvent::TakeStarted { take } => {
+                let id = take.id;
+                let recorded: Vec<TrackId> = take.files.iter().map(|f| f.track).collect();
+                let missing: Vec<usize> = self
+                    .tracks()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.armed && !recorded.contains(&t.id))
+                    .map(|(index, _)| index + 1)
+                    .collect();
+                self.not_recorded.insert(id, missing.clone());
+                self.take_run = Some(TakeRun { id, missing });
+                true
+            }
+            SessionEvent::TakeFinished { id, .. } => {
+                let id = *id;
+                let missing = self
+                    .take_run
+                    .take()
+                    .filter(|run| run.id == id)
+                    .map(|run| run.missing)
+                    .unwrap_or_default();
+                let summary = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.take(id))
+                    .map(|take| format::take_files_summary(take, &missing));
+                if let Some(text) = summary {
+                    self.selected_take = Some(id);
+                    let tone = if missing.is_empty() {
+                        ToastTone::Success
+                    } else {
+                        ToastTone::Warning
+                    };
+                    self.push_toast(tone, text, None, now);
+                    if let Some(toast) = self.toasts.back_mut() {
+                        toast.show_take = Some(id);
+                    }
+                }
+                true
+            }
             SessionEvent::MarkerAdded { marker } => {
                 if marker.kind == MarkerKind::User && self.pending_marker_toasts > 0 {
                     self.pending_marker_toasts -= 1;
@@ -810,6 +899,7 @@ impl AppModel {
             undo,
             undo_more: Vec::new(),
             rename_marker: None,
+            show_take: None,
             expires: now + lifetime,
         });
         while self.toasts.len() > timing::TOAST_MAX_VISIBLE {
@@ -863,6 +953,54 @@ impl AppModel {
             );
         }
         None
+    }
+
+    /// How many armed tracks RECORD would record with the open device, and which it would
+    /// leave out. `None` without a session. Without an open device every armed track with
+    /// an input counts as ready: RECORD is refused then anyway, with its own reason.
+    pub fn record_readiness(&self) -> Option<RecordReadiness> {
+        let session = self.session.as_ref()?;
+        let inputs = match self.status.device {
+            DeviceState::Closed => None,
+            _ => self.device_config.as_ref().map(|c| c.inputs),
+        };
+        let mut readiness = RecordReadiness::default();
+        for (index, track) in session.tracks.iter().enumerate() {
+            if !track.armed {
+                continue;
+            }
+            readiness.armed += 1;
+            let has_input = match (track.input, inputs) {
+                (None, _) => false,
+                (Some(_), None) => true,
+                (Some(input), Some(count)) => input < count,
+            };
+            if has_input {
+                readiness.ready += 1;
+            } else {
+                readiness.missing.push(index + 1);
+            }
+        }
+        Some(readiness)
+    }
+
+    /// Files the running take is writing (one per recorded track).
+    pub fn recording_files(&self) -> Option<usize> {
+        if !self.is_recording() {
+            return None;
+        }
+        self.session
+            .as_ref()
+            .and_then(|s| s.recording_take())
+            .map(|t| t.files.len())
+    }
+
+    /// One-based numbers of the armed tracks the running take leaves out.
+    pub fn recording_missing(&self) -> &[usize] {
+        match &self.take_run {
+            Some(run) if self.is_recording() => &run.missing,
+            _ => &[],
+        }
     }
 
     /// PLAY was tapped.
@@ -1349,6 +1487,72 @@ mod tests {
         let take = &model.session.as_ref().unwrap().takes[0];
         assert_eq!(take.status, oldaw_core::TakeStatus::Complete);
         assert!(take.frames > 0);
+    }
+
+    /// Open the demo's device again with `inputs` input channels.
+    fn reopen_device(engine: &TestEngine, model: &mut AppModel, inputs: u16, now: Instant) {
+        let device = model.device_config.clone().expect("device open").device;
+        engine.send(EngineCommand::OpenDevice {
+            config: DeviceConfig {
+                device,
+                sample_rate: SampleRate::SR_48000,
+                inputs,
+                outputs: 2,
+                buffer_frames: None,
+            },
+        });
+        model.tick(now);
+        engine.sent();
+    }
+
+    #[test]
+    fn record_shows_the_tracks_without_an_input_before_during_and_after_the_take() {
+        let (engine, mut model, now) = setup(plain());
+        model.arm_all(true, now);
+        model.tick(now);
+        let ready = model.record_readiness().unwrap();
+        assert_eq!((ready.ready, ready.armed), (48, 48));
+        assert!(ready.missing.is_empty());
+
+        // The device now has 32 inputs: before RECORD is tapped, 33–48 are named.
+        reopen_device(&engine, &mut model, 32, now);
+        let ready = model.record_readiness().unwrap();
+        assert_eq!((ready.ready, ready.armed), (32, 48));
+        assert_eq!(ready.missing, (33..=48).collect::<Vec<_>>());
+        assert_eq!(format::number_ranges(&ready.missing, 2), "33–48");
+
+        // RECORD still starts at once (no question), and the bar counts real files.
+        model.press_record(now);
+        assert_eq!(engine.sent(), vec![EngineCommand::Record]);
+        engine.advance(1.0);
+        model.tick(now + Duration::from_secs(1));
+        assert!(model.is_recording());
+        assert_eq!(model.recording_files(), Some(32));
+        assert_eq!(model.recording_missing().len(), 16);
+        assert!(
+            model
+                .banners
+                .iter()
+                .any(|b| b.alert.message.contains("tracks 33–48")),
+            "the engine names the tracks it leaves out"
+        );
+
+        // After the take: a toast with the real count and a file list in Session.
+        model.press_stop(now);
+        model.confirm_stop_recording();
+        model.tick(now + Duration::from_secs(2));
+        let toast = model.toasts.back().expect("take toast");
+        assert!(toast.text.contains("32 files written"), "{}", toast.text);
+        assert!(toast.text.contains("33–48"), "{}", toast.text);
+        let take = model.session.as_ref().unwrap().takes[0].id;
+        assert_eq!(toast.show_take, Some(take));
+        let toast_id = toast.id;
+        model.show_take_from_toast(toast_id);
+        assert_eq!(model.view, ViewId::Session);
+        assert_eq!(model.selected_take, Some(take));
+        assert_eq!(model.session.as_ref().unwrap().takes[0].files.len(), 32);
+        assert_eq!(model.not_recorded[&take], (33..=48).collect::<Vec<_>>());
+        assert_eq!(model.recording_files(), None);
     }
 
     #[test]

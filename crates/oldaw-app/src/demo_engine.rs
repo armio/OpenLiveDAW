@@ -808,14 +808,33 @@ impl DemoCore {
             self.reject("No session is open. Create a session, then press RECORD.");
             return;
         };
+        // Like the real engine: an armed track records only when its input is one of the
+        // device's input channels; the others are named in a warning once the take runs.
+        let inputs = self.status.input_channels;
+        let armed_count = session.tracks.iter().filter(|t| t.armed).count();
+        let skipped: Vec<usize> = session
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.armed && t.input.is_none_or(|i| i >= inputs))
+            .map(|(index, _)| index + 1)
+            .collect();
         let armed: Vec<(usize, &Track)> = session
             .tracks
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.armed)
+            .filter(|(_, t)| t.armed && t.input.is_some_and(|i| i < inputs))
             .collect();
         if armed.is_empty() {
-            self.reject("No tracks are armed. Arm at least one track, then press RECORD.");
+            if armed_count == 0 {
+                self.reject("No tracks are armed. Arm at least one track, then press RECORD.");
+            } else {
+                self.reject(format!(
+                    "Cannot record: the armed tracks use inputs beyond the {inputs} channels of \
+                     the device. Assign them to inputs 1-{inputs} or open the device with more \
+                     channels."
+                ));
+            }
             return;
         }
         let now = Local::now();
@@ -858,6 +877,13 @@ impl DemoCore {
         self.frame_fraction = 0.0;
         self.since_progress = 0.0;
         self.set_transport(TransportState::Recording);
+        if !skipped.is_empty() {
+            self.alert(
+                Severity::Warning,
+                AlertKind::Other,
+                crate::format::tracks_not_recorded(&skipped, inputs),
+            );
+        }
     }
 
     fn play(&mut self) {

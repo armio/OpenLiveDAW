@@ -13,11 +13,11 @@ use oldaw_core::engine_api::{
 };
 use oldaw_core::session::{ConsoleConfig, ConsoleIdentity};
 use oldaw_core::{
-    FrameRate, Frames, Marker, MarkerId, Rgb, SampleFormat, SampleRate, SessionEvent, TimelineMode,
-    TrackId,
+    FrameRate, Frames, Marker, MarkerId, Rgb, SampleFormat, SampleRate, SessionEvent, TakeId,
+    TimelineMode, TrackId,
 };
 
-use super::{AppModel, Dialog, PendingFrameRate, TimelineToast, ToastTone};
+use super::{AppModel, Dialog, PendingFrameRate, TimelineToast, ToastTone, ViewId};
 
 /// Pre-record length the engine starts with.
 pub const PRE_RECORD_DEFAULT_SECS: u32 = 10;
@@ -874,6 +874,22 @@ impl AppModel {
             event: SessionEvent::MarkerAdded { marker },
         };
         self.push_toast(ToastTone::Success, text, Some(undo), now);
+    }
+
+    /// The Files button of the toast after a take: its file list in the Session view.
+    pub fn show_take_from_toast(&mut self, toast_id: u64) {
+        let Some(index) = self.toasts.iter().position(|t| t.id == toast_id) else {
+            return;
+        };
+        if let Some(id) = self.toasts.remove(index).and_then(|t| t.show_take) {
+            self.selected_take = Some(id);
+            self.set_view(ViewId::Session);
+        }
+    }
+
+    /// A take row of the Session view: show its files.
+    pub fn select_take(&mut self, id: TakeId) {
+        self.selected_take = Some(id);
     }
 
     /// The Rename button of the marker toast.

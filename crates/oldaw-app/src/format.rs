@@ -313,9 +313,85 @@ pub fn track_range(first_index: usize, count: usize) -> String {
     }
 }
 
+/// One-based track numbers as compact ranges: `[3, 5, 6, 7, 33, 34]` becomes
+/// "3, 5–7, 33–34". With more than `max_parts` ranges the rest is summed up as "+ n more"
+/// so that the text keeps a bounded length.
+pub fn number_ranges(numbers: &[usize], max_parts: usize) -> String {
+    let mut sorted = numbers.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    for n in sorted {
+        match parts.last_mut() {
+            Some((_, end)) if *end + 1 == n => *end = n,
+            _ => parts.push((n, n)),
+        }
+    }
+    let shown = parts.len().min(max_parts.max(1));
+    let mut text = parts[..shown]
+        .iter()
+        .map(|(a, b)| {
+            if a == b {
+                a.to_string()
+            } else {
+                format!("{a}–{b}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rest: usize = parts[shown..].iter().map(|(a, b)| b - a + 1).sum();
+    if rest > 0 {
+        text.push_str(&format!(" + {rest} more"));
+    }
+    text
+}
+
+/// The warning after RECORD started without some armed tracks (the demo engine says what
+/// the real one says).
+pub fn tracks_not_recorded(numbers: &[usize], inputs: u16) -> String {
+    let count = numbers.len();
+    format!(
+        "{count} armed track{} not being recorded (track{} {}): {} input{} beyond the {inputs} \
+         channels of the device. Reassign the inputs or reopen the device with more channels.",
+        if count == 1 { " is" } else { "s are" },
+        if count == 1 { "" } else { "s" },
+        number_ranges(numbers, 4),
+        if count == 1 { "its" } else { "their" },
+        if count == 1 { " is" } else { "s are" },
+    )
+}
+
+/// The toast after a take: how many files were really written and which armed tracks are
+/// not among them.
+pub fn take_files_summary(take: &oldaw_core::Take, missing: &[usize]) -> String {
+    let files = take.files.len();
+    let mut text = format!(
+        "{} finished: {files} file{} written.",
+        take_title(take.number, &take.name),
+        if files == 1 { "" } else { "s" }
+    );
+    if !missing.is_empty() {
+        text.push_str(&format!(
+            " Not recorded (no input): track{} {}.",
+            if missing.len() == 1 { "" } else { "s" },
+            number_ranges(missing, 4)
+        ));
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn number_ranges_are_compact_and_bounded() {
+        assert_eq!(number_ranges(&[], 3), "");
+        assert_eq!(number_ranges(&[7], 3), "7");
+        assert_eq!(number_ranges(&(33..=48).collect::<Vec<_>>(), 3), "33–48");
+        assert_eq!(number_ranges(&[34, 3, 5, 6, 7, 33], 3), "3, 5–7, 33–34");
+        assert_eq!(number_ranges(&[1, 3, 5, 7, 8], 2), "1, 3 + 3 more");
+    }
 
     const SR: SampleRate = SampleRate::SR_48000;
 

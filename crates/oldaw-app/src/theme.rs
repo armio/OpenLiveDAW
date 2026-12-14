@@ -153,6 +153,9 @@ pub mod size {
     pub const CONTROL_H: f32 = 56.0;
     pub const TRANSPORT_BTN: f32 = 72.0;
     pub const RECORD_BTN_W: f32 = 120.0;
+    /// The readiness summary beside RECORD ("32/48 ready", "No input: 33–48"). Its width is
+    /// reserved in every state, so RECORD never moves when the text changes.
+    pub const RECORD_SUMMARY_W: f32 = 176.0;
     /// Width of the labelled secondary transport buttons (+ MARKER, LOCK, PREV, NEXT).
     pub const TRANSPORT_WIDE_W: f32 = 96.0;
     pub const NAV_ITEM_W: f32 = 80.0;
@@ -177,6 +180,8 @@ pub mod size {
     pub const COLOR_CHIP: f32 = 40.0;
     /// Width of an action button inside a toast.
     pub const TOAST_ACTION_W: f32 = 104.0;
+    /// Width of the status column of a take row ("Recovered 47/48").
+    pub const TAKE_STATUS_W: f32 = 176.0;
     /// Width of the label column of a fact row.
     pub const FACT_LABEL_W: f32 = 120.0;
     /// Width of the value between the two buttons of a stepper.

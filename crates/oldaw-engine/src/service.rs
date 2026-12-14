@@ -1274,7 +1274,14 @@ impl Service {
             });
             files.push((track.id, relative));
         }
-        let skipped = armed - recordable.len();
+        let skipped: Vec<usize> = session
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.armed && t.input.is_none_or(|i| i >= inputs))
+            .map(|(index, _)| index + 1)
+            .collect();
+        debug_assert_eq!(skipped.len(), armed - recordable.len());
         let spec = TakeSpec {
             take: id,
             number,
@@ -1310,14 +1317,20 @@ impl Service {
             );
             return;
         }
-        if self.rec.is_some() && skipped > 0 {
+        if self.rec.is_some() && !skipped.is_empty() {
+            let count = skipped.len();
             self.alert(
                 Severity::Warning,
                 AlertKind::Other,
                 format!(
-                    "{skipped} armed track(s) are not being recorded because their inputs are \
-                     beyond the {inputs} channels of {name}. Reassign their inputs or reopen the \
-                     device with more channels."
+                    "{count} armed track{} not being recorded (track{} {}): {} input{} beyond \
+                     the {inputs} channels of {name}. Reassign the inputs or reopen the device \
+                     with more channels.",
+                    if count == 1 { " is" } else { "s are" },
+                    if count == 1 { "" } else { "s" },
+                    number_ranges(&skipped),
+                    if count == 1 { "its" } else { "their" },
+                    if count == 1 { " is" } else { "s are" },
                 ),
             );
         }
@@ -1884,6 +1897,35 @@ fn unique_audio_path(store: &SessionStore, file_name: &str, taken: &HashSet<Stri
 /// Repair the files of a take that was never closed and build the event that closes
 /// it with what is really on disk: the take's length is the shortest recovered file,
 /// longer or missing files are listed individually.
+/// One-based track numbers as ranges for a message: "3, 5–7, 33–48" (at most four ranges,
+/// then "+ n more").
+fn number_ranges(numbers: &[usize]) -> String {
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    for &n in numbers {
+        match parts.last_mut() {
+            Some((_, end)) if *end + 1 == n => *end = n,
+            _ => parts.push((n, n)),
+        }
+    }
+    let shown = parts.len().min(4);
+    let mut text = parts[..shown]
+        .iter()
+        .map(|(a, b)| {
+            if a == b {
+                a.to_string()
+            } else {
+                format!("{a}–{b}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rest: usize = parts[shown..].iter().map(|(a, b)| b - a + 1).sum();
+    if rest > 0 {
+        text.push_str(&format!(" + {rest} more"));
+    }
+    text
+}
+
 fn recover_take(store: &SessionStore, id: TakeId) -> Option<TakeRecovery> {
     let take = store.session().take(id)?;
     let lengths: Vec<(TrackId, Option<u64>)> = take

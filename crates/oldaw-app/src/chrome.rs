@@ -6,12 +6,12 @@
 
 use std::time::Instant;
 
-use gpui::{Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
 use oldaw_core::engine_api::{ConsoleState, DeviceState, TransportState};
 
 use crate::assets::Icon;
 use crate::components::{
-    Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, numeric, one_line,
+    Button, ButtonSize, ButtonVariant, Chip, StatusItem, Toggle, Tone, icon, numeric, one_line,
 };
 use crate::format::{self, Urgency};
 use crate::model::{AppModel, ViewId};
@@ -466,6 +466,8 @@ impl Render for TransportBar {
                 cx.listener(|this, _, _, cx| act(&this.model, cx, |m, now| m.press_record(now))),
             );
 
+        let summary = record_summary(model);
+
         let marker = Button::new("transport-marker")
             .label("+ MARKER")
             .icon(Icon::MarkerAdd)
@@ -493,7 +495,124 @@ impl Render for TransportBar {
             .border_t_1()
             .border_color(color::BORDER)
             .child(group().flex_1().justify_start().child(prev).child(next))
-            .child(group().flex_none().child(stop).child(play).child(record))
+            .child(
+                group()
+                    .flex_none()
+                    .child(stop)
+                    .child(play)
+                    .child(record)
+                    .child(summary),
+            )
             .child(group().flex_1().justify_end().child(marker).child(lock))
     }
+}
+
+/// Beside RECORD: before a take, how many armed tracks have an input on the open device and
+/// which do not ("32/48 ready" / "No input: 33–48"); during a take, how many files are being
+/// written. The box keeps its width when empty, so RECORD stays where it is.
+fn record_summary(model: &AppModel) -> Div {
+    let line = |content: String, px_size: f32, tint: gpui::Rgba| {
+        numeric(content)
+            .line_clamp(1)
+            .text_ellipsis()
+            .text_size(px(px_size))
+            .text_color(tint)
+    };
+    let body = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .justify_center()
+        .gap(px(2.0));
+    let (glyph, body) = if let Some(files) = model.recording_files() {
+        let missing = model.recording_missing().len();
+        let body = body
+            .child(
+                line(
+                    format!(
+                        "{files} file{} recording",
+                        if files == 1 { "" } else { "s" }
+                    ),
+                    text::LABEL,
+                    color::TEXT,
+                )
+                .font_weight(weight::NAME),
+            )
+            .child(if missing > 0 {
+                line(
+                    format!("{missing} armed not recorded"),
+                    text::CAPTION,
+                    color::WARNING,
+                )
+            } else {
+                line("every armed track".into(), text::CAPTION, color::TEXT_MUTED)
+            });
+        (
+            Some(if missing > 0 {
+                (Icon::Alert, color::WARNING)
+            } else {
+                (Icon::Record, color::RECORD_LIVE)
+            }),
+            body,
+        )
+    } else if let Some(ready) = model.record_readiness() {
+        if ready.armed == 0 {
+            (
+                None,
+                body.child(line("0 armed".into(), text::LABEL, color::TEXT_MUTED))
+                    .child(line(
+                        "Arm tracks in TRACKS".into(),
+                        text::CAPTION,
+                        color::TEXT_MUTED,
+                    )),
+            )
+        } else if ready.missing.is_empty() {
+            (
+                Some((Icon::Check, color::PLAY)),
+                body.child(
+                    line(
+                        format!("{}/{} ready", ready.ready, ready.armed),
+                        text::LABEL,
+                        color::TEXT,
+                    )
+                    .font_weight(weight::NAME),
+                )
+                .child(line(
+                    "every armed track has an input".into(),
+                    text::CAPTION,
+                    color::TEXT_MUTED,
+                )),
+            )
+        } else {
+            (
+                Some((Icon::Alert, color::WARNING)),
+                body.child(
+                    line(
+                        format!("{}/{} ready", ready.ready, ready.armed),
+                        text::LABEL,
+                        color::WARNING,
+                    )
+                    .font_weight(weight::NAME),
+                )
+                .child(line(
+                    format!("No input: {}", format::number_ranges(&ready.missing, 2)),
+                    text::CAPTION,
+                    color::WARNING,
+                )),
+            )
+        }
+    } else {
+        (None, body)
+    };
+    div()
+        .flex()
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(space::S2))
+        .w(px(size::RECORD_SUMMARY_W))
+        .h(px(size::TRANSPORT_BTN))
+        .children(glyph.map(|(name, tint)| icon(name, size::ICON_SM, tint)))
+        .child(body)
 }
