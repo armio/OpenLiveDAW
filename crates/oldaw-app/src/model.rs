@@ -841,13 +841,52 @@ impl AppModel {
                     });
                 }
                 if report.replayed > 0 || !report.interrupted_takes.is_empty() {
-                    self.push_toast(
-                        ToastTone::Info,
-                        "Session restored after OpenLiveDAW did not close properly. Check the last take."
-                            .into(),
-                        None,
-                        now,
-                    );
+                    // Point at the take to check: the last one interrupted, with how many
+                    // files it kept, and open it in Session ("Files") with its missing
+                    // files listed first.
+                    let take = report.interrupted_takes.iter().rev().find_map(|id| {
+                        self.session
+                            .as_ref()
+                            .and_then(|s| s.takes.iter().find(|t| t.id == *id))
+                    });
+                    let (tone, text, show) = match take {
+                        Some(take) => {
+                            let lost = lost_files(take).len();
+                            let total = take.files.len();
+                            let text = if lost > 0 {
+                                format!(
+                                    "Session restored after OpenLiveDAW did not close properly. \
+                                     Take {}: recovered {}/{} files; Files lists the missing ones.",
+                                    take.number,
+                                    total - lost,
+                                    total
+                                )
+                            } else {
+                                format!(
+                                    "Session restored after OpenLiveDAW did not close properly. \
+                                     Take {}: all {total} files recovered; listen to its end.",
+                                    take.number
+                                )
+                            };
+                            let tone = if lost > 0 {
+                                ToastTone::Warning
+                            } else {
+                                ToastTone::Info
+                            };
+                            (tone, text, Some(take.id))
+                        }
+                        None => (
+                            ToastTone::Info,
+                            "Session restored after OpenLiveDAW did not close properly. Check the last take."
+                                .into(),
+                            None,
+                        ),
+                    };
+                    self.selected_take = show;
+                    self.push_toast(tone, text, None, now);
+                    if let Some(toast) = self.toasts.back_mut() {
+                        toast.show_take = show;
+                    }
                 }
             }
             EngineEvent::SessionClosed => {
@@ -3445,6 +3484,53 @@ mod tests {
         assert_eq!(model.session.as_ref().unwrap().name, "Plain");
         assert!(frame_rate_edits(&engine.sent()).is_empty());
         assert_eq!(model.pending_frame_rate, None);
+    }
+
+    #[test]
+    fn a_recovered_take_says_how_many_files_it_kept_and_opens_on_them() {
+        let (_, mut model, now) = setup(DemoConfig::default());
+        let mut session = model.session.clone().unwrap();
+        let take = session.takes.last_mut().unwrap();
+        take.status = oldaw_core::TakeStatus::Recovered;
+        let total = take.files.len();
+        take.files[total - 1].frames = 0;
+        let (id, number) = (take.id, take.number);
+        let lost_path = take.files[total - 1].path.clone();
+        let report = oldaw_core::journal::OpenReport {
+            interrupted_takes: vec![id],
+            ..Default::default()
+        };
+        let event = EngineEvent::SessionOpened {
+            session: Box::new(session),
+            dir: PathBuf::from("/tmp/shows/Recovered"),
+            report,
+        };
+        model.apply_event(event, now);
+        let take = model
+            .session
+            .as_ref()
+            .unwrap()
+            .takes
+            .last()
+            .unwrap()
+            .clone();
+        let lost: Vec<_> = lost_files(&take).iter().map(|f| f.path.clone()).collect();
+        assert_eq!(lost, vec![lost_path]);
+        let toast = model.toasts.back().expect("restore toast").clone();
+        assert_eq!(toast.tone, ToastTone::Warning);
+        assert!(
+            toast.text.contains(&format!(
+                "Take {number}: recovered {}/{total} files",
+                total - 1
+            )),
+            "{}",
+            toast.text
+        );
+        assert_eq!(toast.show_take, Some(id));
+        // "Files" opens Session on that take, whose list starts with the missing file.
+        model.show_take_from_toast(toast.id);
+        assert_eq!(model.view, ViewId::Session);
+        assert_eq!(model.selected_take, Some(id));
     }
 
     #[test]
