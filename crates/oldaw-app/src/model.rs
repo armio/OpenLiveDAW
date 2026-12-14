@@ -1245,14 +1245,19 @@ impl AppModel {
                 now,
             );
         } else if !self.is_playing() {
-            // After a take, and after opening a session, the playhead rests at the end of
-            // the session, where PLAY would stop at once. Start where there is something to
-            // hear instead: the loop if one is set, otherwise the last take.
-            if let Some(position) = self.play_start_from_the_end() {
-                self.engine.send(EngineCommand::Locate { position });
-            }
-            self.engine.send(EngineCommand::Play);
+            self.start_playback();
         }
+    }
+
+    /// Start playback the one way PLAY and the space bar share. After a take, and after
+    /// opening a session, the playhead rests at the end of the session, where playback
+    /// would stop at once: start where there is something to hear instead, the loop if one
+    /// is set, otherwise the last take.
+    fn start_playback(&mut self) {
+        if let Some(position) = self.play_start_from_the_end() {
+            self.engine.send(EngineCommand::Locate { position });
+        }
+        self.engine.send(EngineCommand::Play);
     }
 
     /// Where PLAY starts when the playhead rests at (or after) the end of the session.
@@ -1302,7 +1307,7 @@ impl AppModel {
         } else if self.is_playing() {
             self.engine.send(EngineCommand::Stop);
         } else {
-            self.engine.send(EngineCommand::Play);
+            self.start_playback();
         }
     }
 
@@ -1959,6 +1964,69 @@ mod tests {
         model.tick(now + Duration::from_secs(3));
         model.press_play_stop_key(now);
         assert_eq!(engine.sent(), vec![EngineCommand::Stop]);
+    }
+
+    #[test]
+    fn play_and_space_start_from_the_same_place_and_space_never_stops_a_take() {
+        let (engine, mut model, now) = setup(DemoConfig::default());
+        let session = model.session.as_ref().unwrap();
+        let end = session.end_frame();
+        let last_take = session
+            .takes
+            .iter()
+            .map(|t| t.timeline_start)
+            .max()
+            .unwrap();
+        // Resting at the end of the session (as after a take): both start at the last take.
+        for space in [false, true] {
+            model.locate(end, now);
+            model.tick(now);
+            engine.sent();
+            if space {
+                model.press_play_stop_key(now);
+            } else {
+                model.press_play(now);
+            }
+            assert_eq!(
+                engine.sent(),
+                vec![
+                    EngineCommand::Locate {
+                        position: last_take
+                    },
+                    EngineCommand::Play
+                ],
+                "space: {space}"
+            );
+            model.tick(now);
+            model.press_stop(now);
+            model.tick(now);
+        }
+        // With a loop set, both start at the loop.
+        engine.send(EngineCommand::SetLoop {
+            range: Some((48_000, 48_000 * 2)),
+        });
+        model.locate(end, now);
+        model.tick(now);
+        engine.sent();
+        model.press_play_stop_key(now);
+        assert_eq!(engine.sent()[0], EngineCommand::Locate { position: 48_000 });
+        model.tick(now);
+        model.press_stop(now);
+        model.tick(now);
+        // While recording, the space bar explains and leaves the take running.
+        model.press_record(now);
+        model.tick(now);
+        assert!(model.is_recording());
+        engine.sent();
+        model.press_play_stop_key(now);
+        assert!(engine.sent().is_empty(), "space never stops a recording");
+        assert!(model.is_recording());
+        assert!(
+            model
+                .toasts
+                .back()
+                .is_some_and(|t| t.text.contains("does not stop a take"))
+        );
     }
 
     #[test]
