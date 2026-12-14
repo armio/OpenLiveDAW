@@ -133,7 +133,39 @@ wide the compact layouts apply (`size::COMPACT_BELOW_W`).
   width of its longest value instead of being cut with an ellipsis.
 - **Slim meters**: below 40 px strip width the name under a strip is dropped and below the
   number's own width only every 2nd / 4th / 8th strip is numbered; the detail strip names
-  the tapped meter. A legend line explains peak, RMS, hold and CLIP.
+  the tapped meter. A legend line explains peak, RMS, hold and IN / OUT CLIP.
+- **Clip warnings say where they came from** ("red with context: the number in a colored
+  chip, the verb on the button, the origin in the warning"): IN CLIP is an overloaded input,
+  OUT CLIP an overloaded playback output (only from output meter data); each clears on its
+  own ("Clear IN clip", "Clear OUT clip" in the detail strip) and the Meters header has
+  "Clear clips (n)" for all. A tap on a strip only selects it: it never clears a warning.
+  The block is `METER_CLIP` (#DC2626, white text 4.83:1) and spells IN CLIP / OUT CLIP
+  where it fits (IN / OUT on slimmer strips). Below 64 px strip width the header adds
+  "Next CLIP" (48 px), which selects the next warning; the view follows it to its page.
+- **What RECORD will do, before and during the take**: a fixed-width summary beside
+  RECORD (so RECORD never moves) says "48/48 ready" or, with a warning icon, "32/48 ready ·
+  No input: 33–48" before the tap, and "32 files recording · 16 armed not recorded" during
+  the take. RECORD still starts at once; the take-end toast gives the real file count and
+  a "Files" button that opens the take in Session, where the tracks without input are
+  listed.
+- **A check result belongs to the setup it checked** (Setup, Pre-flight): the result keeps
+  session, recording folder, device, sample rate, inputs and armed tracks; when any of them
+  changes the card says "Out of date: check again" with the reasons, dims the old rows and
+  makes "Check again" the accent button.
+- **Bulk changes keep their scope**: "Disarm all" is never shortened; Arm all, Disarm all
+  and Select sit on the left of the Tracks bar, view settings (zoom, rows, follow, loop) in
+  a "View & loop" panel whose open / closed state is stored in `preferences.txt`. A bulk
+  change always offers Undo, which restores exactly the tracks it changed.
+- **Exports never replace work**: a default destination that exists gets a free name
+  ("Show-2.aaf"); an AAF that leaves material out is reported as "Partial AAF" (a warning
+  with the missing files) and stays visible in the Session export card ("Last export: partial")
+  until the next export. Session audio files are never touched.
+- **Recovered takes** show "Recovered 47/48" in the take list; the file list puts the
+  missing files first. The restore toast names the take and its count and opens it ("Files").
+  The take list and the file list are Tab stops (Tab / Shift-Tab) with the accent focus
+  ring; Up / Down choose a take, Page Up / Page Down scroll the files.
+- **PLAY and the space bar** start from the same place (the loop or the last take when the
+  playhead rests at the end of the session). While recording, the space bar only explains.
 - **Choices**: `choice` (radio glyph) for one of several, `check_option` (checkbox glyph) for
   on / off, `stepper` (minus, value, plus) for numbers. No sliders, no drop-downs.
 - **Toasts** appear above the transport bar, so they cover the bottom edge of a view: keep
