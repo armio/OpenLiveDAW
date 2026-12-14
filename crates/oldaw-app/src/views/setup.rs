@@ -931,6 +931,11 @@ impl SetupView {
     }
 
     fn preflight_card(&self, model: &AppModel) -> Div {
+        // A result belongs to the session, folder, device, rate, inputs and arming it was
+        // measured with; when one of them changes it is marked out of date with the reason,
+        // so an old pass never reads as the current state.
+        let outdated = model.preflight_outdated();
+        let stale = !outdated.is_empty();
         let mut body = card("Pre-flight").child(
             div()
                 .flex()
@@ -939,8 +944,17 @@ impl SetupView {
                 .gap(px(space::S3))
                 .child(
                     Button::new("preflight-run")
-                        .label("Run pre-flight")
-                        .icon(Icon::Play)
+                        .label(if stale {
+                            "Check again"
+                        } else {
+                            "Run pre-flight"
+                        })
+                        .icon(if stale { Icon::Refresh } else { Icon::Play })
+                        .variant(if stale {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Neutral
+                        })
                         .on_click(act(&self.model, |m, _| m.run_preflight())),
                 )
                 .child(
@@ -951,13 +965,22 @@ impl SetupView {
                         .text_color(color::TEXT_MUTED)
                         .child(if model.preflight.is_empty() {
                             "Checks the device, disk and console before the show."
+                        } else if stale {
+                            "The result below is from before these changes."
                         } else {
-                            "Run again after changing anything."
+                            "Still describes the current setup."
                         }),
                 ),
         );
+        if stale {
+            body = body.child(helper_note(
+                Tone::Warning,
+                "Out of date: check again.",
+                vec![format!("Since it ran, {}.", outdated.join("; "))],
+            ));
+        }
         for check in &model.preflight {
-            body = body.child(preflight_row(check));
+            body = body.child(preflight_row(check).when(stale, |row| row.opacity(0.6)));
         }
         body
     }

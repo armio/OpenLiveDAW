@@ -231,6 +231,69 @@ pub struct RecordReadiness {
     pub missing: Vec<usize>,
 }
 
+/// What a pre-flight result was measured against. When any of it changes the result no
+/// longer describes the setup, and the Setup view says so ("Check again") with the reason.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct PreflightContext {
+    /// Session id and name.
+    pub session: Option<(String, String)>,
+    /// Where takes are written: the session folder.
+    pub destination: Option<PathBuf>,
+    /// Device name, its sample rate and its input channels.
+    pub device: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub inputs: Option<u16>,
+    /// Armed tracks, in session order.
+    pub armed: Vec<TrackId>,
+}
+
+impl PreflightContext {
+    /// Why a result taken in `self` does not describe `now`, one short phrase per change
+    /// (empty when nothing that matters changed).
+    pub fn changes_to(&self, now: &PreflightContext) -> Vec<String> {
+        let mut reasons = Vec::new();
+        if self.session.as_ref().map(|s| &s.0) != now.session.as_ref().map(|s| &s.0) {
+            reasons.push(match &now.session {
+                Some((_, name)) => format!("another session is open (\"{name}\")"),
+                None => "the session was closed".to_string(),
+            });
+        } else if self.destination != now.destination {
+            reasons.push("the recording folder changed".to_string());
+        }
+        if self.device != now.device {
+            reasons.push(match &now.device {
+                Some(name) => format!("the audio device changed ({name})"),
+                None => "the audio device was closed".to_string(),
+            });
+        } else {
+            if self.sample_rate != now.sample_rate {
+                reasons.push(match (self.sample_rate, now.sample_rate) {
+                    (Some(a), Some(b)) => format!(
+                        "the sample rate changed ({} to {})",
+                        format::sample_rate_short(a),
+                        format::sample_rate_short(b)
+                    ),
+                    _ => "the sample rate changed".to_string(),
+                });
+            }
+            if self.inputs != now.inputs {
+                reasons.push(match (self.inputs, now.inputs) {
+                    (Some(a), Some(b)) => format!("the device inputs changed ({a} to {b})"),
+                    _ => "the device inputs changed".to_string(),
+                });
+            }
+        }
+        if self.armed != now.armed {
+            reasons.push(format!(
+                "the armed tracks changed ({} to {} armed)",
+                self.armed.len(),
+                now.armed.len()
+            ));
+        }
+        reasons
+    }
+}
+
 /// The armed tracks a take left out, remembered from its start until its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TakeRun {
@@ -261,6 +324,8 @@ pub struct AppModel {
     pub device_config: Option<DeviceConfig>,
     pub console_description: String,
     pub preflight: Vec<PreflightCheck>,
+    /// What `preflight` was measured against.
+    pub preflight_context: Option<PreflightContext>,
     /// One ballistics state per input channel.
     pub meters: Vec<MeterBallistics>,
     /// Clip latch per input channel.
@@ -334,6 +399,7 @@ impl AppModel {
             device_config: None,
             console_description: String::new(),
             preflight: Vec::new(),
+            preflight_context: None,
             meters: Vec::new(),
             output_meters: Vec::new(),
             clips: Vec::new(),
@@ -695,7 +761,10 @@ impl AppModel {
                 }
             }
             EngineEvent::Alert { alert } => self.show_alert(alert, now),
-            EngineEvent::Preflight { checks } => self.preflight = checks,
+            EngineEvent::Preflight { checks } => {
+                self.preflight = checks;
+                self.preflight_context = Some(self.current_preflight_context());
+            }
             EngineEvent::ConsoleChanged { state, description } => {
                 self.status.console = state;
                 self.console_description = description;
@@ -993,6 +1062,39 @@ impl AppModel {
             .as_ref()
             .and_then(|s| s.recording_take())
             .map(|t| t.files.len())
+    }
+
+    /// The setup a pre-flight run would be measured against right now.
+    pub fn current_preflight_context(&self) -> PreflightContext {
+        let device_open = self.status.device != DeviceState::Closed;
+        let config = self.device_config.as_ref().filter(|_| device_open);
+        PreflightContext {
+            session: self
+                .session
+                .as_ref()
+                .map(|s| (s.id.to_string(), s.name.clone())),
+            destination: self.session_dir.clone(),
+            device: config.map(|c| c.device.name.clone()),
+            sample_rate: config.map(|c| c.sample_rate.hz()),
+            inputs: config.map(|c| c.inputs),
+            armed: self
+                .tracks()
+                .iter()
+                .filter(|t| t.armed)
+                .map(|t| t.id)
+                .collect(),
+        }
+    }
+
+    /// Why the pre-flight result shown no longer holds; empty while it does (or when
+    /// there is none).
+    pub fn preflight_outdated(&self) -> Vec<String> {
+        match &self.preflight_context {
+            Some(then) if !self.preflight.is_empty() => {
+                then.changes_to(&self.current_preflight_context())
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// One-based numbers of the armed tracks the running take leaves out.
@@ -1553,6 +1655,59 @@ mod tests {
         assert_eq!(model.session.as_ref().unwrap().takes[0].files.len(), 32);
         assert_eq!(model.not_recorded[&take], (33..=48).collect::<Vec<_>>());
         assert_eq!(model.recording_files(), None);
+    }
+
+    #[test]
+    fn a_preflight_result_goes_out_of_date_when_its_setup_changes() {
+        let (engine, mut model, now) = setup(plain());
+        model.arm_all(true, now);
+        model.tick(now);
+        assert!(
+            model.preflight_outdated().is_empty(),
+            "no result, nothing to call old"
+        );
+        model.run_preflight();
+        model.tick(now);
+        assert!(!model.preflight.is_empty());
+        assert!(model.preflight_outdated().is_empty(), "fresh result");
+
+        // Fewer inputs on the device.
+        reopen_device(&engine, &mut model, 32, now);
+        let reasons = model.preflight_outdated();
+        assert_eq!(
+            reasons,
+            vec!["the device inputs changed (48 to 32)".to_string()]
+        );
+        model.run_preflight();
+        model.tick(now);
+        assert!(model.preflight_outdated().is_empty(), "checked again");
+
+        // Another destination (a new session in another folder), then disarm everything.
+        engine.send(EngineCommand::NewSession {
+            session: oldaw_core::engine_api::NewSession {
+                dir: PathBuf::from("/tmp/elsewhere"),
+                name: "Matinee".into(),
+                sample_rate: SampleRate::SR_48000,
+                sample_format: oldaw_core::SampleFormat::Pcm24,
+                tracks: 48,
+            },
+        });
+        model.tick(now);
+        model.arm_all(false, now);
+        model.tick(now);
+        let reasons = model.preflight_outdated();
+        assert!(
+            reasons
+                .iter()
+                .any(|r| r.contains("another session is open (\"Matinee\")")),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons.iter().any(|r| r.contains("to 0 armed")),
+            "{reasons:?}"
+        );
+        // The result itself is kept (it is history), only marked.
+        assert!(!model.preflight.is_empty());
     }
 
     #[test]
